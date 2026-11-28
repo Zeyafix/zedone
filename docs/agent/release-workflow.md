@@ -28,3 +28,8 @@ Commit status другого PR с тем же SHA не заменяет эту 
 при API error. Release-head должен уже содержаться в nightly; hotfix не
 переносит невыпущенную историю и возвращается в nightly после main.
 Перед удалением gate сначала восстановить прежнюю обязательность checks.
+
+Bootstrap .2.2: принятый nightly защищается четырьмя platform gates до выбора
+default. Только после real positive/negative source proof вводится main
+protection с `release-source`. Дефект trusted gate исправлять обычным PR
+nightly с полным CI; не подделывать status и не запускать PR head с write token.

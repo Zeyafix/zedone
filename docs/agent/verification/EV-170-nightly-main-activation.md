@@ -69,3 +69,51 @@ conversation resolution, запрет force/delete. Readback совпал. То�
 принятой базе09ae36a. Он содержит полноценный docs checkpoint и не зависит
 от интеграции отрицательного PR136. Эти независимые CI-контроли можно вести
 параллельно; защиту/default включать только после требуемых реальных доказательств.
+
+## Trusted runtime и ordinary PR — LOG-958
+
+Negative PR136/exact60b66e8: `release-source` записан creator
+github-actions[bot] с последовательностью pending→failure и точным
+`PR #136: use nightly, release/* or hotfix/*`. Original source workflow
+46189485427/job141116781356 completed/failure/attempt1 — ожидаемый отказ.
+Полные run/job/status/log archive сохранены с SHA-256. Checkout input и
+log подтвердили trusted09ae36a; policy log — unsupported source. Реальные
+PR reads и status write работают, PR head не исполнялся.
+
+Последний docs-only main snapshot:3 routes/host2+Android gate passed,
+4 matrix jobs skipped, environment gate pending; полный outcome ещё ожидается.
+Draft136 не сливается. Обычный [PR #137](https://github.com/Zeyafix/zedone/pull/137)
+в nightly, head685d02e47352858f517c9af25de6b1aec6917c38, опубликован и
+связан штатно. Body/title/credit/base/head readback совпал, полный feedback
+пуст; исходный CI pending. Это самостоятельный полный docs checkpoint на
+accepted09ae36a, не зависимый стек от integration отрицательного136.
+
+Default/permanent protection прежние. Actual source success, docs-only
+complete gates, ordinary merge, protection/default/reversal и release/hotfix
+с возвратом ещё не приняты. Следующий шаг — результаты и интеграция137.
+
+## Полный negative main контроль — LOG-959
+
+PR136 закрыт без merge после exact source refusal и завершения docs-only
+main CI:7 executed jobs SUCCESS,4 matrices skipped, все4 итоговых gates
+SUCCESS,0 pending. Три platform workflows completed/success/attempt1,
+source workflow отдельно дал ожидаемый failure. Полные original metadata/
+logs сохранены с SHA-256; результат опубликован комментарием. Native source
+job/status failures намеренные; причины продуктовых GAP этим не меняются.
+Обычный PR137/nightly/685d02e ещё ожидает CI, следующие этапы прежние.
+
+## Ordinary merge и дефект positive — LOG-960/961
+
+PR137 принят в nightly5866398 с деревом checked685d02e после7 SUCCESS/
+4 matrix skips, all four gates SUCCESS/attempt1. Original metadata/logs
+сохранены, три checkpoint побайтово прежние через switch. Positive PR138
+из настоящего nightly получил неожиданный source failure, original
+46190743870/attempt1/status/logs сохранены. Production transport отвергает
+`..` и тем самым валидный compare `...`: BUG-012/FIX.10/EV-171.
+
+Activation приостановлена до исправления/положительного proof. Исправление
+идёт обычным PR nightly; после CI accepted nightly станет trusted default
+для real metadata check, main protection требует positive success. Это не
+ручное изменение статусов и не обход required checks: native protection
+ещё не вводилась. Первые push CI main/nightly09ae имеют pending/success/
+automatic cancelled outcomes по concurrency, не объявлены полным acceptance.

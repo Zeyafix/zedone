@@ -96,6 +96,34 @@ test("GitHub transport restricts the destination, rejects redirects/errors and b
   await expect(denied(`/repos/${repository}/pulls/17`)).rejects.toThrow("GitHub request failed (403).");
 });
 
+test("GitHub compare ranges reach the authenticated transport", async () => {
+  const calls = [];
+  const request = githubRequest("fixture-secret", async (url, options) => {
+    calls.push({ url, options }); return Response.json({ merge_base_commit: { sha: main } });
+  });
+  expect(await request(`/repos/${repository}/compare/${main}...${head}`)).toEqual({ merge_base_commit: { sha: main } });
+  expect(calls).toHaveLength(1);
+  expect(calls[0].url).toBe(`https://api.github.com/repos/${repository}/compare/${main}...${head}`);
+  for (const path of ["/repos/../untrusted", "/repos/%2e%2e/untrusted", "/repos/fixture/%2f../untrusted", "/repos/fixture/./untrusted", "/repos/fixture/%2e/untrusted", "/repos/fixture/\\..\\untrusted", "/repos/%invalid"]) {
+    await expect(request(path)).rejects.toThrow("Invalid GitHub API path.");
+  }
+  expect(calls).toHaveLength(1);
+});
+
+test("accepted source policy uses production HTTP transport end to end", async () => {
+  for (const [ref, options, allowed] of [["nightly", {}, true], ["release/v1", {}, true], ["hotfix/recovery", {}, true],
+    ["feature/no", {}, false], ["release/unaccepted", { releaseBase: main }, false], ["hotfix/unreleased", { shared: nightly }, false]]) {
+    const pr = makePR(ref), api = fixture(pr, options);
+    const request = githubRequest("fixture-secret", async (url, operation) => {
+      const value = await api.request(new URL(url).pathname, { method: operation.method, ...(operation.body ? { body: JSON.parse(operation.body) } : {}) });
+      return Response.json(value);
+    });
+    expect((await verifySource(makeEvent(pr), repository, "123", request)).allowed).toBe(allowed);
+    expect(api.posts.map(post => post.state)).toEqual(["pending", allowed ? "success" : "failure"]);
+    expect(api.posts.at(-1).description).not.toContain("fixture-secret");
+  }
+});
+
 test("real Git graph rejects disguised release/hotfix branches and retains accepted history", async () => {
   const directory = mkdtempSync(join(tmpdir(), "zedone-source-"));
   const git = args => {

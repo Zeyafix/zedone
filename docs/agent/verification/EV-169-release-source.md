@@ -1,6 +1,6 @@
 # EV-169: доверенный источник PR в main
 
-Дата: 2026-11-29. Шаг: P08.00.2.1. Состояние: verified локально, CI/интеграция впереди.
+Дата: 2026-11-29. Шаг: P08.00.2.1. Состояние: done, PR135/09ae36a; real activation/binding — EV-170.
 Ветка: `ci/p08-00-branch-protection`, база: `d3b1660` (`main`).
 
 ## Карточка шага
@@ -64,3 +64,33 @@ P07/T10 partial, GAP-028/053/FIX.09, POST.01/02 прежние.
 PR этого workflow до интеграции не доказывает выполнение trusted workflow.
 Пять правил соблюдены в описанном infrastructure scope, нового runtime/Device
 нет. Далее публикация/CI/интеграция .2.1; .2.2 planned, settings прежние.
+
+## Публикация — LOG-954
+
+[PR #135](https://github.com/Zeyafix/zedone/pull/135),
+head99b2b529317874de1c45b65ca9b5f261cc06b059 от main/d3b1660.
+Commit12 файлов/667 additions/18 deletions, staged diff/приватность/noreply
+проверены; readback title/body/credit/head совпал, behind0/ready/mergeable,
+полный feedback пуст без truncation. PR автоматически связан; UI Changes
+не требуется. Remote/local head одинаковы. Исходный CI snapshot2 SUCCESS/
+13 pending; полный новый CI ещё не принят. Read-only encoded-ref/merge-base
+GitHub response shapes подтверждены без claims о GITHUB_TOKEN/status binding.
+
+.2.1 verified, далее CI/feedback/интеграция перед .2.2; настройки/default/
+nightly и продуктовые данные прежние. После публикации новые итоговые
+checkpoint локальные без commit/push; active_work null, merge135 нет.
+
+## CI и интеграция — LOG-955
+
+PR135/exact99b2b529317874de1c45b65ca9b5f261cc06b059: все37 expected
+checks SUCCESS/attempt1, без recovery. Host46187085770 —14 jobs, Android
+46187085699 —20, environment46187085756 —3. Полные оригинальные JSON/log
+archives сохранены с SHA-256; три routes подтвердили11/461 и required=true,
+четыре gates — полные successful matrices. Fresh feedback пуст без truncation,
+ready/mergeable/behind0; причины GAP-028/053 не устанавливаются успехом CI.
+
+Штатный merge с expectedHeadSha —09ae36ad417a2dabd6c6562c18b66c459baa7811,
+parents d3b1660/99b2b52, tree9d81f9e8941f5a1cd4049fdd80d3c9c7a9703262
+равен checked head. Main=origin/main, три checkpoints сохранены побайтово,
+прежняя feature-ветка сохранена. .2.1 done; real source workflow/token/binding/
+защита/default/flows — EV-170/.2.2. Все критерии/проблемы прежние.

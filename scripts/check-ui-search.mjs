@@ -1,6 +1,26 @@
 import assert from "node:assert/strict";
+import { observeSearch } from "./search-trace.mjs";
 
-export async function checkSearch(page, { tap, fill, back: platformBack = () => page.keyboard.press("Escape"), dismissKeyboard = async () => {} } = {}) {
+export async function checkSearch(page, controls = {}, report = console.error) {
+  const trace = await observeSearch(page);
+  const tracked = { ...controls };
+  for (const type of ["tap", "fill", "dismissKeyboard"]) if (controls[type]) tracked[type] = async (...args) => {
+    trace.record(type, "started", args[0]);
+    try { return await controls[type](...args); }
+    finally { trace.record(type, "finished", args[0]); }
+  };
+  try { await runSearch(page, tracked); }
+  catch (error) {
+    try { report("Search event trace:", JSON.stringify(await trace.snapshot())); }
+    catch { }
+    throw error;
+  } finally {
+    try { await trace.stop(); }
+    catch { }
+  }
+}
+
+async function runSearch(page, { tap, fill, back: platformBack = () => page.keyboard.press("Escape"), dismissKeyboard = async () => {} }) {
   const click = tap || (selector => page.locator(selector).click());
   const input = fill || ((selector, value) => page.locator(selector).fill(value));
   const command = (operation, parameters) => page.evaluate(async ({ operation, parameters }) => {

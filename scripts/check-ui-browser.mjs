@@ -16,6 +16,7 @@ import { checkNativeControls, withoutVisibilityApi, checkShellFailureDiagnostics
 import { checkBoardMoves } from "./check-ui-moves.mjs";
 import { checkTags } from "./check-ui-tags.mjs";
 import { checkSearch } from "./check-ui-search.mjs";
+import { checkSearchTrace } from "./check-search-trace.mjs";
 import { checkSearchConflicts } from "./check-ui-search-conflicts.mjs";
 import { checkTrash } from "./check-ui-trash.mjs";
 import { checkHistory } from "./check-ui-history.mjs";
@@ -99,6 +100,7 @@ async function checkBrowserSlice(slice) {
         await checkDailyBackups(browser, resolve(target, `debug/examples/shell-fixture${suffix}`));
         await checkBackupCatalog(browser, resolve(target, `debug/examples/shell-fixture${suffix}`));
         await checkNativeControls(browser);
+        await checkSearchTrace(browser);
         await checkShellFailureDiagnostics(browser, url, JSON.parse(originalSession.toString()).key);
         await browser.close();
         browser = await chromium.launch(launchOptions);

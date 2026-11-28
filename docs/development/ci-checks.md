@@ -1,5 +1,17 @@
 # Проверки PR и кэши сборки
 
+## Источник PR main — P08.00.2.1
+
+Отдельный [trusted metadata workflow](../../.github/workflows/release-source.yml)
+готовит exact-head `release-source` status по [ADR-0085](../architecture/decisions/0085-release-source-status.md).
+Он не исполняет PR head, не использует project dependencies/cache/secrets и
+имеет contents:read/pull-requests:read/statuses:write. Controls выполняются вместе с
+маршрутизацией: `bun test tests/ci-routing.test.mjs tests/release-source.test.mjs`.
+Gate становится обязательным для main только в .2.2 после интеграции и
+реальной проверки permissions/binding/positive-negative PRs. Четыре platform
+gates и их матрицы сохраняются. Исходный PR самого workflow не является
+доказательством работы pull_request_target из ещё не интегрированного default.
+
 ## Подготовка main/nightly — P08.00.1
 
 Конфигурация событий, docs-only gates, cache scopes и будущий возврат настроек

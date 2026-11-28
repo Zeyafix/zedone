@@ -1,6 +1,6 @@
 # EV-168: подготовка CI main/nightly
 
-Дата: 2026-11-28. Шаг: P08.00.1. Состояние: verified локально; CI/интеграция ожидаются.
+Дата: 2026-11-28. Шаг: P08.00.1. Состояние: verified с CI37/attempt1; интеграция ожидается (LOG-950).
 Ветка: `feat/p08-00-release-workflow`, база: `5a69354` (`main`).
 
 ## Карточка шага
@@ -93,3 +93,61 @@ P08.00.2, защита/источники PR/main/default/nightly и обрат�
 отдельным зависимым шагом. Пробного релиза, commit/push/PR/merge нет.
 P07/T10 partial, GAP-053/FIX.09, POST.01/02 и остальные проблемы прежние.
 Active_work null; далее публикация/CI/интеграция .1 перед началом .2.
+
+## Публикация — LOG-949
+
+[PR #134](https://github.com/Zeyafix/zedone/pull/134), head
+`6f199202e6ad73c6e50befdf852f6131485c7706`, base main/5a69354.
+Commit18 файлов/985 additions/150 deletions; полный staged review/приватность/
+noreply и соответствие рабочему дереву passed. Штатное создание автоматически
+связало PR с задачей. Remote head совпал с local, behind0/ready/mergeable,
+autoMerge=false; readback title/body/credit совпал. UI не меняется.
+
+Полные comments/threads пусты без truncation. Три routing jobs начали
+исходный CI: Android46183680628, host46183680695, environment46183680599.
+Ожидается37 jobs; это не новый успешный CI. Branch routing/docs-only/
+cache restore-save и реальные runners ещё требуют evidence. .1 verified,
+.2 не начат; настройки/данные/установка/Device прежние, слияния нет.
+Пять правил сохранены в описанном CI scope, GAP-028/053/FIX.09 прежние.
+Итоговые checkpoint локальные без нового commit/push; active_work null.
+Далее наблюдение CI/feedback и интеграция .1 перед .2.
+
+## Полный CI — LOG-950, 2026-11-29
+
+PR134 на exact `6f199202e6ad73c6e50befdf852f6131485c7706`:
+все37 expected names/outcomes SUCCESS. Host46183680695 —14 jobs,
+Android46183680628 —20, environment46183680599 —3. Все workflows и jobs
+completed/success/attempt1, без recovery. Полные JSON metadata/log archives
+сохранены с SHA-256; прежние штатные tails были truncated и не подменяют
+полные доказательства. Локальный аудит сверил имена с текущими YAML matrices.
+
+Каждый route подтвердил6 tests/309 expect и required=true. Все четыре gates
+передали routing=success/required=true/result=success. Полные shell logs
+Windows/Linux/Android подтвердили исходные search scenarios; нового failure
+с trace нет, GAP-028/053 и FIX.09 прежние. Cache step outcomes сохранены;
+PR restore/save не выдаётся за запись из main/nightly после переключения.
+
+Fresh PR ready/mergeable/behind0, pending/failure/incomplete нет; полные
+comments/threads без замечаний/truncation. Результат CI опубликован отдельным
+комментарием: тело PR содержит snapshot при публикации, а его редактирование
+запустило бы edited CI заново. Новый report дополняет исходный Testing,
+не меняя проверенный source/head и не запуская same-head repeats.
+
+Все98 определения/состояния критериев и78 problem rows прежние; CI evidence
+добавлено только T11/T16. Пять правил соблюдены в описанном CI scope.
+.1 verified и готов к интеграции; P08.00/P08 остаются in_progress, .2 planned.
+Фактические docs-only/обе branch routes/default/protection/source guards/
+возврат настроек проверяются после интеграции в .2, не объявлены passed.
+Merge/удаления ветки/новых commit/push нет, итоговые checkpoint локальные;
+active_work null. Далее интеграция .1 перед .2; watch снимается при передаче.
+
+## Интеграция — LOG-951
+
+[PR #134](https://github.com/Zeyafix/zedone/pull/134) слит штатно с
+expectedHeadSha6f19920 в d3b16604b4432b7ea6bd235267f48f95cfda3ed2 после
+CI37/attempt1 и свежей readiness. Parents5a69354/6f19920; merge tree
+7bd75e0248b8b9758505cd3abd926bd4bcab7cae равен checked head.
+Main fast-forward равен origin/main, три dirty checkpoint сохранены
+побайтово через switch. Прежняя feature-ветка сохранена. P08.00.1 done;
+новый post-merge CI не заявлен, настройка веток/.2/релиз не выполнены.
+Далее P08.00.2.1/EV-169: trusted source gate до activation .2.2.

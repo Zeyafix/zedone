@@ -48,3 +48,24 @@ PR в nightly. Само наличие failure не доказывает ожи�
 P08.00/P08/T11 не приняты до завершения сценариев. Полный runtime/UI/поставка
 и первый стабильный выпуск остаются последующим P08/P09. GAP-028/053/FIX.09
 и POST.01/02 не закрываются успешными инфраструктурными проверками.
+
+## Native protection и контрольные PR — LOG-957
+
+На собственной временной ветке применён будущий профиль nightly: strict четыре
+checks с identity GitHub Actions, enforce_admins=true, PR/review count0,
+conversation resolution, запрет force/delete. Readback совпал. Тот же владелец
+получил native отказы при direct fast-forward, force update и delete; после
+каждой попытки SHA сохранился. Затем снята только собственная тестовая защита,
+ветка удалена; повторный GET подтвердил отсутствие. Permanent refs/settings
+не менялись. Полные response/metadata сохранены в ignored reports.
+
+[PR #136](https://github.com/Zeyafix/zedone/pull/136), head60b66e8:
+отрицательный draft-контроль ordinary docs → main. Точное тело/base/head
+прочитаны обратно, feedback пуст. Metadata/host/Android/environment workflows
+начали исходный CI; ожидаемый source failure и docs-only outcomes пока не
+подтверждены. Такой PR не сливается.
+
+Обычный docs PR готовится в nightly из `docs/p08-00-nightly-control` на
+принятой базе09ae36a. Он содержит полноценный docs checkpoint и не зависит
+от интеграции отрицательного PR136. Эти независимые CI-контроли можно вести
+параллельно; защиту/default включать только после требуемых реальных доказательств.

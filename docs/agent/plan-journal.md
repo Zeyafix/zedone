@@ -11,7 +11,7 @@ current_step: P08.00.2.2
 last_completed_stage: P06
 last_completed_step: P08.00.2.1
 active_work: "P08.00.2.2: реальные source/docs-only/branch/settings/reversal; EV-170"
-next_action: "P08.00.2.2 от 09ae36a: baseline сохранён, nightly создан без default/protection switch. Далее ожидаемый отказ обычного docs PR в main и docs-only PR nightly; затем real source success/protection/default/reversal/merge flows. EV-170."
+next_action: "P08.00.2.2: native owner/protection controls passed на disposable ветке. PR136 — ожидаемый negative source main, docs/p08-00-nightly-control — независимый обычный docs PR nightly. Проверить реальные CI/statuses до activation; default main/protection прежние."
 passed_acceptance: [T03, T05, T06, T07, T09, T13, T14, T15, T16, T17, A03, A04, A05, A06, A08, A09, A12, A13, A14, A15, A16, A17, A19, A20, A22, A23, A24, A25, A26, A29, A31, A32, A35, A38, A39, A40, A42, A43, A46, A48, A49, A51, A52, A53, A57, A58, A59, M05, M06, S01, S02, S03, S04, S05, S06, S07, S08, S09, S10]
 open_bugs: []
 open_gaps: [GAP-007, GAP-012, GAP-013, GAP-020, GAP-028, GAP-032, GAP-034, GAP-035, GAP-036, GAP-038, GAP-039, GAP-042, GAP-043, GAP-046, GAP-047, GAP-048, GAP-049, GAP-050, GAP-053, GAP-054, GAP-055, GAP-056]
@@ -20,8 +20,17 @@ open_decisions: [DEC-001, DEC-002, DEC-003, DEC-004, DEC-005, DEC-006, DEC-007, 
 blocking_current_stage: []
 blocking_current_step: []
 visual_exploration: "Графит, Шов и Минерал интегрированы PR #48 как примеры; в P05.01 применены как ориентиры структуры с утверждёнными цветами. Windows/Android UI проверен локально; EV-064/LOG-308."
-last_event: LOG-956
+last_event: LOG-957
 ```
+
+P08.00.2.2: baseline сохранён, nightly09ae36a создан; default main и
+permanent protection прежние. Native owner direct/force/delete controls
+прошли на собственной disposable ветке, cleanup подтверждён. PR136/60b66e8
+— отрицательный draft ordinary docs→main, CI pending; не сливать.
+Обычный полный docs checkpoint идёт отдельным PR в nightly из
+`docs/p08-00-nightly-control`, без зависимости от merge отрицательного PR.
+EV-170/LOG-957; actual source success/failure и docs-only outcomes ещё ожидаются.
+Ниже исторические checkpoints.
 
 P08.00.2.1 done: [PR #135](https://github.com/Zeyafix/zedone/pull/135)
 слит в09ae36a с деревом checked99b2b52 после всех37 CI/attempt1 и пустого
@@ -9732,3 +9741,23 @@ Merge/delete не поручены. Пять правил в scope прежни�
 - Полный P08.00/T11 не принят, .2.1 done/.2.2 in_progress. Все98 определения
  и состояния критериев/78 проблем прежние. Пять правил сохранены в текущем
  infrastructure scope; product/API/UI/данные/установка прежние, релиза нет.
+
+### LOG-957 — 2026-11-29 — Native protection controls passed, реальные PR начаты
+
+- Профиль strict4 platform checks/Actions identity, PR/reviews0, enforce_admins,
+ conversation resolution, force=false/delete=false применён только к своей
+ disposable ветке. Readback совпал; тот же owner получил native отказы direct
+ fast-forward/force/delete, SHA после каждой попытки прежний. Свои rule/ref
+ удалены после контроля; отсутствие подтверждено. Permanent refs не трогались.
+- Negative draft [PR #136](https://github.com/Zeyafix/zedone/pull/136),
+ head60b66e81352263db8f9abc861b084d644c61a057, ordinary docs → main.
+ Тело/base/head/credit совпали после readback, полный feedback пуст. Ожидается
+ именно unsupported-source failure с exact-head статусом, не generic error.
+ Source46189485427/host46189485457/environment46189485470/Android46189485524
+ выполняют исходный CI; результата ещё нет. Отрицательный PR не сливать.
+- docs/p08-00-nightly-control создан на той же принятой базе с полным docs
+ checkpoint; ordinary PR nightly независим от интеграции negative контроля.
+ Это не стек продуктовых PR. Default/protection пока не меняются.
+- Все98 определения/состояния критериев и78 problems прежние, пять правил
+ сохранены в infrastructure scope. Actual source/docs-only/branch CI ещё
+ ожидаются; полный P08.00/T11 не принят.

@@ -31,18 +31,19 @@ assert.equal(rustPrototype.with.workspaces, 'prototypes -> target');
 for (const input of ['shared-key', 'workspaces']) assert.equal(rustLookup.with[input], rustPrototype.with[input]);
 assert.equal(rustLegacy.with['shared-key'], 'prototype-android-ndk-${{ steps.versions.outputs.ndk }}');
 assert.equal(rustLegacy.with.workspaces.trim(), '. -> target\nprototypes -> target');
-assert.equal(rustLegacy.with['save-if'], "${{ github.ref == 'refs/heads/main' && matrix.suite == 'product-native' }}");
+assert.equal(rustLegacy.with['save-if'], "${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly') && matrix.suite == 'product-native' }}");
 assert.ok(android.steps.indexOf(rustLookup) < android.steps.indexOf(rustLegacy));
 assert.ok(android.steps.indexOf(rustLegacy) < android.steps.indexOf(rustPrototype));
-for (const suite of android.strategy.matrix.suite) for (const hit of ['', 'false', 'true']) for (const ref of ['refs/heads/main', 'refs/pull/109/merge']) {
+for (const suite of android.strategy.matrix.suite) for (const hit of ['', 'false', 'true']) for (const ref of ['refs/heads/main', 'refs/heads/nightly', 'refs/heads/feature', 'refs/pull/109/merge']) {
   const context = {matrix:{suite}, github:{ref}, hit};
   const enabled = step => runInNewContext(step.if.replaceAll('steps.prototype-rust-cache.outputs.cache-hit', 'hit'), context);
   assert.equal(enabled(rustLookup), suite === 'prototype-ui');
   assert.equal(enabled(rustPrototype), suite === 'prototype-ui');
   assert.equal(enabled(rustLegacy), suite !== 'prototype-ui' || hit !== 'true');
   const legacyWriter = enabled(rustLegacy) && runInNewContext(rustLegacy.with['save-if'].replace(/^\$\{\{\s*|\s*\}\}$/g, ''), context);
-  assert.equal(legacyWriter, ref === 'refs/heads/main' && suite === 'product-native');
-  assert.equal(Number(legacyWriter) + Number(enabled(rustPrototype)), suite === 'prototype-ui' || ref === 'refs/heads/main' && suite === 'product-native' ? 1 : 0);
+  const integration = ['refs/heads/main', 'refs/heads/nightly'].includes(ref);
+  assert.equal(legacyWriter, integration && suite === 'product-native');
+  assert.equal(Number(legacyWriter) + Number(enabled(rustPrototype)), suite === 'prototype-ui' || integration && suite === 'product-native' ? 1 : 0);
 }
 assert.equal(sdkRestore.with.path, '${{ runner.temp }}/zedone-android-sdk');
 assert.equal(sdkSave.with.path, sdkRestore.with.path);

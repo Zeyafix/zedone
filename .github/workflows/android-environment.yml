@@ -2,58 +2,10 @@ name: Android environment and prototype
 
 on:
   push:
-    branches: [main]
-    paths:
-      - '.gitattributes'
-      - '.github/workflows/android-environment.yml'
-      - 'scripts/environment-versions.json'
-      - 'scripts/check-android-environment.sh'
-      - 'scripts/install-ci-tauri.sh'
-      - 'scripts/check-ci-tauri.sh'
-      - 'prototypes/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'crates/**'
-      - 'api/**'
-      - 'package.json'
-      - 'bun.lock'
-      - 'tsconfig.contract.json'
-      - 'tests/**'
-      - 'client/**'
-      - 'design/**'
-      - 'ui/**'
-      - 'scripts/build-ui-android.mjs'
-      - 'scripts/check-ui-android*.mjs'
-      - 'scripts/check-host-secrets-android.mjs'
-      - 'scripts/check-pairing-app.mjs'
-      - 'scripts/**'
-      - 'scripts/check-channel-pair.mjs'
+    branches: [main, nightly]
   pull_request:
-    paths:
-      - '.gitattributes'
-      - '.github/workflows/android-environment.yml'
-      - 'scripts/environment-versions.json'
-      - 'scripts/check-android-environment.sh'
-      - 'scripts/install-ci-tauri.sh'
-      - 'scripts/check-ci-tauri.sh'
-      - 'prototypes/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'crates/**'
-      - 'api/**'
-      - 'package.json'
-      - 'bun.lock'
-      - 'tsconfig.contract.json'
-      - 'tests/**'
-      - 'client/**'
-      - 'design/**'
-      - 'ui/**'
-      - 'scripts/build-ui-android.mjs'
-      - 'scripts/check-ui-android*.mjs'
-      - 'scripts/check-host-secrets-android.mjs'
-      - 'scripts/check-pairing-app.mjs'
-      - 'scripts/**'
-      - 'scripts/check-channel-pair.mjs'
+    branches: [main, nightly]
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
 permissions:
@@ -64,7 +16,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  routing:
+    name: route (android)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      required: ${{ steps.route.outputs.required }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/route-checks
+        id: route
+        with:
+          workflow: android
+
   android-checks:
+    needs: routing
+    if: needs.routing.outputs.required == 'true'
     name: android (${{ matrix.suite }})
     strategy:
       fail-fast: false
@@ -95,7 +65,7 @@ jobs:
           java-version: ${{ steps.versions.outputs.jdk }}
           cache: ${{ (matrix.suite == 'prototype-ui' || matrix.suite == 'prototype-arm64' || matrix.suite == 'shell' || startsWith(matrix.suite, 'pairing-') || matrix.suite == 'shell-arm64') && 'gradle' || '' }}
           cache-jdk: false
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/nightly' }}
           cache-dependency-path: |
             scripts/environment-versions.json
             prototypes/Cargo.lock
@@ -228,7 +198,7 @@ jobs:
           cache-bin: false
           # One writer retains the existing cache namespace and restore paths;
           # parallel suites must not race to publish different subsets.
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'product-native' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly') && matrix.suite == 'product-native' }}
       - name: Restore and retain prototype UI Rust dependencies
         if: matrix.suite == 'prototype-ui'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -360,8 +330,8 @@ jobs:
             "$RUNNER_TEMP/zedone-tauri-cli"; do
             if [[ -d $directory ]]; then du -sh -- "$directory"; fi
           done
-      - name: Save pinned Tauri CLI from successful main checks
-        if: success() && github.ref == 'refs/heads/main' && steps.tauri-cache.outputs.cache-hit != 'true' && steps.tauri-cache.outputs.cache-primary-key != ''
+      - name: Save pinned Tauri CLI from successful integration checks
+        if: success() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly') && steps.tauri-cache.outputs.cache-hit != 'true' && steps.tauri-cache.outputs.cache-primary-key != ''
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ runner.temp }}/zedone-tauri-cli/bin/cargo-tauri
@@ -376,12 +346,18 @@ jobs:
   # Keep one stable required check. An omitted, cancelled or failed suite fails
   # the aggregate; a green subset can never approve this PR.
   android:
-    needs: android-checks
+    name: android
+    needs: [routing, android-checks]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     steps:
-      - name: Require every Android suite
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require the complete selected checks
         env:
+          ROUTING: ${{ needs.routing.result }}
+          REQUIRED: ${{ needs.routing.outputs.required }}
           RESULT: ${{ needs.android-checks.result }}
-        run: test "$RESULT" = success
+        run: bash scripts/ci-gate.sh

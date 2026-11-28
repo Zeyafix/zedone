@@ -1,5 +1,15 @@
 # Проверки PR и кэши сборки
 
+## Подготовка main/nightly — P08.00.1
+
+Конфигурация событий, docs-only gates, cache scopes и будущий возврат настроек
+описаны в [процессе разработки и выпуска](release-workflow.md).
+Новые события не ограничиваются paths; три routing jobs выбирают прежние
+полные матрицы, четыре итоговых checks завершаются и при ожидаемом пропуске.
+При всех затронутых областях ожидается 37 jobs: прежние 32, отдельная
+Windows environment suite/gate и три routing jobs. GitHub CI этого среза
+ещё не принят. Ниже сохранена история исходных матриц и измерений.
+
 ## Linux shell: основные UI и conflicts/pairing отдельно — FIX.08
 
 Два Linux shell jobs PR129/7be4018 превышали10m: исходный остановлен в
@@ -302,12 +312,14 @@ Launcher из архива сам получает `latest`, поэтому од
 ожидаемую/фактическую строку и найденную команду. Версии SDK/NDK/эмулятора
 и прежние архивные хэши этим не меняются; [EV-088](../agent/verification/EV-088-android-cli-preflight.md).
 
-Все три workflow запускаются для подходящих изменений в PR, при push в `main`
+Все три workflow запускаются для PR в `main`/`nightly`, при push в эти ветки
 и вручную через **Actions → Run workflow** с выбором ветки. Отдельный push
 feature-ветки не запускает второй набор jobs; до открытия PR доступны обычные
 локальные команды и ручной запуск. `pull_request` с обычным checkout проверяет
 [пробное слияние с базовой веткой](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request).
-Существующие paths и отмена устаревшего запуска той же ветки/PR сохранены.
+Выбор проверок выполняется общей маршрутизацией внутри workflows; event paths
+удалены. Отмена устаревшего запуска той же ветки/PR сохранена. Изменение базы
+PR обрабатывается `edited`; редактирование его описания также создаёт запуск.
 
 Полный `bun run check` выполняется на Windows/Linux; Android собирает APK
 и instrumentation для x86_64 и arm64, проверяет host-пробник Automerge,

@@ -286,12 +286,12 @@ for (const [os, runner, budget] of [["linux", "ubuntu-24.04", 10], ["windows", "
   assert.deepEqual(job.steps.filter(step => step.run).map(step => [step.if, step.run, step["working-directory"] || "."]), os === 'linux' ? linuxSteps : expectedSteps);
   const gate = workflow.jobs[os];
   assert.equal(gate.name, `check (${runner})`);
-  assert.equal(gate.needs, `${os}-checks`);
+  assert.deepEqual(gate.needs, ['routing', `${os}-checks`]);
   assert.equal(gate.if, "always()");
   assert.equal(gate["timeout-minutes"], 1);
-  assert.equal(gate.steps.length, 1);
-  assert.equal(gate.steps[0].env.RESULT, "${{ needs." + os + "-checks.result }}");
-  assert.equal(gate.steps[0].run, 'test "$RESULT" = success');
+  assert.equal(gate.steps.length, 2);
+  assert.equal(gate.steps[1].env.RESULT, "${{ needs." + os + "-checks.result }}");
+  assert.equal(gate.steps[1].run, 'bash scripts/ci-gate.sh');
 }
 assert.ok(!JSON.stringify(workflow).includes("continue-on-error"));
 
@@ -317,7 +317,7 @@ for (const os of ["Windows", "Linux", "macOS"]) {
   }
 }
 const cache = preparation.runs.steps.find(step => step.uses?.startsWith("Swatinem/rust-cache@"));
-assert.equal(cache.with["save-if"], "${{ github.ref == 'refs/heads/main' }}");
+assert.equal(cache.with["save-if"], "${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly') }}");
 const cacheExpression = cache.with["shared-key"].replace(/^\$\{\{\s*|\s*\}\}$/g, "");
 const cacheNames = ["all", ...suites].map(suite => runInNewContext(cacheExpression, {
   inputs: { suite }, format: (pattern, value) => pattern.replace("{0}", value),

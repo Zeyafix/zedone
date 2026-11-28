@@ -2,46 +2,10 @@ name: Prototype foundation
 
 on:
   push:
-    branches: [main]
-    paths:
-      - 'prototypes/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'crates/**'
-      - 'api/**'
-      - 'package.json'
-      - 'bun.lock'
-      - 'tsconfig.contract.json'
-      - 'tests/**'
-      - 'client/**'
-      - 'design/**'
-      - 'ui/**'
-      - 'scripts/check-ui*.mjs'
-      - 'scripts/**'
-      - '.gitattributes'
-      - 'scripts/environment-versions.json'
-      - '.github/workflows/prototype-foundation.yml'
-      - '.github/actions/prepare-host-check/**'
+    branches: [main, nightly]
   pull_request:
-    paths:
-      - 'prototypes/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'crates/**'
-      - 'api/**'
-      - 'package.json'
-      - 'bun.lock'
-      - 'tsconfig.contract.json'
-      - 'tests/**'
-      - 'client/**'
-      - 'design/**'
-      - 'ui/**'
-      - 'scripts/check-ui*.mjs'
-      - 'scripts/**'
-      - '.gitattributes'
-      - 'scripts/environment-versions.json'
-      - '.github/workflows/prototype-foundation.yml'
-      - '.github/actions/prepare-host-check/**'
+    branches: [main, nightly]
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
 permissions:
@@ -52,7 +16,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  routing:
+    name: route (host)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      required: ${{ steps.route.outputs.required }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/route-checks
+        id: route
+        with:
+          workflow: host
+
   linux-checks:
+    needs: routing
+    if: needs.routing.outputs.required == 'true'
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -90,17 +72,24 @@ jobs:
   # Preserve the required Linux check; a green subset cannot pass it.
   linux:
     name: check (ubuntu-24.04)
-    needs: linux-checks
+    needs: [routing, linux-checks]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     steps:
-      - name: Require every Linux suite
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require the complete selected checks
         env:
+          ROUTING: ${{ needs.routing.result }}
+          REQUIRED: ${{ needs.routing.outputs.required }}
           RESULT: ${{ needs.linux-checks.result }}
-        run: test "$RESULT" = success
+        run: bash scripts/ci-gate.sh
 
   windows-checks:
+    needs: routing
+    if: needs.routing.outputs.required == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -143,12 +132,17 @@ jobs:
   # Preserve the required check name. Only a complete successful matrix passes.
   windows:
     name: check (windows-2025)
-    needs: windows-checks
+    needs: [routing, windows-checks]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     steps:
-      - name: Require every Windows suite
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require the complete selected checks
         env:
+          ROUTING: ${{ needs.routing.result }}
+          REQUIRED: ${{ needs.routing.outputs.required }}
           RESULT: ${{ needs.windows-checks.result }}
-        run: test "$RESULT" = success
+        run: bash scripts/ci-gate.sh

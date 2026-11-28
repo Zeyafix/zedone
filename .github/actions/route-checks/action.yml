@@ -1,0 +1,29 @@
+name: Route checks
+description: Select complete check matrices from the exact event commits.
+inputs:
+  workflow:
+    description: host, android or windows-environment
+    required: true
+outputs:
+  required:
+    description: Whether this workflow must run its complete matrix.
+    value: ${{ steps.route.outputs.required }}
+runs:
+  using: composite
+  steps:
+    - name: Read pinned Bun version
+      id: versions
+      shell: bash
+      run: echo "bun=$(jq -r .bun scripts/environment-versions.json)" >> "$GITHUB_OUTPUT"
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version: ${{ steps.versions.outputs.bun }}
+        no-cache: true
+    - name: Check routing and classify changes
+      id: route
+      shell: bash
+      env:
+        WORKFLOW: ${{ inputs.workflow }}
+      run: |
+        bun test tests/ci-routing.test.mjs
+        bun scripts/ci-routing.mjs "$WORKFLOW"

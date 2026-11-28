@@ -126,9 +126,9 @@ for (const required of ["Unexpected Bun version", 'test "$status" -eq 23', 'cmp 
   assert.ok(negative.run.includes(required), "Negative controls must retain version rejection, exit code and cleanup evidence");
 }
 assert.ok(!JSON.stringify(workflow).includes("continue-on-error"));
-assert.equal(workflow.jobs.android.needs, "android-checks");
+assert.deepEqual(workflow.jobs.android.needs, ['routing', 'android-checks']);
 assert.equal(workflow.jobs.android.if, "always()");
-assert.equal(workflow.jobs.android.steps[0].run, 'test "$RESULT" = success');
+assert.equal(workflow.jobs.android.steps[1].run, 'bash scripts/ci-gate.sh');
 assert.throws(() => dispatch(["shell-arm64"]), /Unknown Android suite/, "Build-only job cannot enter the emulator dispatcher");
 assert.deepEqual(dispatch([], { exitCode: 23 }), { calls: [full[0]], exit: 23 });
 assert.deepEqual(dispatch(["product-arm64"], { signalCode: "SIGTERM" }), {

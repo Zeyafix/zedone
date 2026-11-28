@@ -2,16 +2,10 @@ name: Windows environment
 
 on:
   push:
-    branches: [main]
-    paths:
-      - '.github/workflows/windows-environment.yml'
-      - 'scripts/environment-versions.json'
-      - 'scripts/check-windows-environment.ps1'
+    branches: [main, nightly]
   pull_request:
-    paths:
-      - '.github/workflows/windows-environment.yml'
-      - 'scripts/environment-versions.json'
-      - 'scripts/check-windows-environment.ps1'
+    branches: [main, nightly]
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
 permissions:
@@ -22,7 +16,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  windows:
+  routing:
+    name: route (windows-environment)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      required: ${{ steps.route.outputs.required }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/route-checks
+        id: route
+        with:
+          workflow: windows-environment
+
+  windows-checks:
+    needs: routing
+    if: needs.routing.outputs.required == 'true'
     runs-on: windows-2025
     timeout-minutes: 15
     defaults:
@@ -45,3 +57,20 @@ jobs:
           no-cache: true
       - name: Check Windows environment
         run: ./scripts/check-windows-environment.ps1
+
+  windows:
+    name: environment (windows-2025)
+    needs: [routing, windows-checks]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require the complete selected checks
+        env:
+          ROUTING: ${{ needs.routing.result }}
+          REQUIRED: ${{ needs.routing.outputs.required }}
+          RESULT: ${{ needs.windows-checks.result }}
+        run: bash scripts/ci-gate.sh

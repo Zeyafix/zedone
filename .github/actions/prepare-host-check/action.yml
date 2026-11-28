@@ -88,7 +88,7 @@ runs:
         shared-key: ${{ inputs.suite == 'all' && 'prototype-host' || format('prototype-host-{0}', inputs.suite) }}
         workspaces: ${{ steps.versions.outputs.workspaces }}
         cache-bin: false
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+        save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly') }}
     - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       with:
         bun-version: ${{ steps.versions.outputs.bun }}

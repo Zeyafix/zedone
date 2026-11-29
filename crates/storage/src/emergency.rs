@@ -183,6 +183,9 @@ pub(crate) fn admit(path: &Path) -> StorageResult<()> {
     Ok(())
 }
 impl Emergency {
+    pub fn close(&mut self) {
+        self.exclusive = None;
+    }
     pub fn open(path: PathBuf) -> StorageResult<Self> {
         let path = ownership::database_path(&path)?;
         let directory = ownership::sibling(&path, ".maintenance");

@@ -42,6 +42,9 @@ pub struct Identity {
     key: Secret,
 }
 impl Identity {
+    pub fn ephemeral() -> Result<Self, ChannelError> {
+        Self::generate()
+    }
     fn generate() -> Result<Self, ChannelError> {
         let certified = rcgen::generate_simple_self_signed(vec![SERVER_NAME.to_owned()])
             .map_err(|_| ChannelError::Unavailable)?;

@@ -252,3 +252,17 @@ states и78 прежних problems сохранены, BUG-012 resolved. P07/FI
 
 P08.00/.2/.2.2 done. Следующий P08.01 planned и не начат. Итоговые records
 проходят отдельный ordinary docs PR nightly; его CI/integration пока pending.
+
+## Интеграция итоговых records — LOG-973
+
+[PR #144](https://github.com/Zeyafix/zedone/pull/144), exactaf56f76,7 docs/
+238 additions/22 deletions. Readback title/body/credit/base/head совпал,
+feedback пуст;11 checks passed/required4 SUCCESS/attempt1,7 executed
+SUCCESS/4 expected skips. Original workflows46238471929/46238471956/
+46238471953 completed/success, full archives с SHA-256 сохранены.
+
+Protected merge nightly8635ac0b83bf94b7996985be92a74e2cd05e8cdc имеет parentsa94d586/af56f76
+и checked tree0cf8ec81f9f880ee504dfc8100596844db4d5f08; main883e0ea сохранён
+и является ancestor nightly. Watch144 снят, local nightly CAS/switch из
+чистого checkout verified; другие worktrees прежние. P08.00 done, P08.01
+planned/не начат. Последняя запись после merge локальная, без нового commit.

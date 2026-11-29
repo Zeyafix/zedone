@@ -20,19 +20,19 @@ pub trait DeviceControl: Send + Sync {
 pub struct Controller<S> {
     pub host: Arc<DeviceHost<S>>,
     listener: tokio::sync::Mutex<Option<(SecureListener, crate::channel::Fingerprint)>>,
-    automatic: Option<tokio::task::JoinHandle<()>>,
+    automatic: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 impl<S: SecretStore + 'static> Controller<S> {
     pub fn new(host: Arc<DeviceHost<S>>) -> Self {
         Self {
             host,
             listener: tokio::sync::Mutex::new(None),
-            automatic: None,
+            automatic: tokio::sync::Mutex::new(None),
         }
     }
     pub fn with_automatic(mut self, path: std::path::PathBuf) -> Self {
         let host = Arc::downgrade(&self.host);
-        self.automatic = Some(tokio::spawn(async move {
+        *self.automatic.get_mut() = Some(tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
@@ -137,7 +137,7 @@ impl<S: SecretStore + 'static> Controller<S> {
 }
 impl<S> Drop for Controller<S> {
     fn drop(&mut self) {
-        if let Some(task) = self.automatic.take() {
+        if let Some(task) = self.automatic.get_mut().take() {
             task.abort();
         }
     }
@@ -145,12 +145,15 @@ impl<S> Drop for Controller<S> {
 impl<S: SecretStore + 'static> DeviceControl for Controller<S> {
     fn shutdown(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
         Box::pin(async move {
-            if let Some(task) = &self.automatic {
+            let mut automatic = self.automatic.lock().await;
+            if let Some(task) = automatic.take() {
                 task.abort();
+                let _ = task.await;
             }
             if let Some((listener, _)) = self.listener.lock().await.take() {
                 listener.shutdown().await;
             }
+            let _drained = self.host.operations.lock().await;
         })
     }
     fn dispatch<'a>(

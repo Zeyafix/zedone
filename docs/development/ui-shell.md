@@ -1,5 +1,54 @@
 # Разработка общей UI-оболочки
 
+## Жизненный цикл desktop — P08.01
+
+`zedone-desktop --data-directory PATH` запускает встроенный HTTP и Windows
+трей, открывает браузер и при повторном запуске вызывает `open` существующего
+экземпляра. `serve-shell --data-directory PATH` — тот же host без трея и
+автоматического браузера для разработчика/проверок; второй диагностический
+host отказывается до базы. Оба держат один OS lock каталога.
+
+`zedone-desktop --data-directory PATH --control status|open|stop` использует
+отдельный TLS control listener и pin из `zedone.instance.json`. Без
+`--key-file PATH` берётся owner session этой установки; с флагом можно
+проверить явно выданный ключ. Никогда не передавайте ключ аргументом.
+Прикладной administration/space access не управляет процессом. Трей вызывает
+тот же `Application::execute`, не дублируя правила авторизации.
+
+`zedone.http.json` закрепляет UI-порт с первого запуска, сохраняя origin
+локальной очереди и черновиков браузера. Ошибка/busy сохранённого порта —
+отказ без новой базы или другого адреса; файл не удаляется при stop.
+Не путать его с временным `zedone.instance.json` для TLS control.
+Переход со старого прототипа со случайными origins не переносит их browser
+storage автоматически: сначала проверить действия в прежней вкладке. Если
+нужно сохранить origin старого диагностического экземпляра, до первого запуска
+нового host и при отсутствии `zedone.http.json` можно закрепить его прежний
+порт файлом `{"port":54321}` (подставить порт из прежнего URL `127.0.0.1`).
+Прежний процесс сначала остановить; существующий файл не перезаписывать.
+Это сохраняет origin, а не переносит/перепривязывает чужие субъекту записи.
+
+Shutdown дренирует HTTP/control/maintenance, останавливает и ожидает обмен
+и копии, закрывает текущую storage generation и exclusive ownership,
+затем снимает instance lock. Discovery удаляется при удерживаемом lock;
+после crash может остаться, но следующий владелец заменяет его новым pin.
+Сам lock-файл не удаляется. Ошибка browser opener сохраняет работающий host.
+
+`cargo +1.99.1 test --manifest-path ui/src-tauri/Cargo.toml --locked --offline`
+включает process/application/shutdown проверки. `scripts/check-ui.mjs`
+включает `scripts/check-desktop-lifecycle.mjs`: настоящие браузеры,
+закрытие вкладок, агентский HTTP, отказ прикладному ключу, CLI stop/restart
+и сохранённые данные. При необходимости задайте прежний `UI_BROWSER_PATHS`.
+Для парной native Android матрицы задайте `P08_DESKTOP_LIFECYCLE=1` штатному
+`check-pairing-app.mjs --lifecycle`: он использует настоящий serve-shell,
+закрывает браузер до агентских/парных сценариев и завершает host через CLI.
+`--standard` с тем же флагом дополнительно выполняет прежнюю полную
+конфликтную регрессию. Остальные режимы runner сохраняют прежний fixture/бюджеты. Локальный Android
+по-прежнему управляется только возвращённым Device-open CLI; оригинальные
+APK/files/OS slots восстанавливаются штатной проверкой runner.
+
+Результаты и границы — EV-172/173, архитектура — ADR-0086/0087.
+
+
 P06.12: `check-pairing-app.mjs --agent` проверяет собственный ключ агента
 с ПК против обычных `/v1/commands/*` открытого APK. Debug-only
 `pairing-agent-run` выбирает изолированную установку; её один `Shell.service`
@@ -259,7 +308,7 @@ PowerShell, Rust/MSVC с Windows SDK и Bun. Android SDK для Windows-обол
 bun install --frozen-lockfile --ignore-scripts
 bun run ui:build
 $versions = Get-Content -Raw scripts/environment-versions.json | ConvertFrom-Json
-cargo "+$($versions.rust)" build --locked --manifest-path ui/src-tauri/Cargo.toml --target-dir target --bin serve-shell --example shell-fixture
+cargo "+$($versions.rust)" build --locked --manifest-path ui/src-tauri/Cargo.toml --target-dir target --bin serve-shell --bin zedone-desktop --example shell-fixture
 ```
 
 Сначала собирается UI, затем Rust-host, который встраивает эти ресурсы.

@@ -4,7 +4,8 @@
 включая `release-source` для main; owner enforcement и merge commit без
 squash/rebase. Новые обычные ветки/PR создавать от/в nightly. P08.00 принят:
 ordinary/release/hotfix/return и settings restore/reapply verified, EV-170.
-Следующий P08.01 planned, не начат; продолжение брать из журнала/очереди.
+P08.01 verified локально в отдельной ветке по EV-173; новый CI/интеграция
+ещё не выполнены. Точку продолжения брать из журнала/очереди.
 Main становится стабильным выпуском только после P09 и отдельной публикации.
 
 Сначала прочитать текущий статус [журнала](plan-journal.md) и строку

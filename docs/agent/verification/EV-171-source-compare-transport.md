@@ -1,6 +1,6 @@
 # EV-171: разрешённые compare-запросы source gate
 
-Дата: 2026-11-29. Шаг: FIX.10. Состояние: verified локально, CI/интеграция/real proof впереди. BUG-012.
+Дата: 2026-11-29. Шаг: FIX.10. Состояние: done в nightly/trusted default, BUG-012 resolved; main promotion — EV-170.
 Ветка: `fix/p08-00-source-comparison`, база: accepted nightly/`5866398`.
 
 ## Карточка шага
@@ -67,3 +67,42 @@ Bootstrap уточнён до первого settings switch: ordinary fix PR ni
 Не подделывать статус и не ослаблять provenance. Source PR138 исходный
 failure сохранён; BUG-012 in_progress, settings прежние. Новый runtime/Device
 не нужен для metadata client и не заявлен. Далее публикация/CI.
+
+## Публикация — LOG-963
+
+[PR #139](https://github.com/Zeyafix/zedone/pull/139), head
+`cad272d7b91c83ef4095e15d15b7bc767e814042`, base accepted nightly5866398.
+Commit9 файлов/336 additions/12 deletions; staged diff/приватность/noreply
+и состав проверены. Объём выше300 из-за неделимых causal controls и связанных
+acceptance/bootstrap записей этого дефекта, без независимого scope.
+Remote/local head совпали, behind0/ready/mergeable, полный feedback пуст;
+readback title/body/credit совпал, UI не меняется. Исходный CI snapshot
+5 passed/29 pending, failures нет, полного outcome ещё нет.
+
+PR138 получил комментарий с proven cause и ссылкой139 без edited/rerun;
+исходные failures сохранены. BUG-012 in_progress; после CI accepted
+nightly4/default и merge fix обеспечат real positive до main5. Settings
+пока прежние; итоговые records локальные без нового commit/push, active_work null.
+
+## CI, интеграция и реальный proof — LOG-964/965
+
+PR139/exactcad272d:36 SUCCESS/1 expected environment skip/attempt1, all four
+gates SUCCESS. Full original archives сохранены. После принятого CI nightly4
+защищён и выбран default; fresh139 показал four required SUCCESS, merge
+4e20dce721cc27cc42bd0088de0f9876c9875c61 имеет tree checkedcad272d.
+
+Real source PR138 на4e20dce: `PR #138: accepted nightly source` от Actions,
+run46193663308 completed/success/attempt1. Полные original status/run/job/log
+archives с SHA-256, input checkout4e20dce и policy log сверены. BUG-012 resolved,
+FIX.10 done в nightly/default, initial failure сохранён; без ручного success.
+Main5 protection включена после proof, полный settings reversal/reapply
+подтверждён без изменения refs. Main promotion и release/hotfix/return ещё
+ожидаются в EV-170, это не приёмка всего P08.00/T11.
+
+## Продвижение принятого fix в main — LOG-968
+
+PR138/main5c71504 включает accepted4e20dce с тем же checked tree.
+Последний source46193842322 accepted-nightly и applicable PR CI passed;
+отдельный cancelled push Android повторён адресно, attempt2 все20 SUCCESS,
+оригинал attempt1 сохранён. Native main5 не ослаблялся. FIX.10/BUG-012
+остаются done/resolved; возврат истории и остальные .2.2 flows — EV-170.

@@ -117,3 +117,59 @@ Activation приостановлена до исправления/положи
 ручное изменение статусов и не обход required checks: native protection
 ещё не вводилась. Первые push CI main/nightly09ae имеют pending/success/
 automatic cancelled outcomes по concurrency, не объявлены полным acceptance.
+
+## Действующие настройки и возврат — LOG-964/965/966
+
+CI13936 SUCCESS/1 expected skip/attempt1 и required four gates приняли fix
+в nightly4e20dce с checked tree. Nightly4 owner protection/default/merge-only
+readback совпал; canonical real positive138/source46193663308 на4e20dce
+completed/success/attempt1 подтвердил исправление BUG-012 в trusted default.
+После этого main5 profile с release-source введён и readback сверён.
+
+Полный baseline settings restore/readback подтвердил прежний default main,
+merge flags и отсутствие protection. SHA обеих веток сохранились; новая
+nightly с принятой работой оставлена. Nightly4/default/merge-only/main5
+повторно применены и проверены; PR138 на время контроля был draft, затем ready.
+Native five required contexts отражены на actual PR. Main09ae36a ещё
+не обновлён accepted candidate4e20dce: новый CI после metadata operations
+не завершён. Старый host46193664001 cancelled, product failures0; gates
+корректно failed на RESULT=cancelled, originals сохранены. Новые CI runs
+ожидаются без ручного recovery. Release/hotfix/return flows ещё не приняты.
+
+## Native merge и отменённый push — LOG-967
+
+Latest PR13839 checks passed: platform36 SUCCESS/1 expected skip и source
+job/status success. Original runs46193841880/46193841778/46193841855/
+46193842322 completed/success/attempt1, exact head4e20dce; полный feedback
+пуст. Archives/statuses/logs сохранены с SHA-256. Native merge, однако,
+отклонён из-за android: raw head checks содержат ещё push46193660124,
+completed/cancelled/attempt1. Его strict aggregate failed на RESULT=cancelled,
+product job failures0; full original metadata/logs сохранены. Test-merge
+7f55315 checks не содержит, refs main09ae36a/nightly4e20dce неизменны.
+
+T3 ci_rerun вернул checks=[]: этот failing push отсутствует в latest PR
+summary. Конкретный run адресно повторён штатным GitHub CLI; attempt2
+ожидается. Native protection и contexts не менялись. Успех PR matrix не
+заменяет все required suites на head; после результата снова проверить
+нативную готовность. Main promotion/hotfix/release/return ещё впереди.
+
+## Принятый promotion и возврат — LOG-968
+
+Повторный push Android46193660124/attempt2:20 SUCCESS, original cancelled
+attempt1 и новый полный archive раздельны, оба с SHA-256. Свежий PR138
+39 passed/0 pending/failed/incomplete, required5 SUCCESS, feedback пуст;
+source138 exact4e20dce accepted-nightly от Actions, workflow46193842322
+completed/success. Штатный merge без обхода защиты принят в main
+5c715047a0cb0029fcbec1f4bf55a3932a649b7d, parents09ae36a/4e20dce;
+tree8d53c5aee4aa8d3e61f28da7c8916d06e2ab21b6 равен checked candidate.
+
+[PR #140](https://github.com/Zeyafix/zedone/pull/140) main5c71504 → nightly4e20dce
+возвращает accepted merge ancestry, diff0. Body/base/head/credit/empty diff
+readback совпал, feedback пуст; PR/main-push CI pending. Main/nightly refs
+с работой сохранены, squash/rebase/force не применялись, watch138 снят.
+Локальный equal-tree switch/CAS сохранил все7 docs checkpoint побайтово.
+
+Следующие проверки: возврат140, docs hotfix от accepted main и возврат
+в nightly, pinned release/* provenance. Actual release promotion выполнен
+через138/nightly, но release/* source будет проверен отдельно без tag/релиза.
+P08.00/T11 ещё не приняты; шаг не расширяется до упаковки или Device UI.

@@ -1,5 +1,74 @@
 # EV-174 — P08.02: установка Windows и изоляция каналов
 
+Итог LOG-988: P08.02.3 и родитель P08.02 `done`, GAP-058 `resolved`.
+Полная матрица точных EXE ниже прошла на чистой Hyper-V Windows без SDK,
+обычным интерактивным vmtester: видимые мастера и штатный Edge, без silent flags.
+A37/T11 остаются `partial`: GitHub-поставка и полный P08/P09 ещё не приняты.
+LOG-989: по завершении работы VM штатно выключена, состояние Off подтверждено.
+Ниже исторические checkpoints до этой чистой приёмки.
+
+## Чистая headed-приёмка P08.02.3 / LOG-987–988
+
+- База `65947edd8f6596e3961302d4d978e4167a96a319`; три пакета имеют ровно
+  прежние installer SHA-256 из таблицы EV-174. Продуктовый код не менялся.
+- Официальная Windows Enterprise Evaluation 26H2, build 26300.9457, штатный
+  Edge 158.0.4370.45. Старое поле реестра ProductName сообщает Windows 10;
+  версия фиксируется также DisplayVersion/build и исходным ISO, а не этим полем.
+  VM на M:, 8 vCPU / 16 ГиБ fixed; checkpoint Clean-OS-8CPU-16GB до переноса
+  инструмента. Видимая обычная VMConnect подтверждена снимком самого окна.
+- До теста и после него нет Bun/Rust/Node/MSVC/PowerShell7 и System32
+  VCRUNTIME140.dll; vmtester не входит в Administrators. Прежний smoke без
+  fixture/runner подтверждает самостоятельный запуск приложения. Новая полная
+  матрица использует только готовый fixture и EXE с companion playwright-core;
+  гостевая автономная Edge probe passed. SDK в гостя не устанавливались.
+- Сохранены все 59 извлечённых assert statements исходной матрицы. Адаптации:
+  переносимый корень, системные PowerShell5/Edge, headless=false, UI driver
+  обычных мастеров и отдельные stdout/stderr. Launch снимается явным действием
+  на странице Finish для контролируемого lifecycle; просмотренный снимок и
+  отсутствие Run entry в Inno log подтверждают выбор. Assertions не ослаблялись.
+- Все 13 видимых запусков дали ожидаемый исход: initial/stable/upgrade/reinstall
+  и три uninstall — exit0; чужой каталог, downgrade до/после uninstall, чужая
+  идентичность и denied-update — exit7; denied-uninstall — exit1 с ожидаемым
+  диалогом. У каждого шага есть PNG/текст окна/actions, silent flags отсутствуют.
+- Семь групп исходного runner passed: per-user установка/HKCU/no HKLM и реальные
+  ярлыки; одновременные каналы и отдельные данные/origins/queues; running upgrade;
+  отказы без замены/убийства host; running uninstall/reinstall; сохранение bytes
+  базы и синтетического backup sentinel; точный replay исходной команды после
+  update и reinstall без дубликатов. Другой канал продолжал работать.
+- Финальный runner exit0, stderr0, scheduled task result0. Программы удалены
+  штатно; fixture OS secrets очищены, свои данные архивированы с проверкой
+  каждого файла до удаления. Независимый guest readback подтвердил отсутствие
+  binaries/каталогов данных/ярлыков/HKCU uninstall keys обоих каналов и процессов
+  runner/driver/host. Browser-profile и session files остаются private/ignored.
+- Исходные неуспешные/прерванные попытки сохранены раздельно: packaging Playwright,
+  caption/foreground driver, пауза разработчика, postinstall Launch и обрезанный
+  native stderr. Неполный экспорт самых ранних открытых логов явно обозначен;
+  поздний shared-read экспорт исправляет обвязку, не выдаёт ранние отказы за pass.
+  Финальные 220 файлов экспортированы и сверены по SHA-256 на хосте; комплект
+  перенесённого инструмента/fixture/companion (121 файл) также сверен в госте
+  с исходным tool-manifest, включая исполняемый EXE и UI driver.
+- Артефакты: ignored `docs/reports/p08-02/clean-vm/headed-final-20261129-231851/`:
+  `baseline.json`, `tool-manifest.json`, `tool-receipt.json`, `verification.json`,
+  `final-guest-check.json`, `final-vm.json`, `latest-export.json` и
+  `guest-export-20261129-232423/`. Предыдущие попытки — соседние headed*/autonomous*
+  каталоги; guest timestamps после restore отличаются от host timestamps и не
+  используются для сравнения длительности разных прогонов.
+- P08.02/.3 done локально по runtime evidence, GAP-058 resolved; A37/T11 partial,
+  все 98 определений/состояний критериев и 79 остальных problem states сохранены.
+  После приёмки VM оставалась Running; по LOG-989 штатно выключена, Off проверено.
+  Автоматических тестовых процессов нет.
+  Нет commit/push/PR/нового CI/релиза; P08/P09, APK и A63 не принимаются.
+
+Пять правил: install/uninstall/reinstall обратимы и сохраняют данные; человек
+и агент используют прежние owner CLI/прикладной API, UI автоматизирует обычные
+кнопки; EV/журнал/очередь/development обновлены; Android runtime не менялся и
+новая Device-приёмка не заявляется; channels.json и core/SQLite остаются
+единственными авторитетными источниками. Следующий шаг — P08.03, ещё не начат.
+
+Итог LOG-986: P08.02.1/.2 `done`, приняты PR146/head920a57e в nightly65947ed
+после всех37 SUCCESS/required4 и полного feedback без замечаний.
+P08.02.3/родитель остаются `blocked` GAP-058; A37/T11 partial.
+
 ## Карточка
 
 - Поручение: приступить к следующему шагу в отдельной ветке, LOG-982.
@@ -149,3 +218,34 @@ checkpoints. Перед PR сняты настоящие native Before/After и�
 Картинки просмотрены, читаемы и без private data; вне Git, GitHub attachments.
 Native Stop exit0 и fixture OS keys/browser tabs cleanup подтверждены.
 Новый CI/feedback/интеграция ещё ожидаются и не объявляются успешными.
+
+## PR146 / LOG-985
+
+Commit `920a57e136a817f72c63c6def88accc6453e935d`, 32 файла,1452+/42−,
+создан [PR #146](https://github.com/Zeyafix/zedone/pull/146) в nightly.
+Staged review/privacy/noreply/audit passed; production/test source неизменен
+после локального proof. Title/body/credit/base/head readback совпал, behind0,
+ready/mergeable; весь feedback пуст, pagination нет. Обе attachments HTTP200
+и побайтово равны просмотренным оригиналам. Initial CI2 SUCCESS/31 pending,
+failures0; полный итог ещё ожидается, merge не выполнен. Пользователь разрешил
+merge/delete после успеха, не закрытие GAP-058/.3/A37 или публикацию release.
+Checkpoint публикации локальный, без нового commit/push.
+
+## Интеграция PR146 / LOG-986
+
+Все37 checks на 920a57e136a817f72c63c6def88accc6453e935d SUCCESS, required4 SUCCESS,
+полный feedback без замечаний/pagination. Runs46277145380/46277145448/
+46277145541 attempt1 completed/success (14/20/3 jobs). Original metadata/
+jobs/ZIP logs и SHA-256 сохранены в ignored docs/reports/p08-02/pr146-ci.
+Четыре native gates показали ROUTING success/REQUIRED true/RESULT success.
+
+Protected merge 65947edd8f6596e3961302d4d978e4167a96a319 в nightly имеет родителей
+00b0bfb693488dabe9a8f735ac56c42bc59d5c8c / 920a57e136a817f72c63c6def88accc6453e935d и
+tree cedb2ab838de38b31b7c3eedfe4056702cc620f7, равный проверенному head.
+Local nightly/origin совпадают, main883e0ea76c769183ec86a49aefcfcfbc1bb3953b сохранён.
+Оба dirty checkpoint побайтово прежние после equal-tree switch. Feature
+удалена local/remote/tracking, другие worktrees не менялись. P08.02.1/.2
+done; .3/родитель blocked GAP-058, A37/T11 partial. Остальные состояния и
+обязательства прежние; чистая Windows/поставка/релиз не принимаются.
+Post-merge push CI не объявляется завершённым. Итоговые записи локальные,
+без нового commit/push; наблюдение PR снимается при передаче.

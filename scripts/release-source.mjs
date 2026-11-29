@@ -68,7 +68,12 @@ export async function verifySource(event, repository, runId, request) {
 export function githubRequest(token, fetcher = fetch) {
   if (!token) throw new Error("Missing status token.");
   return async (path, options = {}) => {
-    if (!path.startsWith("/repos/") || path.includes("..")) throw new Error("Invalid GitHub API path.");
+    let decoded;
+    try { decoded = decodeURIComponent(path.split(/[?#]/, 1)[0]); }
+    catch { throw new Error("Invalid GitHub API path."); }
+    if (!path.startsWith("/repos/") || decoded.includes("\\") || /(?:^|\/)\.{1,2}(?:\/|$)/.test(decoded)) {
+      throw new Error("Invalid GitHub API path.");
+    }
     const response = await fetcher(`https://api.github.com${path}`, {
       method: options.method ?? "GET", redirect: "error", signal: AbortSignal.timeout(15000),
       headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2026-03-10", "Content-Type": "application/json", "User-Agent": "ZeDone-CI" },

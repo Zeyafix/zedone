@@ -66,6 +66,14 @@ Workflow читает GitHub metadata из доверенного default code �
 PR head. Права записи ограничены commit statuses; реальная проверка token/
 status binding выполняется в .2.2 до включения обязательного context.
 
+Для bootstrap сначала защитить принятый nightly четырьмя platform gates и
+выбрать его default; main с обязательным `release-source` включается после
+реального положительного/отрицательного metadata результата. Если сам gate
+ошибочен, исправление проходит обычным PR nightly и полным затронутым CI.
+Trusted workflow затем использует принятый default code. Не подделывать
+success и не исполнять исправление из непроверенного PR head ради самопроверки.
+Снимок прежнего default/protection сохраняется до первого изменения.
+
 Перед merge проверить свежий status от GitHub Actions именно для текущего
 `PR #N` и head/base, а не успех другого PR с тем же SHA. Нативные statuses
 связаны с SHA; live metadata и описание статуса сохраняют связь с PR.

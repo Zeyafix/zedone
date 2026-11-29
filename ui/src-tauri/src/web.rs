@@ -14,6 +14,10 @@ use std::sync::Arc;
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' http: https:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 pub fn router(shell: Shell, address: std::net::SocketAddr) -> Router {
+    shared_router(Arc::new(shell), address)
+}
+
+pub fn shared_router(shell: Arc<Shell>, address: std::net::SocketAddr) -> Router {
     let origin = format!("http://{address}");
     let authority = address.to_string();
     let service = shell.service.clone();
@@ -52,7 +56,7 @@ pub fn router(shell: Shell, address: std::net::SocketAddr) -> Router {
         .route("/host/devices/{operation}", post(devices))
         .route("/host/backup-folder", post(backup_folder))
         .layer(DefaultBodyLimit::max(zedone_adapters::MAX_REQUEST_BYTES))
-        .with_state(Arc::new(shell));
+        .with_state(shell);
     let app = if let Some(maintenance) = maintenance {
         assets.merge(zedone_adapters::http::maintenance_router(
             maintenance,

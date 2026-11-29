@@ -7,15 +7,25 @@ use serde::{Deserialize, Serialize};
 use std::{io::Read, path::Path};
 use zedone_adapters::Service;
 
+#[cfg(not(target_os = "android"))]
+pub mod application;
 pub mod backup_folders;
+#[cfg(not(target_os = "android"))]
+pub mod desktop;
 #[cfg(target_os = "android")]
 pub mod devices;
 #[cfg(target_os = "android")]
 mod files;
+#[cfg(not(target_os = "android"))]
+mod http_address;
+#[cfg(not(target_os = "android"))]
+pub mod instance;
 #[cfg(all(target_os = "android", feature = "pairing-acceptance"))]
 mod pairing_acceptance;
 #[cfg(target_os = "android")]
 pub mod secrets;
+#[cfg(windows)]
+pub mod tray;
 pub mod web;
 
 #[derive(Deserialize, Serialize)]
@@ -44,10 +54,26 @@ pub struct Shell {
             std::sync::Arc<dyn zedone_adapters::device_control::DeviceControl>,
         )>,
     >,
-    _maintenance_listener: Option<zedone_adapters::maintenance::LocalListener>,
+    maintenance_listener: tokio::sync::Mutex<Option<zedone_adapters::maintenance::LocalListener>>,
 }
 
 impl Shell {
+    pub async fn shutdown(&self) -> Result<(), zedone_core::error::CommandError> {
+        if let Some(listener) = self.maintenance_listener.lock().await.take() {
+            listener.shutdown().await;
+        }
+        if let Some(maintenance) = &self.maintenance {
+            return maintenance.shutdown().await;
+        }
+        if let Some(devices) = &self.devices {
+            devices.shutdown().await;
+        }
+        if let Some(service) = &self.service {
+            service.storage_shutdown().await?;
+        }
+        Ok(())
+    }
+
     pub fn new(service: Option<Service>, credential_path: std::path::PathBuf) -> Self {
         #[cfg(windows)]
         let devices = service.as_ref().and_then(|service| {
@@ -75,7 +101,7 @@ impl Shell {
             devices,
             maintenance: None,
             resumed_devices: std::sync::Mutex::new(None),
-            _maintenance_listener: None,
+            maintenance_listener: tokio::sync::Mutex::new(None),
         }
     }
 
@@ -215,12 +241,16 @@ pub async fn open_shell(directory: &Path) -> Shell {
                 controller.register_device(device.clone());
                 *shell.resumed_devices.lock().expect("new lock") = Some((0, device));
             }
-            shell._maintenance_listener = controller.start_loopback().await.ok();
+            *shell.maintenance_listener.get_mut() = controller.start_loopback().await.ok();
             shell.maintenance = Some(controller);
         }
         Err(_) => {
-            shell.service = None;
-            shell.devices = None;
+            if let Some(devices) = shell.devices.take() {
+                devices.shutdown().await;
+            }
+            if let Some(service) = shell.service.take() {
+                let _ = service.storage_shutdown().await;
+            }
         }
     }
     shell

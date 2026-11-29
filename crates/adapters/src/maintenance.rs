@@ -3,7 +3,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 use zedone_core::{
@@ -18,6 +18,7 @@ use zedone_storage::{
 };
 
 pub struct Maintenance {
+    stopping: AtomicBool,
     engine: Arc<Mutex<Emergency>>,
     service: Mutex<Option<Service>>,
     path: PathBuf,
@@ -27,6 +28,39 @@ pub struct Maintenance {
     endpoint: Mutex<Option<String>>,
 }
 impl Maintenance {
+    pub async fn shutdown(&self) -> Result<(), CommandError> {
+        self.stopping.store(true, Ordering::Release);
+        let _guard = self.operations.lock().await;
+        let devices = self
+            .devices
+            .lock()
+            .map_err(|_| CommandError {
+                code: ErrorCode::Unavailable,
+            })?
+            .iter()
+            .filter_map(Weak::upgrade)
+            .collect::<Vec<_>>();
+        for device in devices {
+            device.shutdown().await;
+        }
+        let service = self
+            .service
+            .lock()
+            .map_err(|_| CommandError {
+                code: ErrorCode::Unavailable,
+            })?
+            .take();
+        if let Some(service) = service {
+            service.storage_shutdown().await?;
+        }
+        self.engine
+            .lock()
+            .map_err(|_| CommandError {
+                code: ErrorCode::Unavailable,
+            })?
+            .close();
+        Ok(())
+    }
     pub async fn owner_access(&self, key: &str) -> Result<(), CommandError> {
         let engine = self.engine.clone();
         let key = key.to_owned();
@@ -87,6 +121,7 @@ impl Maintenance {
         })?
         .map_err(CommandError::from)?;
         Ok(Arc::new(Self {
+            stopping: AtomicBool::new(false),
             engine: Arc::new(Mutex::new(engine)),
             service: Mutex::new(service),
             path,
@@ -164,6 +199,11 @@ impl Maintenance {
         command: MaintenanceCommand,
     ) -> Result<Execution<MaintenanceView>, CommandError> {
         let _guard = self.operations.lock().await;
+        if self.stopping.load(Ordering::Acquire) {
+            return Err(CommandError {
+                code: ErrorCode::Unavailable,
+            });
+        }
         let engine = self.engine.clone();
         let check_key = key.clone();
         let checked = command.clone();
@@ -202,12 +242,7 @@ impl Maintenance {
                 })?
                 .take();
             if let Some(service) = old {
-                service
-                    .storage
-                    .clone()
-                    .shutdown()
-                    .await
-                    .map_err(CommandError::from)?;
+                service.storage_shutdown().await?;
             }
             self.generation.fetch_add(1, Ordering::AcqRel);
         }
@@ -288,8 +323,13 @@ impl LocalListener {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
-        self.task.abort();
-        let _ = (&mut self.task).await;
+        if tokio::time::timeout(std::time::Duration::from_secs(15), &mut self.task)
+            .await
+            .is_err()
+        {
+            self.task.abort();
+            let _ = (&mut self.task).await;
+        }
     }
 }
 impl Drop for LocalListener {

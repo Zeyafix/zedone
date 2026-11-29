@@ -74,6 +74,9 @@ pub struct Service {
 
 impl Service {
     pub async fn storage_shutdown(&self) -> Result<(), CommandError> {
+        if let Some(backups) = &self.backups {
+            backups.shutdown().await;
+        }
         self.storage
             .clone()
             .shutdown()

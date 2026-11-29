@@ -1,14 +1,21 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{sync::Arc, time::Duration};
-use tokio::{sync::Notify, task::JoinHandle};
+use tokio::{
+    sync::{Mutex, Notify},
+    task::JoinHandle,
+};
 use zedone_storage::Storage;
 pub(crate) struct Worker {
     wake: Arc<Notify>,
-    task: JoinHandle<()>,
+    task: Mutex<Option<JoinHandle<()>>>,
+    stopping: Arc<AtomicBool>,
 }
 impl Worker {
     pub(crate) fn new(storage: Storage) -> Self {
         let wake = Arc::new(Notify::new());
         let notify = wake.clone();
+        let stopping = Arc::new(AtomicBool::new(false));
+        let stopped = stopping.clone();
         let task = tokio::spawn(async move {
             let _ = storage.cleanup_backup_location().await;
             let _ = storage.initialize_daily_backups().await;
@@ -17,7 +24,7 @@ impl Worker {
             let mut failed = true;
             let mut last_day = None;
             let mut cleanup = std::time::Instant::now();
-            loop {
+            while !stopped.load(Ordering::Acquire) {
                 if cleanup.elapsed() >= Duration::from_secs(300) {
                     let _ = storage.cleanup_backup_location().await;
                     let _ = storage.retry_daily_cleanup().await;
@@ -38,7 +45,19 @@ impl Worker {
                 }
             }
         });
-        Self { wake, task }
+        Self {
+            wake,
+            task: Mutex::new(Some(task)),
+            stopping,
+        }
+    }
+    pub(crate) async fn shutdown(&self) {
+        self.stopping.store(true, Ordering::Release);
+        self.wake.notify_one();
+        let mut task = self.task.lock().await;
+        if let Some(task) = task.take() {
+            let _ = task.await;
+        }
     }
     pub(crate) fn notify(&self) {
         self.wake.notify_one();
@@ -46,6 +65,8 @@ impl Worker {
 }
 impl Drop for Worker {
     fn drop(&mut self) {
-        self.task.abort();
+        if let Some(task) = self.task.get_mut().take() {
+            task.abort();
+        }
     }
 }

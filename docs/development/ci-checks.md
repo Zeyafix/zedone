@@ -1,5 +1,17 @@
 # Проверки PR и кэши сборки
 
+Текущие настройки P08.00.2.2: default nightly с четырьмя обязательными
+platform gates; main требует те же четыре и exact-head `release-source`.
+BUG-012 transport исправлен PR139/4e20dce, real positive source подтверждён
+trusted workflow46193663308. Автоматически отменённые старые runs не являются
+прошедшим CI: их strict gates корректно fail на cancelled, актуальные runs
+проверяются перед merge. GitHub может учитывать отдельные required push/PR
+suites на одном SHA, даже если сводка показывает только последние PR checks.
+При native отказе читать checks head/test-merge и сохранять исходный
+cancelled run до адресного повтора; успешная PR матрица не отменяет push отказ.
+Reversal settings/readback выполнен, merge flows
+ещё проверяются; итоговый источник приёмки — EV-170/EV-171 и журнал.
+
 ## Источник PR main — P08.00.2.1
 
 Отдельный [trusted metadata workflow](../../.github/workflows/release-source.yml)

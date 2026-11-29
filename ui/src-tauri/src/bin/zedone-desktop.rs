@@ -9,7 +9,23 @@ fn main() {
 }
 #[cfg(not(target_os = "android"))]
 fn run() -> zedone_shell::desktop::Result<()> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(package) = zedone_shell::installation::package()? {
+        if args == ["--installation-info"] {
+            println!("{}", serde_json::to_string(&package)?);
+            return Ok(());
+        }
+        let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA unavailable")?;
+        args =
+            zedone_shell::installation::arguments(&args, &package, std::path::Path::new(&local))?;
+        let directory = std::path::Path::new(&args[1]);
+        if args.get(2).is_some_and(|value| value == "--prepare-update") {
+            return tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(zedone_shell::installation::prepare_update(directory));
+        }
+    }
     if args.get(2).is_some_and(|value| value == "--control") {
         return tokio::runtime::Builder::new_current_thread()
             .enable_all()

@@ -1,0 +1,7 @@
+[
+  "advapi32.dll", "ntdll.dll", "kernel32.dll",
+  "api-ms-win-core-synch-l1-2-0.dll", "user32.dll", "shell32.dll",
+  "gdi32.dll", "msimg32.dll", "comctl32.dll",
+  "api-ms-win-core-winrt-l1-1-0.dll", "combase.dll", "oleaut32.dll",
+  "bcryptprimitives.dll", "ws2_32.dll", "bcrypt.dll"
+]

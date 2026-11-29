@@ -9,6 +9,31 @@ struct Address {
     port: u16,
 }
 
+pub(crate) fn configure(directory: &Path, port: u16) -> crate::desktop::Result<()> {
+    let path = directory.join(FILE);
+    match std::fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.file_type().is_file() => {
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)?
+                .take(129)
+                .read_to_end(&mut bytes)?;
+            if bytes.len() > 128 || serde_json::from_slice::<Address>(&bytes)?.port != port {
+                return Err(
+                    "saved interface address differs from this channel; retain the configuration"
+                        .into(),
+                );
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(directory)?;
+            publish(directory, port)?;
+        }
+        Ok(_) => return Err("invalid saved interface address".into()),
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
+}
+
 pub(crate) async fn bind(
     directory: &Path,
 ) -> crate::desktop::Result<(tokio::net::TcpListener, bool)> {

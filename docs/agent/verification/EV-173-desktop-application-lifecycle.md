@@ -1,5 +1,9 @@
 # EV-173 — Полный P08.01: жизненный цикл приложения
 
+Итог LOG-981: P08.01/.1–.4 `done` через PR #145/nightly00b0bfb.
+Финальные CI37/required4 и feedback приняты; поставляемая приёмка
+T11/A11/A27 остаётся `partial`. Ниже локальные и публикационные доказательства.
+
 ## Карточка
 
 - Поручение: весь P08.01, LOG-976/978. Ветка `feat/p08-01-windows-lifecycle`
@@ -135,8 +139,8 @@ restart, полный перезапуск браузера, сохранённ�
   `zedone.http.json` для порта. Discovery содержит адрес/pin текущего процесса,
   browser queue хранит намерения и сверяет их результат через прежний API.
 
-Продолжение: exact-head CI/feedback и интеграция PR #145 по поручению.
-P08 остаётся `in_progress`, последний `done` — P08.00.
+Продолжение после LOG-981: P08.02 planned, по следующему поручению.
+P08 остаётся `in_progress`, последний `done` — P08.01.
 P08.02 не начат; P07 partial/FIX.09/GAP-028/053/POST.01/02 не закрыты.
 
 ## Публикация и исходный отказ CI — LOG-979/980
@@ -161,3 +165,30 @@ probe подтвердил ReferenceError для `suffix`, `desktopLifecycle` и
 ABI ownership/tool-cache/Rust guards сохранены. Comments514/diff passed,
 исходные red/green/CI logs в ignored reports. Новый CI/интеграция pending;
 успешный локальный guard не подменяет исходный неуспешный CI.
+
+## Итог CI и интеграция — LOG-981
+
+PR #145/head a913839f5502b369f152a0cfe2865f278ec1a80b: последние37 checks
+завершены,36 SUCCESS/1 ожидаемый legacy skip; все4 required gates SUCCESS.
+Полный feedback/review threads прочитаны без truncation, замечаний нет.
+Финальные workflows46261750951/46261750991/46261751086 attempt1 SUCCESS;
+полные metadata/jobs/log archives с SHA-256 в ignored reports.
+
+Предыдущий Android46256820084 attempt1 превысил15m в pairing-tags после
+successful трёх suites с восстановлением APK/files; GitHub annotation
+подтверждает timeout, aggregate отказал RESULT=cancelled. Original сохранён,
+same-head recovery attempt2 SUCCESS. Последние workflows запущены edited
+описания PR без изменения кода; merge выполнен только после их успеха.
+Исходный guard failure на6c66e55 также сохранён отдельно.
+
+Merge nightly00b0bfb693488dabe9a8f735ac56c42bc59d5c8c, parents8635ac0/a913839,
+tree32479f8acb2f8c01751d79e6fd6b7727be63d503 равен checked head. Из чистой
+рабочей копии local nightly обновлён ff-only и совпадает с origin; main883e0ea
+сохранён. Feature удалена local/remote/tracking, watch145 снят. Собственный
+baseline checkout и тестовые процессы/вкладки очищены, другие worktrees
+не изменялись. Новые post-merge push checks здесь не объявляются завершёнными.
+
+P08.01/.1–.4 done, active_work null; P08.02 planned/не начат. T11/A11/A27
+partial до поставляемой приёмки P08.06; прежние определения/остальные95
+states/79 problems неизменны. Итоговые post-merge docs records локальные,
+без нового commit/CI; функционал/пять правил остаются в проверенном scope.

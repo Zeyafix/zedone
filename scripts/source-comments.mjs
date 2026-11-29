@@ -220,6 +220,41 @@ function sqlComments(text) {
   return spans;
 }
 
+function innoComments(text) {
+  const spans = [];
+  let code = false, offset = 0;
+  for (const line of text.split(/(?<=\n)/)) {
+    if (/^\s*\[Code\]\s*$/i.test(line)) code = true;
+    if (!code) {
+      const leading = line.match(/^\s*;/);
+      if (leading) spans.push([offset + leading[0].length - 1, offset + line.trimEnd().length]);
+      if (/^\s*#/.test(line)) for (const [start,end] of cComments(line,false)) spans.push([offset+start,offset+end]);
+      offset += line.length;
+      continue;
+    }
+    break;
+  }
+  for (let i=offset; i<text.length;) {
+    if (text[i] === "'") {
+      i++;
+      while (i<text.length) {
+        if (text[i] !== "'") i++;
+        else if (text[i+1] === "'") i+=2;
+        else { i++; break; }
+      }
+    } else if (text.startsWith("//",i)) {
+      const end = text.indexOf("\n",i);
+      spans.push([i,end<0?text.length:end]); i=end<0?text.length:end;
+    } else if (text.startsWith("(*",i) || text[i] === "{") {
+      const delimiter=text[i] === "{" ? "}" : "*)";
+      const end=text.indexOf(delimiter,i+1);
+      if(end<0)throw new Error("Unclosed Pascal comment");
+      spans.push([i,end+delimiter.length]); i=end+delimiter.length;
+    } else i++;
+  }
+  return spans;
+}
+
 export function comments(text, file) {
   switch (extname(file)) {
     case ".rs": return cComments(text, true);
@@ -233,6 +268,7 @@ export function comments(text, file) {
     case ".sql": return sqlComments(text);
     case ".sh": return shellComments(text);
     case ".pro": return shellComments(text);
+    case ".iss": return innoComments(text);
     case ".ps1": {
       const command = String.raw`$tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile($env:ZEDONE_COMMENT_SOURCE, [ref]$tokens, [ref]$errors) | Out-Null; if ($errors.Count) { throw ($errors | Out-String) }; $spans = @($tokens | Where-Object { $_.Kind -eq 'Comment' -and $_.Text -notmatch '^#Requires\b' } | ForEach-Object { ,@($_.Extent.StartOffset, $_.Extent.EndOffset) }); ConvertTo-Json -Compress -InputObject $spans`;
       const directory = mkdtempSync(resolve(tmpdir(), "zedone-comment-source-"));

@@ -19,6 +19,8 @@ enum UserEvent {
     Finished(std::result::Result<(), String>),
 }
 pub fn run(directory: PathBuf) -> desktop::Result<()> {
+    let title =
+        crate::installation::package()?.map_or_else(|| "ZeDone".to_owned(), |p| p.identity.name);
     let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let worker = std::thread::spawn(move || {
@@ -40,8 +42,8 @@ pub fn run(directory: PathBuf) -> desktop::Result<()> {
     let mut active: Option<(Arc<Application>, tokio::runtime::Handle)> = None;
     let mut result = Ok(());
     let events = event_loop.create_proxy();
-    let open_item = MenuItem::with_id("application.open", "Открыть ZeDone", true, None);
-    let stop_item = MenuItem::with_id("application.stop", "Завершить ZeDone", true, None);
+    let open_item = MenuItem::with_id("application.open", format!("Открыть {title}"), true, None);
+    let stop_item = MenuItem::with_id("application.stop", format!("Завершить {title}"), true, None);
     let previous = MenuEvent::set_event_handler(Some(Arc::new(move |event| {
         let action = match event.id.as_ref() {
             "application.open" => Action::Open,
@@ -74,7 +76,7 @@ pub fn run(directory: PathBuf) -> desktop::Result<()> {
                         }
                         Ok(TrayIconBuilder::new()
                             .with_id("zedone")
-                            .with_tooltip("ZeDone")
+                            .with_tooltip(title.as_str())
                             .with_icon(Icon::from_rgba(rgba, 32, 32)?)
                             .with_menu(Box::new(menu))
                             .build()?)

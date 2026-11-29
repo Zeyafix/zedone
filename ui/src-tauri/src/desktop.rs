@@ -117,6 +117,9 @@ pub async fn run_host(
     open: bool,
     ready: impl FnOnce(Arc<Application>),
 ) -> Result<()> {
+    if let Some(package) = crate::installation::package()? {
+        crate::installation::check_http_port(directory, &package)?;
+    }
     let (listener, save_address) = crate::http_address::bind(directory).await?;
     let shell = Arc::new(crate::open_shell(directory).await);
     let result: Result<()> = async {

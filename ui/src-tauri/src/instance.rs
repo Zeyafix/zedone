@@ -36,6 +36,8 @@ impl From<io::Error> for InstanceError {
 
 pub struct Instance {
     _file: File,
+    #[cfg(windows)]
+    _update: File,
     discovery: Option<(std::path::PathBuf, Vec<u8>)>,
 }
 
@@ -57,10 +59,32 @@ impl Instance {
             .truncate(false)
             .open(path)?;
         match file.try_lock() {
-            Ok(()) => Ok(Self {
-                _file: file,
-                discovery: None,
-            }),
+            Ok(()) => {
+                #[cfg(windows)]
+                let update = {
+                    use std::os::windows::fs::OpenOptionsExt;
+                    let path = directory.join("zedone.update.lock");
+                    match fs::symlink_metadata(&path) {
+                        Ok(metadata) if metadata.file_type().is_file() => (),
+                        Ok(_) => return Err(io::Error::other("invalid update lock file").into()),
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                                Ok(file) => drop(file),
+                                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
+                                Err(error) => return Err(error.into()),
+                            }
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
+                    OpenOptions::new().read(true).share_mode(1).open(path)?
+                };
+                Ok(Self {
+                    _file: file,
+                    #[cfg(windows)]
+                    _update: update,
+                    discovery: None,
+                })
+            }
             Err(TryLockError::WouldBlock) => Err(InstanceError::AlreadyRunning),
             Err(TryLockError::Error(error)) => Err(error.into()),
         }

@@ -19,6 +19,8 @@ mod files;
 #[cfg(not(target_os = "android"))]
 mod http_address;
 #[cfg(not(target_os = "android"))]
+pub mod installation;
+#[cfg(not(target_os = "android"))]
 pub mod instance;
 #[cfg(all(target_os = "android", feature = "pairing-acceptance"))]
 mod pairing_acceptance;

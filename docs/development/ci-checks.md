@@ -9,8 +9,9 @@ trusted workflow46193663308. Автоматически отменённые с�
 suites на одном SHA, даже если сводка показывает только последние PR checks.
 При native отказе читать checks head/test-merge и сохранять исходный
 cancelled run до адресного повтора; успешная PR матрица не отменяет push отказ.
-Reversal settings/readback выполнен, merge flows
-ещё проверяются; итоговый источник приёмки — EV-170/EV-171 и журнал.
+Возврат settings/readback/reapply, ordinary/nightly promotion/hotfix/return
+и pinned release-source проверены: P08.00 принят в scope EV-170/EV-171.
+Полная поставка/критерий T11 остаются последующими шагами, без нового UI claim.
 
 ## Источник PR main — P08.00.2.1
 

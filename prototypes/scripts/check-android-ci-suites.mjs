@@ -300,6 +300,7 @@ for (const [code, stderr, reason] of [[0,'',''], [101,'private-key-secret fixtur
   try {
     await runInNewContext('(async () => {' + serverSetup + failureReport + '})()', {
       root:'/fixture', report:'/fixture/reports/pairing run', testBinary:'fixture-test', process:{env:{}},
+      suffix:'', desktopLifecycle:false, desktopStopError:undefined,
       mkdir:async()=>{}, Date:{now:()=>now+=100}, resolve,
       Bun:{
         file:path=>({path, text:async()=>{

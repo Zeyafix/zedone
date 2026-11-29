@@ -10,8 +10,8 @@ current_stage_state: in_progress
 current_step: P08.01
 last_completed_stage: P06
 last_completed_step: P08.00
-active_work: "Публикация полного P08.01 в nightly; после успешного CI/feedback выполнить merge и удалить ветку по поручению разработчика, LOG-979."
-next_action: "Опубликовать PR полного P08.01, проверить exact-head CI и полный feedback; при успехе merge commit в nightly и удаление временной ветки. P08.02 не начинать автоматически."
+active_work: "PR #145 полного P08.01: первоначальный Android CI обнаружил неполный VM context проверки; исправлен локально, новый exact-head CI/feedback ожидается, LOG-980."
+next_action: "Отправить исправление guard harness в PR #145, проверить exact-head CI и полный feedback; при успехе merge commit в nightly и удаление временной ветки. P08.02 не начинать автоматически."
 passed_acceptance: [T03, T05, T06, T07, T09, T13, T14, T15, T16, T17, A03, A04, A05, A06, A08, A09, A12, A13, A14, A15, A16, A17, A19, A20, A22, A23, A24, A25, A26, A29, A31, A32, A35, A38, A39, A40, A42, A43, A46, A48, A49, A51, A52, A53, A57, A58, A59, M05, M06, S01, S02, S03, S04, S05, S06, S07, S08, S09, S10]
 open_bugs: []
 open_gaps: [GAP-007, GAP-012, GAP-013, GAP-020, GAP-028, GAP-032, GAP-034, GAP-035, GAP-036, GAP-038, GAP-039, GAP-042, GAP-043, GAP-046, GAP-047, GAP-048, GAP-049, GAP-050, GAP-053, GAP-054, GAP-055, GAP-056]
@@ -20,7 +20,7 @@ open_decisions: [DEC-001, DEC-002, DEC-003, DEC-004, DEC-005, DEC-006, DEC-007, 
 blocking_current_stage: []
 blocking_current_step: []
 visual_exploration: "Графит, Шов и Минерал интегрированы PR #48 как примеры; в P05.01 применены как ориентиры структуры с утверждёнными цветами. Windows/Android UI проверен локально; EV-064/LOG-308."
-last_event: LOG-979
+last_event: LOG-980
 ```
 
 Весь P08.01 и .1–.4 verified локально в feat/p08-01-windows-lifecycle
@@ -10404,3 +10404,24 @@ Merge/delete не поручены. Пять правил в scope прежни�
   protected checks, не считать pending/expected skips выполненной приёмкой.
   P08.01 остаётся verified; T11/A11/A27 partial, остальные критерии/проблемы
   прежние. После merge сохранить фактические SHA/tree/cleanup и передачу.
+
+### LOG-980 — 2026-11-29 — Исправлен VM context проверки Android CI
+
+- PR145/6c66e55 опубликован в nightly, initial readback body/title/head/base/
+  credit/media совпал, полный feedback пуст. Обе настоящие static attachments
+  после привязки доступны HTTP200 и совпадают SHA-256 с просмотренными файлами.
+- Первый Android workflow46256422644, job141325989289 prototype-native
+  отказал на check-android-ci-suites: успешный fixture получил исключение.
+  Исходный CI log сохранён отдельно; сборка/native Android ещё не начинались.
+- Локальный исходный guard воспроизводит тот же failure. Изолированный
+  причинный probe последовательно показал ReferenceError для suffix,
+  desktopLifecycle и desktopStopError. Извлечённые части нового pairing-runner
+  требуют эти globals; VM тест не передавал production defaults.
+- В VM context добавлены suffix пустой строки, desktopLifecycle false и
+  desktopStopError undefined. Production runner/продукт/таймауты/assertions
+  не изменены. Все прежние success/error/missing-log/secret-redaction cases,
+  routing/strict aggregate/ABI/tool-cache/Rust guards passed локально.
+- Source comments514 и diff check passed; исходный red и corrected green
+  сохранены раздельно. Новый CI ещё ожидается; T11/A11/A27 partial,
+  остальные определения/состояния и прежние problem rows не меняются.
+  Условие merge/delete прежнее: successful exact-head CI и полный feedback.

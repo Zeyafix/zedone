@@ -14,8 +14,9 @@
 - Срезы: .1 OS ownership; .2 drain HTTP/maintenance/device/backup/storage;
   .3 общий controller, полномочия всей установки и pinned TLS CLI/повторный
   запуск; .4 native Windows tray на том же controller и итоговые проверки.
-- Статус: весь P08.01 и .1–.4 `verified` локально. Commit/push/PR/новый CI/
-  интеграция не выполнялись. A11/A27/T11 `partial`, полного принятия нет.
+- Статус локального checkpoint LOG-978: весь P08.01 и .1–.4 `verified`.
+  На тот момент commit/push/PR/новый CI/интеграция не выполнялись.
+  Публикация и первый CI — ниже. A11/A27/T11 `partial`, полного принятия нет.
   Установщик, каналы, обновления, публикация и P09 — отдельные шаги.
 - Исходные логи, fingerprints, сведения машины и собственные fixtures
   сохранены в ignored `docs/reports/p08-01`; публикуемые документы их не содержат.
@@ -134,6 +135,29 @@ restart, полный перезапуск браузера, сохранённ�
   `zedone.http.json` для порта. Discovery содержит адрес/pin текущего процесса,
   browser queue хранит намерения и сверяет их результат через прежний API.
 
-Следующий шаг: ревью/фиксация целого P08.01 и применимые CI/интеграция по
-поручению. P08 остаётся `in_progress`, последний `done` — P08.00.
+Продолжение: exact-head CI/feedback и интеграция PR #145 по поручению.
+P08 остаётся `in_progress`, последний `done` — P08.00.
 P08.02 не начат; P07 partial/FIX.09/GAP-028/053/POST.01/02 не закрыты.
+
+## Публикация и исходный отказ CI — LOG-979/980
+
+[PR #145](https://github.com/Zeyafix/zedone/pull/145) создан от6c66e55 в
+nightly8635ac0. Title/body/credit/head/base/media прочитаны обратно,
+первоначальный полный feedback пуст. Настоящие static Before/After сняты
+с базового host из isolated checkout и финального native tray; одинаковые
+данные/тема/область и нейтральное native окно позади. Снимки просмотрены,
+приватных данных нет; GitHub attachments доступны HTTP200 и совпадают
+по SHA-256. Медиа вне Git, собственный baseline checkout удалён.
+
+Первый Android CI46256422644/prototype-native141325989289 упал до сборки:
+VM guard извлекает setup/failure-report из pairing-runner, но не передавал
+новые globals. Исходный failure воспроизведён локально; последовательный
+probe подтвердил ReferenceError для `suffix`, `desktopLifecycle` и
+`desktopStopError`. Context теперь явно задаёт production defaults
+`''`/`false`/`undefined`. Продукт и production runner не меняются.
+
+`bun prototypes/scripts/check-android-ci-suites.mjs` теперь passed целиком:
+прежние success/error/missing-log/privacy checks, routing/strict aggregate/
+ABI ownership/tool-cache/Rust guards сохранены. Comments514/diff passed,
+исходные red/green/CI logs в ignored reports. Новый CI/интеграция pending;
+успешный локальный guard не подменяет исходный неуспешный CI.

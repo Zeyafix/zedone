@@ -2,9 +2,10 @@
 
 Текущая конфигурация: default `nightly`, nightly4/main5 обязательных contexts,
 включая `release-source` для main; owner enforcement и merge commit без
-squash/rebase. Новые обычные ветки/PR создавать от/в nightly. Полный процесс
-ещё проверяется в P08.00.2.2, поэтому продолжение брать из журнала/EV-170,
-а не объявлять этап done по наличию настроек. Main пока не стабильный выпуск.
+squash/rebase. Новые обычные ветки/PR создавать от/в nightly. P08.00 принят:
+ordinary/release/hotfix/return и settings restore/reapply verified, EV-170.
+Следующий P08.01 planned, не начат; продолжение брать из журнала/очереди.
+Main становится стабильным выпуском только после P09 и отдельной публикации.
 
 Сначала прочитать текущий статус [журнала](plan-journal.md) и строку
 P08.00.1/.2 [очереди](work-queue.md). Общие правила и возврат настроек —

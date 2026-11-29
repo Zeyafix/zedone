@@ -1,6 +1,6 @@
 # EV-170: введение процесса nightly/main
 
-Дата: 2026-11-29. Шаг: P08.00.2.2. Состояние: in_progress.
+Дата: 2026-11-29. Шаг: P08.00.2.2. Состояние: done; P08.00 принят в инфраструктурном scope.
 Начальная база: `09ae36a` (`main`), дерево checked `99b2b52`.
 
 ## Карточка шага
@@ -173,3 +173,82 @@ readback совпал, feedback пуст; PR/main-push CI pending. Main/nightly 
 в nightly, pinned release/* provenance. Actual release promotion выполнен
 через138/nightly, но release/* source будет проверен отдельно без tag/релиза.
 P08.00/T11 ещё не приняты; шаг не расширяется до упаковки или Device UI.
+
+## Hotfix актуальных инструкций — LOG-969
+
+[PR #141](https://github.com/Zeyafix/zedone/pull/141), exact
+1a3f984c58dc7867a9cd53a61c505bf2c0438f1d, branch hotfix/p08-00-active-branch-docs
+от main5c71504.7 docs/316 additions/15 deletions: действующие settings,
+source proof/FIX.10 resolution, native cancelled-push отказ/recovery и
+acceptance LOG-963–968. Check/diff/privacy/noreply и audit98 criteria/78
+prior problems passed. Source/workflows/caches/product data неизменны.
+
+Readback title/body/credit/head/base и local/remote SHA совпали, feedback
+пуст, ready/behind0/mergeable. Исходный CI0 passed/4 pending, failures нет;
+real hotfix source ещё pending. После принятия140 проверить свежие141
+source/gates и интегрировать hotfix, затем возврат в nightly. Release/* pin
+проверяется отдельно; P08.00/T11 не объявляются done.
+
+## Реальный hotfix source и отдельный push — LOG-970
+
+PR140 own runs46235918225/46235918309/46235918237 completed/success/attempt1:
+7 executed SUCCESS/4 expected matrix skips, required4 SUCCESS. PR141 platform
+46236153055/46236153108/46236153048: те же docs-only outcomes/attempt1;
+source46236153181 completed/success/attempt1, exact head1a3f984, creator
+Actions, `PR #141: accepted hotfix source`. Trusted checkout4e20dce и
+accepted-hotfix log проверены; original full archives/statuses с SHA-256
+сохранены, feedback пуст. Hotfix provenance/runtime принят, merge ещё нет.
+
+Отдельный main-push5c71504 host46235864345/Android46235864361 ещё queued/
+in_progress, environment46235864348 success; failures0 на snapshot.
+Latest required PR4/5 SUCCESS не заменяют завершение full applicable push.
+140/141 пока не сливаются, protection/default прежние, P08.00 in_progress.
+
+## Итоговая приёмка — LOG-971/972
+
+| Поток | Реальное доказательство | Результат |
+| --- | --- | --- |
+| Ordinary → main, отказ | PR136/60b66e8, точная unsupported-source причина от Actions; docs-only gates прошли | Закрыт без merge |
+| Ordinary → nightly | PR137/685d02e,7 SUCCESS/4 skips | Merge5866398 |
+| Nightly promotion → main | PR138/4e20dce, exact accepted-nightly source и applicable CI | Merge5c71504, checked tree |
+| Main → nightly | PR140/5c71504, own docs-only и отдельный full main-push CI passed | Mergefb872be, checked tree |
+| Hotfix от main | PR141/1a3f984, exact accepted-hotfix source,13 checks passed | Merge883e0ea, checked tree |
+| Возврат hotfix | PR142/883e0ea,11 checks passed, main/nightly docs-only pushes passed | Mergea94d586, checked tree |
+| Pinned release/* source | Draft143/a94d586, exact accepted-release source,13 checks passed/attempt1 | Контроль закрыт без merge, diff0 |
+
+Parents и trees140/141/142 проверены по exact Git objects. Main883e0ea и
+nightlya94d586 имеют одинаковое деревоcf6ec4988aa28f4fcfb5ca5fc072a622b14433a7.
+Protected merge commit сохраняет оба направления истории; squash/rebase/
+force/reset не использовались. Dirty docs checkpoint сохранены побайтово
+через CAS/equal-tree переключения, чужие worktrees не менялись.
+
+Full main5c71504 push36 SUCCESS/1 expected skip/attempt1; full nightly4e20dce
+push36 SUCCESS/1 expected skip с host/environment attempt1 и Android attempt2.
+Cancelled Android attempt1 сохранён, его строгий отказ не объявлен успехом;
+адресный recovery20 SUCCESS записан отдельно. Все docs-only PR/push проверки
+140/141/142 и обеих return refs:7 SUCCESS/4 skips, все4 gates SUCCESS/attempt1.
+Original run/job/status/full log archives с SHA-256 остаются в ignored reports.
+
+Source14346237911799 completed/success/attempt1, creator Actions, exact
+`PR #143: accepted release source`; trusted checkouta94d586 и log проверены.
+Control закрыт без merge после обратного чтения результатов. Обычный source
+реально отклонён136; fork/disguised/stale/API-error отказы подтверждены
+локальными causal/production-transport controls, не выдаются за live fork PR.
+
+Final settings readback: default nightly, strict required nightly4/main5 с
+проверенным Actions app15368, owner enforcement, PR/reviews0, resolved
+discussions, merge-only, force/delete banned; прежние rulesets неизменны.
+Native owner direct/force/delete отказы и cleanup проверены на собственной
+ветке с тем же профилем. Полный baseline restore/readback/reapply выполнен
+без изменения refs; новая nightly с принятой работой сохранена.
+
+Пять правил в scope: обратные settings и merge возвраты verified; человек/
+агент используют один GitHub/source процесс; agent/development/CI docs
+актуальны; полные прежние Windows/Linux/Android matrices прошли; refs и
+shared workflows авторитетны, продуктовый API/хранилище не менялись. Новых
+UI/Device доказательств нет. T11 not_run, весь P08 не завершён;98 criterion
+states и78 прежних problems сохранены, BUG-012 resolved. P07/FIX.09/GAP-028/
+053/POST.01/02 прежние. Ни релиза, ни тега, ни installer/channel публикации нет.
+
+P08.00/.2/.2.2 done. Следующий P08.01 planned и не начат. Итоговые records
+проходят отдельный ordinary docs PR nightly; его CI/integration пока pending.

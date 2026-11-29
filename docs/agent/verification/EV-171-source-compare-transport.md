@@ -1,6 +1,6 @@
 # EV-171: разрешённые compare-запросы source gate
 
-Дата: 2026-11-29. Шаг: FIX.10. Состояние: done в nightly/trusted default, BUG-012 resolved; main promotion — EV-170.
+Дата: 2026-11-29. Шаг: FIX.10. Состояние: done в main/nightly/trusted default, BUG-012 resolved; полный процесс — EV-170.
 Ветка: `fix/p08-00-source-comparison`, база: accepted nightly/`5866398`.
 
 ## Карточка шага

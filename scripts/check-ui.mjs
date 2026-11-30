@@ -19,6 +19,7 @@ const nodeVersion = process.env.UI_NODE_VERSION || versions.node;
 assert.equal(node.stdout.toString().trim(), `v${nodeVersion}`, "vue-tsc Node runtime mismatch");
 console.log(`vue-tsc runtime Node ${nodeVersion}; repository baseline ${versions.node}`);
 if (mode !== "--conflicts") {
+  run([process.execPath, "test", resolve(root, "tests/android-package.test.mjs")]);
   run([process.execPath, "test", resolve(root, "tests/qr-scanner.test.ts")]);
   run([process.execPath, "test", resolve(root, "tests/snapshot-files.test.ts")]);
   run([nodePath, "node_modules/vue-tsc/bin/vue-tsc.js", "-p", "ui/tsconfig.json"]);

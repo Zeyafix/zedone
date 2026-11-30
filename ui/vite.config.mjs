@@ -5,7 +5,9 @@ import { checkSources } from "../scripts/source-comments.mjs";
 
 checkSources();
 const channel = process.env.ZEDONE_PACKAGE_CHANNEL;
-const channels = JSON.parse(readFileSync(new URL("../packaging/windows/channels.json", import.meta.url), "utf8"));
+const platform = process.env.ZEDONE_PACKAGE_PLATFORM || "windows";
+if (!["windows", "android"].includes(platform)) throw new Error("Unknown package platform");
+const channels = JSON.parse(readFileSync(new URL(`../packaging/${platform}/channels.json`, import.meta.url), "utf8"));
 if (channel && !Object.hasOwn(channels, channel)) throw new Error("Unknown package channel");
 
 export default defineConfig({

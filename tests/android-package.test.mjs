@@ -1,0 +1,63 @@
+import { test, expect } from "bun:test";
+import { androidPackage, assertAndroidReleaseManifest } from "../scripts/android-package.mjs";
+import { mkdtempSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
+
+test("channels cannot reuse development or each other's installation", () => {
+  const stable = androidPackage("stable", "0.1.0.1");
+  const nightly = androidPackage("nightly", "0.1.0.1");
+  expect(new Set([stable.application_id, nightly.application_id, "app.zedone.local"]).size).toBe(3);
+  expect(stable.name).not.toBe(nightly.name);
+});
+
+test("invalid signing profiles fail before creating output or invoking tools", () => {
+  const directory = mkdtempSync(resolve(tmpdir(), "zedone-apk-negative-"));
+  try {
+    const signing = resolve(directory, "signing.json");
+    const output = resolve(directory, "output");
+    const keystore = resolve(directory, "fixture.jks");
+    writeFileSync(keystore, "synthetic invalid keystore");
+    const secret = "synthetic-secret-must-not-appear-in-output";
+    const base = { channel: "nightly", keystore, alias: "fixture", certificate_sha256: "a".repeat(64) };
+    for (const profile of [{ ...base, channel: "stable" }, { ...base, certificate_sha256: "invalid" }, { ...base, password: secret }, { ...base, alias: "bad alias" }]) {
+      writeFileSync(signing, JSON.stringify(profile));
+      const result = Bun.spawnSync([process.execPath, resolve(import.meta.dir, "../scripts/build-android-package.mjs"), "--channel", "nightly", "--version", "0.1.0.1", "--target", "x86_64", "--signing", signing, "--output", output], {
+        env: { ...process.env, JAVA_HOME: directory, ANDROID_HOME: directory, NDK_HOME: directory, ZEDONE_ANDROID_STORE_PASSWORD: secret, ZEDONE_ANDROID_KEY_PASSWORD: secret },
+      });
+      expect(result.exitCode).not.toBe(0);
+      expect(existsSync(output)).toBe(false);
+      expect(result.stderr.toString() + result.stdout.toString()).not.toContain(secret);
+    }
+  } finally {
+    rmSync(directory, { recursive: true });
+  }
+});
+
+test("every version component preserves upgrade ordering", () => {
+  const versions = ["0.0.0.1", "0.0.0.999", "0.0.1.0", "0.0.99.999", "0.1.0.0", "0.99.99.999", "1.0.0.0", "209.99.99.999"];
+  let previous = 0;
+  for (const version of versions) {
+    const value = androidPackage("nightly", version);
+    expect(value.versionCode).toBeGreaterThan(previous);
+    expect(value.versionCode).toBeLessThanOrEqual(2_100_000_000);
+    previous = value.versionCode;
+  }
+});
+
+test("ambiguous versions and unknown identities fail before build", () => {
+  for (const version of ["0.0.0.0", "1.2.3", "1.2.3.4.5", "01.0.0.1", "0.100.0.1", "0.0.100.1", "0.0.0.1000", "210.0.0.1", "-1.0.0.1", "1.0.0.1\n", "1.0.0.1-beta"]) {
+    expect(() => androidPackage("nightly", version)).toThrow();
+  }
+  for (const channel of ["dev", "__proto__", "constructor", "", "stable "]) expect(() => androidPackage(channel, "0.1.0.1")).toThrow();
+});
+
+test("release manifest rejects debug, test-only and cloud-backup flags", () => {
+  const backupOff = "A: android:allowBackup(0x01010280)=(type 0x12)0x0\n";
+  expect(() => assertAndroidReleaseManifest(backupOff)).not.toThrow();
+  for (const attribute of ["debuggable", "testOnly"]) {
+    expect(() => assertAndroidReleaseManifest(backupOff + `A: android:${attribute}=(type 0x12)0x0\n`)).not.toThrow();
+    expect(() => assertAndroidReleaseManifest(backupOff + `A: android:${attribute}=(type 0x12)0xffffffff\n`)).toThrow();
+  }
+  expect(() => assertAndroidReleaseManifest("A: android:allowBackup=(type 0x12)0xffffffff\n")).toThrow();
+});

@@ -22,7 +22,9 @@ function run(args, cwd = root) {
   assert.equal(result.exitCode, 0, args.join(" "));
 }
 run(["cargo", `+${versions.rust}`, "metadata", "--manifest-path", "src-tauri/Cargo.toml", "--locked", "--offline", "--no-deps", "--format-version", "1"]);
-run(["cargo", `+${versions.rust}`, "tauri", "android", "build", ...(release ? [] : ["--debug"]), "--features", acceptance ? "android-shell,pairing-acceptance" : "android-shell", "--target", target, "--split-per-abi", "--apk", "--ci"]);
+const config = process.env.ZEDONE_ANDROID_TAURI_CONFIG;
+assert.ok(!config || release && process.env.ZEDONE_PACKAGE_PLATFORM === "android", "Package config requires an Android release build");
+run(["cargo", `+${versions.rust}`, "tauri", "android", "build", ...(release ? [] : ["--debug"]), ...(config ? ["--config", config] : []), "--features", acceptance ? "android-shell,pairing-acceptance" : "android-shell", "--target", target, "--split-per-abi", "--apk", "--ci"]);
 const arch = target === "aarch64" ? "arm64" : "x86_64";
 const profile = release ? "release" : "debug";
 if (!release) {

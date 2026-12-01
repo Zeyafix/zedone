@@ -105,7 +105,10 @@ for (const executablePath of paths) for (const touch of [false, true]) for (cons
     if (working) {
       await assert.rejects(stat(resolve(directory, "local-session.json")), { code: "ENOENT" });
       await assert.rejects(stat(resolve(directory, "host-namespace-v1")), { code: "ENOENT" });
-      await panel.getByRole("button", { name: "Открыть пространства после очистки", exact: true }).click();
+      await Promise.all([
+        page.waitForEvent("load"),
+        panel.getByRole("button", { name: "Открыть пространства после очистки", exact: true }).click(),
+      ]);
       if (touch) await page.getByRole("button", { name: "Меню", exact: true }).click();
       await page.getByRole("link", { name: "Пространства", exact: true }).first().click();
       await page.getByText("Для этой установки ещё не настроен локальный доступ. Настройки оформления уже доступны.", { exact: true }).waitFor();

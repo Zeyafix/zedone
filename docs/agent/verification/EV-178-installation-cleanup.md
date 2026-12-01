@@ -156,3 +156,40 @@ done P08.04; P07/FIX.09/POST/P09 и выпуск не расширены.
 включаются по содержимому и происхождению. Before/After базового и финального
 UI сняты на одном fixture с одинаковыми light/1440×1080/framing, просмотрены;
 медиа вне репозитория, GitHub attachments. Новый CI и merge ещё не приняты.
+
+PR [#150](https://github.com/Zeyafix/zedone/pull/150) опубликован в nightly:
+head19617b102a4d398872e4b5192096f195abcd553e, 63 файла, 8198 additions/835 deletions.
+Title/body/credit/base/head readback совпал; ready/mergeable/behind0,
+полный feedback пуст, truncated=false/nextCursor=null. Before/After после
+привязки к PR дали200/image-png и SHA-256 совпал с просмотренными исходниками.
+Начальный readback:5 passed/29 pending, failed0; полный CI ещё не принят.
+LOG-1014; ожидание до условного merge/delete по поручению разработчика.
+Итоговые записи локальные без нового commit/push, A63/T11 partial и
+BUG-013/014/015 in_progress сохранены до CI/интеграции.
+
+LOG-1015: Android `pairing-tags` job142631788943 в run46644398736 attempt1
+отменён: GitHub annotation «The job has exceeded the maximum execution time
+of 15m0s». Все три tag suites, штатное восстановление APK/данных и cleanup
+записаны passed до отмены при завершении; сам job не считается успешным.
+Полный исходный лог, annotations и metadata сохранены. На том же head19617b1
+через штатный ci_rerun запрошен повтор pairing-tags, без
+изменения кода/проверок/бюджетов. Readback27 passed/7 pending и отменённый
+job, feedback пуст без pagination, mergeable/behind0. Общий CI и интеграция
+ожидаются; A63/T11 partial и проблемы прежние. Новый commit/push не делался.
+
+LOG-1016: required wake относится только к environment(windows-2025).
+Readback на прежнем head19617b1:27 passed/7 pending/failed0; pairing-tags,
+три Linux и три Windows job ещё выполняются, итоговые gates не завершены.
+Фактический ci_rerun с фильтром pairing-tags запустил Android workflow
+attempt2 целиком: новые job IDs у всех матриц; это уточняет прежнее ожидание
+точечного повторения. Attempt1 с timeout сохранён, attempt2 ещё не принят.
+Feedback пуст без pagination, mergeable/behind0. Merge/delete ещё не сделаны.
+
+LOG-1017/1018: Linux shell CI на19617b1 прошёл main UI/maintenance и четыре
+cleanup-комбинации, но working-only/touch начал переход через меню до
+перезагрузки после reopen и получил click timeout. BUG-016 исправляет
+синхронизацию теста: реальный load ожидается одновременно с click, до
+последующей навигации. Продуктовые исходники неизменны; все прежние
+assertions/30s budget сохранены, sleeps/retry/force нет. Chrome/Opera12 и
+comments552/diff check passed; отдельный test commit/push и новый exact-head
+CI впереди. Старые failures/annotations/полный log сохранены.

@@ -10,17 +10,17 @@ current_stage_state: in_progress
 current_step: P08.05
 last_completed_stage: P06
 last_completed_step: P08.04
-active_work: "P08.05: публикация PR в nightly; при успешных CI/ревью merge и удаление ветки по поручению разработчика"
-next_action: "Создать PR P08.05 в nightly, проверить полный CI и feedback; при успехе merge/delete по поручению разработчика."
+active_work: "P08.05/PR150: BUG-016 исправлен, Chrome/Opera12 passed; подготовка test commit и нового exact-head CI"
+next_action: "Проверить полный CI/feedback PR150 на head19617b1; при успехе merge в nightly и удаление ветки уже разрешены."
 passed_acceptance: [T03, T05, T06, T07, T09, T13, T14, T15, T16, T17, A03, A04, A05, A06, A08, A09, A12, A13, A14, A15, A16, A17, A19, A20, A22, A23, A24, A25, A26, A29, A31, A32, A35, A38, A39, A40, A42, A43, A46, A48, A49, A51, A52, A53, A57, A58, A59, A60, M05, M06, S01, S02, S03, S04, S05, S06, S07, S08, S09, S10]
-open_bugs: [BUG-013, BUG-014, BUG-015]
+open_bugs: [BUG-013, BUG-014, BUG-015, BUG-016]
 open_gaps: [GAP-007, GAP-012, GAP-013, GAP-020, GAP-028, GAP-032, GAP-034, GAP-035, GAP-036, GAP-038, GAP-039, GAP-042, GAP-043, GAP-046, GAP-047, GAP-048, GAP-049, GAP-050, GAP-053, GAP-054, GAP-055, GAP-056]
 accepted_gaps: [GAP-006]
 open_decisions: [DEC-001, DEC-002, DEC-003, DEC-004, DEC-005, DEC-006, DEC-007, DEC-008, DEC-009]
 blocking_current_stage: []
 blocking_current_step: []
 visual_exploration: "Графит, Шов и Минерал интегрированы PR #48 как примеры; в P05.01 применены как ориентиры структуры с утверждёнными цветами. Windows/Android UI проверен локально; EV-064/LOG-308."
-last_event: LOG-1013
+last_event: LOG-1018
 ```
 
 Весь P08.05 (.1–.5) verified локально в feat/p08-05-installation-cleanup от nightlyd1ce048:
@@ -2413,6 +2413,7 @@ nightly/main/default/protection/обычные/release/hotfix/return поток�
 | BUG-013 | bug | in_progress | P08.05 / A63 | EV-178/LOG-1009: Android OS alias /data/user/0 → /data/data отклонялся строгой проверкой корня. Канонизируется только базовый каталог ОС до продуктового подкаталога; ссылки в данных по-прежнему запрещены. Новый APK: inspect/off-off/cancel/native copies/restart/card/Keystore preservation passed. LOG-1010: полная Device-матрица и native runtime passed; локально исправлен, CI/интеграция впереди. |
 | BUG-014 | bug | in_progress | P08.05 / A63 | EV-178/LOG-1009: полный Rust→SAF cleanup удалял выбранные файлы, но не завершал план из-за передачи вложенного пути как корневого SAF-токена при проверке каталога. Прогресс и чужие файлы сохранены. LOG-1010: исправление scope, новая полная storage-регрессия Windows/native Android и продолжение исходного apply в новом APK passed; чужие байты сохранены. Локально исправлен, CI/интеграция впереди. |
 | BUG-015 | bug | in_progress | P08.05 / A63 | EV-178/LOG-1010: после явного создания новой пустой базы панель восстановления показывала устаревший служебный режим до ручного refresh. После подтверждённого retry интерфейс перезагружает все проекции; усиленная UI-регрессия и Device без ручного refresh показывают «Доступ не настроен» без служебной панели. Локально исправлен, CI/интеграция впереди. |
+| BUG-016 | bug | in_progress | P08.05 / A63 / UI test | EV-178/LOG-1017: Linux CI cleanup touch working-only начал переход через меню до завершения предусмотренной перезагрузки после reopen и получил click timeout. UI-тест теперь заранее ожидает реальный load одновременно с действием reopen, затем открывает меню. Assertions/тайм-ауты не ослаблены, sleeps/retry/force не добавлены; Chrome/Opera12 passed, новый CI/интеграция впереди. |
 | BUG-012 | bug | resolved | P08.00.2.2 / T11, T16 | EV-171/LOG-965: raw substring guard заменён decoded segments; causal red→green/13 tests490, CI13936 SUCCESS+1 expected skip/attempt1, accepted nightly4e20dce с checked tree. Real trusted source138/46193663308 accepted nightly source на exact4e20dce подтверждён полными metadata/logs; root failures сохранены. Main promotion/остальные flows — EV-170, не новая причина GAP. |
 | BUG-011 | bug | resolved | P07.09 / Android restart | EV-164/LOG-920: после восстановления следующий запуск APK падал с `there is no reactor running` в Controller::with_automatic. Возвращён прежний вход setup через tauri::async_runtime::block_on. Новый APK прошёл несколько restart на прежнем состоянии, новый ручной enter/prepare/apply/retry и следующий restart/доступ к пространствам; исходный logcat/SIGABRT сохранён. Исправлено и принято после PR130/a6d9453 со всеми32 SUCCESS и интеграции в dee4048; LOG-923. |
 | GAP-056 | gap | open | PR129 / T16 Android prototype-ui revalidation | LOG-912/EV-162:671180a/job140892850528 failed в board-scenarios.mjs:164 при column reorder gesture: saved() не дождался «Перемещение сохранено.» за прежние10000ms. Предыдущие card reorder/inverse и cross-column/API parity passed; Android probe cleanup completed, assertion полного порядка колонок/дальнейшие native сценарии не достигнуты. Причина жеста/связь с emulator graphics warnings или нагрузкой не установлена; priority normal, обязательный CI job остаётся условием merge. Prototype runtime/board driver не менялись относительно успешного7be4018/job140884222868. Исходные tails/snapshot сохранены; один targeted recovery запрошен, GitHub отказал из-за running workflow, accepted0/limit1. После terminal workflow нужен один запрос без смены кода/assertions/10s; успех сам по себе не закрывает первопричину. LOG-913: terminal workflow подтверждён,30 остальных checks SUCCESS; Android aggregate содержит RESULT failure. Единственный targeted recovery принят на том же671180a: rerun=true, accepted1/limit1; source/assertions/10s прежние. Нужны полный prototype-ui/aggregate SUCCESS, дальнейших same-head повторов нет; причина и GAP остаются open. LOG-914/915: recovery prototype-ui140897128481 и aggregate140898595798 SUCCESS, column gesture/весь board/restart/cleanup passed; все32 outcomes SUCCESS и PR129 интегрированa41e762. Запрос был адресным, но job ID comparison подтверждает фактический повтор всех18 Android suites+aggregate,13 host outcomes сохранились. Причина initial10s неизвестна, GAP open, accepted1/limit1. |
@@ -11171,3 +11172,37 @@ Merge/delete не поручены. Пять правил в scope прежни�
 - Использованы ze-commit/ze-pr; полный состав проверен, включая связанные допубликационные записи P08.04/EV-176 и EV-177. Разработчик ранее поручил зависимые части всего P08.05 в одной ветке без промежуточных PR; крупный объём обусловлен единым проверяемым путём подготовки/отмены/подтверждённого исполнения, API/UI и деинсталлятором, generated contracts отдельно.
 - Проверенные исходники побайтово совпадают с финальными fingerprints; локальные данные/fixtures/секреты/артефакты исключены из Git. Before/After — реальные базовый и финальный UI на одном изолированном fixture, одинаковые light/1440×1080/framing, просмотрены; медиа вне репозитория и загружаются в GitHub attachments.
 - P08.05 verified/A63 partial/T11 partial и BUG-013/014/015 in_progress сохранены до полного CI/интеграции. Коммит и PR готовятся; merge/delete ещё не выполнены.
+
+### LOG-1014 — 2026-12-01 — PR150 опубликован; ожидается полный CI
+
+- Коммит19617b102a4d398872e4b5192096f195abcd553e: feat(cleanup): let users clear installation data and automatic copies. Noreply author/committer, 63 intended files, source fingerprints и staged privacy/diff/comments552 passed; локальных артефактов в Git нет.
+- PR [#150](https://github.com/Zeyafix/zedone/pull/150) открыт в nightly и привязан к треду. Head/base/title/body/credit readback совпал; ready/mergeable/behind0. Полные comments/reviews/threads пусты без pagination.
+- Реальная static Before/After пара базового и финального UI, один fixture/light/1440×1080/framing, просмотрена. Hosted GitHub PNG после привязки дали200/image-png, SHA-256 совпадает с исходниками; медиа вне репозитория.
+- Readback5 passed/29 pending/failed0 на19617b1, required gates ещё выполняются. CI не объявляется завершённым. P08.05 verified/A63 partial/T11 partial, BUG-013/014/015 in_progress сохранены.
+- Наблюдение до полного CI и feedback; при успехе merge/delete уже поручены. Записи этого события/EV локальные без нового commit/push, чтобы не менять проверяемый head. Без merge/delete/release пока.
+
+### LOG-1015 — 2026-12-01 — Pairing-tags отменён по лимиту; точечный повтор
+
+- Wake PR150/head19617b1: android(pairing-tags) cancelled, readback27 passed/7 pending/один cancelled, полный feedback пуст без pagination; mergeable/behind0. Полный CI не принят.
+- Annotation job142631788943 в Android run46644398736 attempt1 прямо указывает превышение максимальных15 минут. В полном логе все три tag suites, восстановление исходных APK/данных, fixture keys и Android probe cleanup завершились passed до отмены при завершении. Это не считается успешным CI job.
+- Исходные job/run metadata, annotations и полный log сохранены в ignored reports/p08-05/continue-full. Штатный ci_rerun подтвердил точечный повтор android(pairing-tags) на том же head; код, assertions и timeout не менялись. Дождаться повтора и зависимого required Android gate; остальные незавершённые матрицы также обязательны.
+- PR уже linked/watched до merged; повторная регистрация/наблюдение не создавались. Merge/delete не выполнялись. P08.05 verified/A63 partial/T11 partial, BUG-013/014/015 in_progress и остальные критерии прежние; записи локальные без нового commit/push.
+
+### LOG-1016 — 2026-12-01 — Required wake не завершает полную матрицу
+
+- PR150/head19617b1: уведомление относится к единственному уже завершённому required environment(windows-2025). Полный readback27 passed/7 pending/failed0; итоговые Linux/Windows/Android gates ещё не завершены. Pairing-tags, три Linux и три Windows job выполняются. Feedback пуст без pagination, mergeable/behind0.
+- Уточнение LOG-1015: ci_rerun был вызван с именем pairing-tags, но фактически запустил весь Android workflow attempt2 с новыми job IDs. Весь повтор обязателен к завершению; прежний attempt1/timeout и полные логи сохранены. Код/бюджеты/head не менялись.
+- Наблюдение150 уже активно, повторно не создавалось. Слияние/удаление не выполняются до полного CI. P08.05 verified/A63 partial/T11 partial и BUG-013/014/015 in_progress прежние; records локальные без нового commit/push.
+
+### LOG-1017 — 2026-12-01 — Linux cleanup touch: ожидание завершения reopen
+
+- PR150/head19617b1: linux-checks(shell) failure, readback32 passed/2 pending/один failed. Environment/Windows required success; Android pairing-tags и Linux prototype-ui ещё выполняются. Feedback пуст без pagination; интеграция не разрешается до полного успеха.
+- Полный main UI и maintenance пройдены; cleanup прошёл четыре комбинации и остановился в working-only/touch на переходе к пространствам после reopen. Тест ожидал только click, хотя обработчик асинхронно доставляет retry и перезагружает документ. Переход через меню конкурировал с перезагрузкой. BUG-016 относится к синхронизации UI-теста.
+- Перед click регистрируется ожидание реального load, оба ожидаются вместе; последующая навигация работает с новым документом. Все прежние assertions, 30s budget и проверка отсутствия старого служебного режима сохранены, sleeps/retry/force нет. Повтор Chrome/Opera desktop-touch запущен, затем отдельный test commit и новый exact-head CI.
+- Исходные CI annotations/job metadata/tool log сохранены в ignored reports. Текущие локальные записи/EV сохранены; продуктовый код не менялся. P08.05 verified/A63 partial/T11 partial, BUG-013/014/015 прежние, добавлен BUG-016 до проверки/интеграции.
+
+### LOG-1018 — 2026-12-01 — Reopen/navigation синхронизированы, локальный повтор passed
+
+- Единственное изменение исполняемых исходников относительно проверенных fingerprints — ожидание load в scripts/check-ui-installation-cleanup.mjs; продуктовые Rust/Vue/контракт/упаковка побайтово прежние. Полная Chrome/Opera desktop-touch матрица12 passed с теми же assertions/30s budget; comments552 и diff check passed.
+- BUG-016 локально исправлен; Linux CI ещё не принят, без повторного запуска старого head. Подготавливаются отдельный test commit и push в PR150; новый полный CI будет проверяться на новом точном head. Остальные claims локальной приёмки EV-178 остаются в прежнем охвате.
+- Все98 definitions/97 прочих criterion states и80 исходных problem rows прежние; A63/T11 partial, BUG-013/014/015 in_progress, добавлен BUG-016 до CI/интеграции. Без merge/delete/release.

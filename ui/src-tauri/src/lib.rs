@@ -138,6 +138,7 @@ impl Shell {
             let service = self.current_service()?;
             let directory = self.credential_path.parent()?;
             let namespace = zedone_adapters::device_host::namespace(directory).ok()?;
+            register_cleanup_secrets(self.maintenance.as_ref()?, directory);
             let store = zedone_adapters::secrets::windows::WindowsSecrets::new(
                 namespace,
                 &directory.join("host-locks"),
@@ -165,7 +166,7 @@ impl Shell {
         body: &[u8],
         key: &str,
     ) -> zedone_core::wire::CommandResponse<serde_json::Value> {
-        if operation == "maintenance.execute"
+        if matches!(operation, "maintenance.execute" | "installation.cleanup")
             && let Some(value) = &self.maintenance
         {
             return value.dispatch(operation, body, key).await;
@@ -239,6 +240,8 @@ pub async fn open_shell(directory: &Path) -> Shell {
     .await
     {
         Ok(controller) => {
+            #[cfg(windows)]
+            register_cleanup_secrets(&controller, directory);
             if let Some(device) = shell.devices.take() {
                 controller.register_device(device.clone());
                 *shell.resumed_devices.lock().expect("new lock") = Some((0, device));
@@ -256,6 +259,22 @@ pub async fn open_shell(directory: &Path) -> Shell {
         }
     }
     shell
+}
+
+#[cfg(windows)]
+pub fn register_cleanup_secrets(
+    controller: &zedone_adapters::maintenance::Maintenance,
+    directory: &Path,
+) {
+    if let Ok(Some(namespace)) = zedone_adapters::device_host::existing_namespace(directory) {
+        let store = zedone_adapters::secrets::windows::WindowsSecrets::new(
+            namespace,
+            &directory.join("host-locks"),
+        );
+        controller.register_cleanup_secrets(std::sync::Arc::new(
+            zedone_adapters::maintenance::SecretCleaner::new(namespace, store),
+        ));
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -307,7 +326,7 @@ mod entry_point {
                     .build(),
             )
             .setup(|app| {
-                let base = app.path().app_local_data_dir()?;
+                let base = std::fs::canonicalize(app.path().app_local_data_dir()?)?;
                 #[cfg(feature = "pairing-acceptance")]
                 tauri::async_runtime::block_on(super::pairing_acceptance::prepare_agent(&base))
                     .map_err(|_| "agent acceptance preparation failed")?;

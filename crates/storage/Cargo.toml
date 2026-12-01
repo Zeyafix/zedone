@@ -19,6 +19,9 @@ getrandom.workspace = true
 jiff = "=0.2.38"
 iana-time-zone = "=0.1.65"
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.6", features = ["fs"] }
+
 [dev-dependencies]
 utoipa.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }

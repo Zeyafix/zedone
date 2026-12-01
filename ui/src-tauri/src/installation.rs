@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+pub mod cleanup;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -71,7 +72,8 @@ pub fn arguments(
     package: &Package,
     local_app_data: &Path,
 ) -> desktop::Result<Vec<OsString>> {
-    let valid = args.is_empty()
+    let valid = cleanup::valid_arguments(args)
+        || args.is_empty()
         || args.len() == 1
             && ["--installation-info", "--prepare-update"]
                 .iter()

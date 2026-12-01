@@ -75,6 +75,9 @@ pub struct Service {
 }
 
 impl Service {
+    pub fn background_enabled(&self) -> bool {
+        self.backups.is_some()
+    }
     pub async fn settle_updates(&self) {
         if let Some(worker) = &self.updates {
             worker.notify();

@@ -1608,6 +1608,40 @@
         ]
       }
     },
+    "/v1/commands/installation.cleanup": {
+      "post": {
+        "tags": [
+          "installation_cleanup"
+        ],
+        "operationId": "installation_cleanup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandRequest_CleanupCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse_CleanupView"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access_key": []
+          }
+        ]
+      }
+    },
     "/v1/commands/invitation.cancel": {
       "post": {
         "tags": [
@@ -3882,6 +3916,250 @@
         },
         "additionalProperties": false
       },
+      "CleanupCommand": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "inspect"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "selection",
+              "expected",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "prepare"
+                ]
+              },
+              "expected": {
+                "$ref": "#/components/schemas/StateVersion"
+              },
+              "selection": {
+                "$ref": "#/components/schemas/CleanupSelection"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "plan",
+              "expected",
+              "confirm_final_loss",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "apply"
+                ]
+              },
+              "confirm_final_loss": {
+                "type": "boolean"
+              },
+              "expected": {
+                "$ref": "#/components/schemas/StateVersion"
+              },
+              "plan": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "plan",
+              "expected",
+              "confirm_final_loss",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "continue"
+                ]
+              },
+              "confirm_final_loss": {
+                "type": "boolean"
+              },
+              "expected": {
+                "$ref": "#/components/schemas/StateVersion"
+              },
+              "plan": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "plan",
+              "expected",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "cancel"
+                ]
+              },
+              "expected": {
+                "$ref": "#/components/schemas/StateVersion"
+              },
+              "plan": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "CleanupItem": {
+        "type": "object",
+        "required": [
+          "kind",
+          "location",
+          "files",
+          "bytes"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "kind": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CleanupPhase": {
+        "type": "string",
+        "enum": [
+          "preparing",
+          "prepared",
+          "applying",
+          "completed",
+          "cancelled"
+        ]
+      },
+      "CleanupPlan": {
+        "type": "object",
+        "required": [
+          "id",
+          "selection",
+          "phase",
+          "items",
+          "removed_files",
+          "total_bytes",
+          "preserved_unknown_files"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CleanupItem"
+            }
+          },
+          "phase": {
+            "$ref": "#/components/schemas/CleanupPhase"
+          },
+          "preserved_unknown_files": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "removed_files": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "selection": {
+            "$ref": "#/components/schemas/CleanupSelection"
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "CleanupSelection": {
+        "type": "object",
+        "required": [
+          "working_data",
+          "automatic_copies"
+        ],
+        "properties": {
+          "automatic_copies": {
+            "type": "boolean"
+          },
+          "working_data": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CleanupView": {
+        "type": "object",
+        "required": [
+          "version",
+          "normal_ready"
+        ],
+        "properties": {
+          "normal_ready": {
+            "type": "boolean"
+          },
+          "plan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CleanupPlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reset_epoch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "$ref": "#/components/schemas/StateVersion"
+          }
+        },
+        "additionalProperties": false
+      },
       "ClearHistory": {
         "type": "object",
         "required": [
@@ -4460,6 +4738,145 @@
               }
             },
             "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "CommandRequest_CleanupCommand": {
+        "type": "object",
+        "description": "Preserve this entire request, including the ID, for every delivery of an\nintention. New intentions require new client-generated cryptographic IDs.\nConcrete command types define all targets, parameters and original versions.\nThe Value specialization in OpenAPI describes only this envelope, not an\nimplemented operation or a substitute for concrete command validation.",
+        "required": [
+          "id",
+          "operation",
+          "parameters"
+        ],
+        "properties": {
+          "id": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "maxItems": 16,
+            "minItems": 16
+          },
+          "operation": {
+            "type": "string"
+          },
+          "parameters": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "inspect"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "selection",
+                  "expected",
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "prepare"
+                    ]
+                  },
+                  "expected": {
+                    "$ref": "#/components/schemas/StateVersion"
+                  },
+                  "selection": {
+                    "$ref": "#/components/schemas/CleanupSelection"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "plan",
+                  "expected",
+                  "confirm_final_loss",
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "apply"
+                    ]
+                  },
+                  "confirm_final_loss": {
+                    "type": "boolean"
+                  },
+                  "expected": {
+                    "$ref": "#/components/schemas/StateVersion"
+                  },
+                  "plan": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "plan",
+                  "expected",
+                  "confirm_final_loss",
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "continue"
+                    ]
+                  },
+                  "confirm_final_loss": {
+                    "type": "boolean"
+                  },
+                  "expected": {
+                    "$ref": "#/components/schemas/StateVersion"
+                  },
+                  "plan": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "plan",
+                  "expected",
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "cancel"
+                    ]
+                  },
+                  "expected": {
+                    "$ref": "#/components/schemas/StateVersion"
+                  },
+                  "plan": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -8775,6 +9192,17 @@
         ],
         "description": "Transport JSON is explicitly tagged, never Rust Result's Ok/Err encoding.\nA success confirms the original completion, not the current object state.\nConstruct success only AFTER the storage transaction commits. Cancellation,\na lost response or uncertain commit must never be converted to success."
       },
+      "CommandResponse_CleanupView": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/CommandSuccess_CleanupView"
+          },
+          {
+            "$ref": "#/components/schemas/CommandFailure"
+          }
+        ],
+        "description": "Transport JSON is explicitly tagged, never Rust Result's Ok/Err encoding.\nA success confirms the original completion, not the current object state.\nConstruct success only AFTER the storage transaction commits. Cancellation,\na lost response or uncertain commit must never be converted to success."
+      },
       "CommandResponse_ColumnList": {
         "oneOf": [
           {
@@ -9537,6 +9965,55 @@
               },
               "card": {
                 "$ref": "#/components/schemas/CardSnapshot"
+              }
+            },
+            "additionalProperties": false
+          },
+          "status": {
+            "$ref": "#/components/schemas/SuccessStatus"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CommandSuccess_CleanupView": {
+        "type": "object",
+        "required": [
+          "status",
+          "result",
+          "replayed"
+        ],
+        "properties": {
+          "replayed": {
+            "type": "boolean"
+          },
+          "result": {
+            "type": "object",
+            "required": [
+              "version",
+              "normal_ready"
+            ],
+            "properties": {
+              "normal_ready": {
+                "type": "boolean"
+              },
+              "plan": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CleanupPlan"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reset_epoch": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "version": {
+                "$ref": "#/components/schemas/StateVersion"
               }
             },
             "additionalProperties": false

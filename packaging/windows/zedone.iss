@@ -35,6 +35,36 @@ LicenseFile={#SourceRoot}\LICENSE
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
+[CustomMessages]
+english.CleanupTitle=Data for this installation
+english.CleanupIntro=Choose independently what to remove. Both choices are off initially. Manual exports, unrelated files and other installations and devices are preserved.
+english.CleanupWorking=Remove this installation's working data and settings
+english.CleanupCopies=Remove this installation's automatic backup copies
+english.CleanupContinue=Continue
+english.CleanupCancel=Cancel uninstall
+english.CleanupReview=Review the cleanup contents
+english.CleanupWarning=The listed files will be removed only after you confirm uninstall. This is final: ZeDone will not force retention of the last copy. Without another source, recovery will be impossible.
+english.CleanupAcknowledge=I understand the risk of losing the last copy and confirm the listed contents
+english.CleanupConfirm=Confirm cleanup selection
+english.CleanupFailure=Cleanup was not confirmed. The program has been kept. Open ZeDone to inspect, cancel preparation or continue the saved cleanup plan.
+english.CleanupPending=There is an unfinished cleanup plan. Complete it or cancel its preparation in ZeDone before uninstalling without cleanup.
+english.CleanupSummary=Files: %1. Total file bytes: %2.
+english.CleanupUnknown=Unattributed members found during preparation: %1. They are not included in cleanup.
+russian.CleanupTitle=Данные этой установки
+russian.CleanupIntro=Выберите независимо, что удалить. Первоначально оба выбора выключены. Ручные экспорты, посторонние файлы, другие установки и устройства сохраняются.
+russian.CleanupWorking=Удалить рабочие данные и настройки этой установки
+russian.CleanupCopies=Удалить автоматические копии этой установки
+russian.CleanupContinue=Продолжить
+russian.CleanupCancel=Отменить удаление программы
+russian.CleanupReview=Проверьте состав очистки
+russian.CleanupWarning=Показанные файлы будут удалены только после подтверждения удаления программы. Это окончательное действие: последняя копия принудительно не сохраняется. Если другого источника нет, восстановление станет невозможным.
+russian.CleanupAcknowledge=Понимаю риск потери последней копии и подтверждаю показанный состав
+russian.CleanupConfirm=Подтвердить выбор очистки
+russian.CleanupFailure=Очистка не подтверждена. Программа сохранена. Откройте ZeDone, чтобы проверить результат, отменить подготовку или продолжить сохранённый план очистки.
+russian.CleanupPending=Есть незавершённый план очистки. Завершите его или отмените подготовку в ZeDone перед удалением программы без очистки.
+russian.CleanupSummary=Файлов: %1. Всего байтов в файлах: %2.
+russian.CleanupUnknown=Неучтённые члены, обнаруженные при подготовке: %1. Они не включены в очистку.
+
 [Files]
 Source: "{#PayloadDirectory}\zedone-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceRoot}\LICENSE"; DestDir: "{app}"
@@ -55,6 +85,11 @@ Filename: "{app}\zedone-desktop.exe"; Description: "{cm:LaunchProgram,{#PackageN
 [Code]
 var
   UpdateHandle: THandle;
+  CleanupPreview: String;
+  CleanupConfirmed, CleanupStarted, CleanupPending: Boolean;
+  CleanupAcknowledge: TNewCheckBox;
+  CleanupConfirmButton: TNewButton;
+  CleanupSequence: Integer;
 
 function CreateFileW(Name: String; Access, Share: LongWord; Security: LongWord;
   Creation, Flags: LongWord; Template: THandle): THandle;
@@ -166,17 +201,223 @@ begin
   ReleaseUpdateLock;
 end;
 
+function CleanupTempFile: String;
+begin
+  repeat
+    CleanupSequence := CleanupSequence + 1;
+    if CleanupSequence > 100000 then RaiseException('Cleanup temporary files are unavailable.');
+    Result := ExpandConstant('{tmp}') + '\zedone-cleanup-' + IntToStr(CleanupSequence) + '.ini';
+  until not FileExists(Result) and not DirExists(Result);
+end;
+
+function RunCleanupHelper(Params, OutputFile: String): Boolean;
+var
+  ExitCode: Integer;
+begin
+  Result := Exec(InstallDirectory + '\zedone-desktop.exe',
+    Params + ' --result "' + OutputFile + '"', InstallDirectory, SW_HIDE,
+    ewWaitUntilTerminated, ExitCode);
+  Result := Result and (ExitCode = 0) and FileExists(OutputFile);
+end;
+
+function CancelCleanupPreparation: Boolean;
+var
+  OutputFile: String;
+begin
+  Result := True;
+  if (CleanupPreview = '') or CleanupStarted then exit;
+  if GetIniString('Cleanup', 'Phase', '', CleanupPreview) = 'applying' then begin
+    CleanupPreview := '';
+    exit;
+  end;
+  OutputFile := CleanupTempFile;
+  Result := RunCleanupHelper('--cleanup-cancel "' + CleanupPreview + '"', OutputFile);
+  if Result then begin
+    Result := GetIniString('Cleanup', 'Phase', '', OutputFile) = 'cancelled';
+    if Result then CleanupPreview := '';
+  end;
+end;
+
+procedure CleanupAcknowledged(Sender: TObject);
+begin
+  CleanupConfirmButton.Enabled := CleanupAcknowledge.Checked;
+end;
+
+function ReviewCleanup: Boolean;
+var
+  Form: TSetupForm;
+  Warning: TNewStaticText;
+  Contents: TNewMemo;
+  CancelButton: TNewButton;
+  Count, Index: Integer;
+begin
+  Result := False;
+  Count := StrToIntDef(GetIniString('Cleanup', 'Items', '-1', CleanupPreview), -1);
+  if (Count < 0) or (Count > 10000) then exit;
+  Form := CreateCustomForm(720, 520, False, False);
+  try
+    Form.Caption := CustomMessage('CleanupReview') + ' — {#PackageName}';
+    Form.Position := poScreenCenter;
+    Warning := TNewStaticText.Create(Form);
+    Warning.Parent := Form;
+    Warning.SetBounds(ScaleX(16), ScaleY(16), ScaleX(688), ScaleY(100));
+    Warning.AutoSize := False;
+    Warning.WordWrap := True;
+    Warning.Caption := CustomMessage('CleanupWarning');
+    Contents := TNewMemo.Create(Form);
+    Contents.Parent := Form;
+    Contents.SetBounds(ScaleX(16), ScaleY(124), ScaleX(688), ScaleY(260));
+    Contents.ReadOnly := True;
+    Contents.WordWrap := False;
+    Contents.ScrollBars := ssBoth;
+    Contents.Lines.Add(FmtMessage(CustomMessage('CleanupSummary'), [
+       GetIniString('Cleanup', 'Files', '', CleanupPreview),
+       GetIniString('Cleanup', 'Bytes', '', CleanupPreview)]));
+    Contents.Lines.Add(FmtMessage(CustomMessage('CleanupUnknown'), [
+       GetIniString('Cleanup', 'Unknown', '', CleanupPreview)]));
+    for Index := 0 to Count - 1 do
+      Contents.Lines.Add(GetIniString('Items', IntToStr(Index), '', CleanupPreview));
+    CleanupAcknowledge := TNewCheckBox.Create(Form);
+    CleanupAcknowledge.Parent := Form;
+    CleanupAcknowledge.SetBounds(ScaleX(16), ScaleY(394), ScaleX(688), ScaleY(64));
+    CleanupAcknowledge.Caption := CustomMessage('CleanupAcknowledge');
+    CleanupAcknowledge.Checked := False;
+    CleanupAcknowledge.OnClick := @CleanupAcknowledged;
+    CleanupConfirmButton := TNewButton.Create(Form);
+    CleanupConfirmButton.Parent := Form;
+    CleanupConfirmButton.SetBounds(ScaleX(288), ScaleY(478), ScaleX(250), ScaleY(28));
+    CleanupConfirmButton.Caption := CustomMessage('CleanupConfirm');
+    CleanupConfirmButton.Enabled := False;
+    CleanupConfirmButton.ModalResult := mrOk;
+    CancelButton := TNewButton.Create(Form);
+    CancelButton.Parent := Form;
+    CancelButton.SetBounds(ScaleX(546), ScaleY(478), ScaleX(158), ScaleY(28));
+    CancelButton.Caption := CustomMessage('CleanupCancel');
+    CancelButton.Cancel := True;
+    CancelButton.ModalResult := mrCancel;
+    Result := Form.ShowModal = mrOk;
+  finally
+    Form.Free;
+  end;
+end;
+
+function ChooseUninstallCleanup: Boolean;
+var
+  Form: TSetupForm;
+  Intro: TNewStaticText;
+  Working, Copies: TNewCheckBox;
+  ContinueButton, CancelButton: TNewButton;
+  WorkingArg, CopiesArg, Phase: String;
+  SelectedWorking, SelectedCopies: Boolean;
+begin
+  Result := False;
+  Form := CreateCustomForm(640, 240, False, False);
+  try
+    Form.Caption := CustomMessage('CleanupTitle') + ' — {#PackageName}';
+    Form.Position := poScreenCenter;
+    Intro := TNewStaticText.Create(Form);
+    Intro.Parent := Form;
+    Intro.SetBounds(ScaleX(16), ScaleY(16), ScaleX(608), ScaleY(64));
+    Intro.AutoSize := False;
+    Intro.WordWrap := True;
+    Intro.Caption := CustomMessage('CleanupIntro');
+    Working := TNewCheckBox.Create(Form);
+    Working.Parent := Form;
+    Working.SetBounds(ScaleX(16), ScaleY(84), ScaleX(608), ScaleY(40));
+    Working.Caption := CustomMessage('CleanupWorking');
+    Working.Checked := False;
+    Copies := TNewCheckBox.Create(Form);
+    Copies.Parent := Form;
+    Copies.SetBounds(ScaleX(16), ScaleY(126), ScaleX(608), ScaleY(40));
+    Copies.Caption := CustomMessage('CleanupCopies');
+    Copies.Checked := False;
+    ContinueButton := TNewButton.Create(Form);
+    ContinueButton.Parent := Form;
+    ContinueButton.SetBounds(ScaleX(288), ScaleY(196), ScaleX(140), ScaleY(28));
+    ContinueButton.Caption := CustomMessage('CleanupContinue');
+    ContinueButton.Default := True;
+    ContinueButton.ModalResult := mrOk;
+    CancelButton := TNewButton.Create(Form);
+    CancelButton.Parent := Form;
+    CancelButton.SetBounds(ScaleX(436), ScaleY(196), ScaleX(188), ScaleY(28));
+    CancelButton.Caption := CustomMessage('CleanupCancel');
+    CancelButton.Cancel := True;
+    CancelButton.ModalResult := mrCancel;
+    if Form.ShowModal <> mrOk then exit;
+    SelectedWorking := Working.Checked;
+    SelectedCopies := Copies.Checked;
+  finally
+    Form.Free;
+  end;
+  if not SelectedWorking and not SelectedCopies then begin
+    if CleanupPending then MsgBox(CustomMessage('CleanupPending'), mbError, MB_OK)
+    else Result := True;
+    exit;
+  end;
+  WorkingArg := '0';
+  CopiesArg := '0';
+  if SelectedWorking then WorkingArg := '1';
+  if SelectedCopies then CopiesArg := '1';
+  CleanupPreview := CleanupTempFile;
+  if not RunCleanupHelper('--cleanup-preview ' + WorkingArg + ' ' + CopiesArg, CleanupPreview) then begin
+    CleanupPreview := '';
+    MsgBox(CustomMessage('CleanupFailure'), mbError, MB_OK);
+    exit;
+  end;
+  Phase := GetIniString('Cleanup', 'Phase', '', CleanupPreview);
+  if (Phase <> 'prepared') and (Phase <> 'applying') then begin
+    MsgBox(CustomMessage('CleanupFailure'), mbError, MB_OK);
+    exit;
+  end;
+  CleanupConfirmed := ReviewCleanup;
+  Result := CleanupConfirmed;
+  if not Result and not CancelCleanupPreparation then
+    MsgBox(CustomMessage('CleanupFailure'), mbError, MB_OK);
+end;
+
 function InitializeUninstall: Boolean;
 var
-  Error: String;
+  Error, StatusFile, Phase: String;
 begin
   Error := LockForUpdate;
   Result := Error = '';
   if not Result and not UninstallSilent then
     MsgBox(Error, mbError, MB_OK);
+  if not Result then exit;
+  if FileExists(DataDirectory + '\zedone.sqlite.maintenance\state.json') then begin
+    StatusFile := CleanupTempFile;
+    Result := RunCleanupHelper('--cleanup-inspect', StatusFile);
+    if not Result then begin
+      if not UninstallSilent then MsgBox(CustomMessage('CleanupFailure'), mbError, MB_OK);
+      exit;
+    end;
+    Phase := GetIniString('Cleanup', 'Phase', '', StatusFile);
+    CleanupPending := (Phase = 'preparing') or (Phase = 'prepared') or (Phase = 'applying');
+  end;
+  if UninstallSilent then Result := not CleanupPending
+  else Result := ChooseUninstallCleanup;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  OutputFile: String;
+begin
+  if (CurUninstallStep = usUninstall) and CleanupConfirmed and not CleanupStarted then begin
+    CleanupStarted := True;
+    OutputFile := CleanupTempFile;
+    if not RunCleanupHelper('--cleanup-confirm "' + CleanupPreview +
+      '" --acknowledge-final-loss', OutputFile) or
+      (GetIniString('Cleanup', 'Phase', '', OutputFile) <> 'completed') then begin
+      if not UninstallSilent then MsgBox(CustomMessage('CleanupFailure'), mbError, MB_OK);
+      Abort;
+    end;
+  end;
 end;
 
 procedure DeinitializeUninstall;
 begin
+  if (CleanupPreview <> '') and not CleanupStarted then
+    if not CancelCleanupPreparation and not UninstallSilent then
+      MsgBox(CustomMessage('CleanupFailure'), mbError, MB_OK);
   ReleaseUpdateLock;
 end;

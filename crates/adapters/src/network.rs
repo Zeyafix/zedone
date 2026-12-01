@@ -25,6 +25,18 @@ pub async fn local_command(
     key: &str,
     body: &[u8],
 ) -> Result<CommandResponse<serde_json::Value>, ErrorCode> {
+    local_command_for(endpoint, "maintenance.execute", key, body).await
+}
+
+pub async fn local_command_for(
+    endpoint: &str,
+    operation: &str,
+    key: &str,
+    body: &[u8],
+) -> Result<CommandResponse<serde_json::Value>, ErrorCode> {
+    if !matches!(operation, "maintenance.execute" | "installation.cleanup") {
+        return Err(ErrorCode::InvalidRequest);
+    }
     let address: SocketAddr = endpoint
         .strip_prefix("http://")
         .ok_or(ErrorCode::InvalidRequest)?
@@ -42,7 +54,7 @@ pub async fn local_command(
     authorization.set_sensitive(true);
     let request = hyper::Request::builder()
         .method("POST")
-        .uri("/v1/commands/maintenance.execute")
+        .uri(format!("/v1/commands/{operation}"))
         .header("host", address.to_string())
         .header("authorization", authorization)
         .header("content-type", "application/json")

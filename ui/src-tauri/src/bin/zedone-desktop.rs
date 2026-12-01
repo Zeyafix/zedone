@@ -26,6 +26,22 @@ fn run() -> zedone_shell::desktop::Result<()> {
                 .block_on(zedone_shell::installation::prepare_update(directory));
         }
     }
+    if args
+        .get(2)
+        .and_then(|v| v.to_str())
+        .is_some_and(|v| v.starts_with("--cleanup-"))
+    {
+        if args.first().is_none_or(|v| v != "--data-directory") {
+            return Err("expected cleanup data directory".into());
+        }
+        return tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(zedone_shell::installation::cleanup::run(
+                std::path::Path::new(&args[1]),
+                &args[2..],
+            ));
+    }
     if args.get(2).is_some_and(|value| value == "--control") {
         return tokio::runtime::Builder::new_current_thread()
             .enable_all()

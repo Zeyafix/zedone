@@ -37,10 +37,12 @@ async fn main() {
 
 async fn run() -> Result<CommandResponse<serde_json::Value>, ErrorCode> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    if args
-        .first()
-        .is_some_and(|a| a == "--maintenance" || a == "--maintenance-endpoint")
-    {
+    if args.first().is_some_and(|a| {
+        matches!(
+            a.as_str(),
+            "--maintenance" | "--maintenance-endpoint" | "--cleanup" | "--cleanup-endpoint"
+        )
+    }) {
         return maintenance(&args).await;
     }
     if args.first().map(String::as_str) == Some("--select-backup-folder") {
@@ -94,14 +96,23 @@ async fn run() -> Result<CommandResponse<serde_json::Value>, ErrorCode> {
 }
 
 async fn maintenance(args: &[String]) -> Result<CommandResponse<serde_json::Value>, ErrorCode> {
+    let cleanup = args.first().is_some_and(|a| a.starts_with("--cleanup"));
+    let operation = if cleanup {
+        "installation.cleanup"
+    } else {
+        "maintenance.execute"
+    };
     let (key_path, endpoint, database) = if args.len() == 5
-        && args[0] == "--maintenance-endpoint"
+        && matches!(
+            args[0].as_str(),
+            "--maintenance-endpoint" | "--cleanup-endpoint"
+        )
         && args[2] == "--key-file"
         && args[4] == "--stdin"
     {
         (&args[3], Some(&args[1]), None)
     } else if args.len() == 6
-        && args[0] == "--maintenance"
+        && matches!(args[0].as_str(), "--maintenance" | "--cleanup")
         && args[1] == "--database"
         && args[3] == "--key-file"
         && args[5] == "--stdin"
@@ -135,25 +146,50 @@ async fn maintenance(args: &[String]) -> Result<CommandResponse<serde_json::Valu
         .read_to_end(&mut body)
         .map_err(|_| ErrorCode::InvalidRequest)?;
     if let Some(endpoint) = endpoint {
-        return zedone_adapters::network::local_command(endpoint, &key, &body).await;
+        return zedone_adapters::network::local_command_for(endpoint, operation, &key, &body).await;
     }
     let path = std::path::PathBuf::from(database.ok_or(ErrorCode::InvalidRequest)?);
-    if !path.is_file() {
+    let mut control = path.as_os_str().to_owned();
+    control.push(".maintenance");
+    if !path.is_file()
+        && (!cleanup
+            || !std::path::PathBuf::from(control)
+                .join("owner.json")
+                .is_file())
+    {
         return Err(ErrorCode::Unavailable);
     }
     let (service, failure) = match zedone_storage::Storage::open(&path).await {
         Ok(db) => (Some(Service::new(db)), None),
         Err(error) => (None, Some(format!("{error}"))),
     };
-    let controller = zedone_adapters::maintenance::Maintenance::open(path, service, failure)
-        .await
-        .map_err(|e| e.code)?;
-    let result = controller
-        .dispatch("maintenance.execute", &body, &key)
-        .await;
-    if let Some(service) = controller.service() {
-        let _ = service.storage_shutdown().await;
+    #[cfg(windows)]
+    let namespace = if cleanup {
+        zedone_adapters::device_host::existing_namespace(
+            path.parent().ok_or(ErrorCode::Unavailable)?,
+        )?
+    } else {
+        None
+    };
+    let controller =
+        zedone_adapters::maintenance::Maintenance::open(path.clone(), service, failure)
+            .await
+            .map_err(|e| e.code)?;
+    #[cfg(windows)]
+    if let Some(namespace) = namespace {
+        let store = zedone_adapters::secrets::windows::WindowsSecrets::new(
+            namespace,
+            &path
+                .parent()
+                .ok_or(ErrorCode::Unavailable)?
+                .join("host-locks"),
+        );
+        controller.register_cleanup_secrets(std::sync::Arc::new(
+            zedone_adapters::maintenance::SecretCleaner::new(namespace, store),
+        ));
     }
+    let result = controller.dispatch(operation, &body, &key).await;
+    let _ = controller.shutdown().await;
     Ok(result)
 }
 fn crate_limit() -> u64 {

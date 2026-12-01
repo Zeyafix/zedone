@@ -23,6 +23,7 @@ impl<R: Runtime> Devices<R> {
             directory: directory.to_owned(),
             control: Mutex::new(None),
         };
+        value.register_cleanup_secrets(shell);
         let _ = value.controller(shell);
         value
     }
@@ -36,6 +37,7 @@ impl<R: Runtime> Devices<R> {
             return Ok(control.clone());
         }
         let namespace = zedone_adapters::device_host::namespace(&self.directory)?;
+        self.register_cleanup_secrets(shell);
         let store = crate::secrets::AndroidSecrets::new(&self.app, namespace)
             .map_err(|_| ErrorCode::Unavailable)?;
         let control = Arc::new(
@@ -47,6 +49,17 @@ impl<R: Runtime> Devices<R> {
         }
         *saved = Some((generation, control.clone()));
         Ok(control)
+    }
+    fn register_cleanup_secrets(&self, shell: &crate::Shell) {
+        if let Some(maintenance) = &shell.maintenance
+            && let Ok(Some(namespace)) =
+                zedone_adapters::device_host::existing_namespace(&self.directory)
+            && let Ok(store) = crate::secrets::AndroidSecrets::new(&self.app, namespace)
+        {
+            maintenance.register_cleanup_secrets(Arc::new(
+                zedone_adapters::maintenance::SecretCleaner::new(namespace, store),
+            ));
+        }
     }
 }
 #[tauri::command]

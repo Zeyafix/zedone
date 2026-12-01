@@ -50,6 +50,15 @@ fun verifySelectedBackupFolder(instrumentation: Instrumentation) {
       denied {execute("remove_dir",listOf(directory))}
       denied {execute("read",listOf("..","probe.bin"),limit=3)}
       denied {execute("read",listOf(directory,"nested","probe.bin"),limit=3)}
+      execute("cleanup_capable",listOf(directory,"probe.bin"))
+      execute("rename_file",listOf(directory,"probe.bin"),"staged.bin".toByteArray().map {it.toInt() and 255})
+      denied {execute("remove_checked",listOf(directory,"staged.bin"),List(32){0},offset=3)}
+      check(execute("read",listOf(directory,"staged.bin"),limit=3).getJSONArray("bytes").toString()=="[0,1,2]")
+      execute("create",listOf(directory,"probe.bin"),listOf(9))
+      denied {execute("rename_file",listOf(directory,"staged.bin"),"probe.bin".toByteArray().map {it.toInt() and 255})}
+      val hash=java.security.MessageDigest.getInstance("SHA-256").digest(byteArrayOf(0,1,2)).map {it.toInt() and 255}
+      execute("remove_checked",listOf(directory,"staged.bin"),hash,offset=3)
+      check(execute("read",listOf(directory,"probe.bin"),limit=3).getJSONArray("bytes").toString()=="[9]")
     } finally {
       execute("remove_file",listOf(directory,"probe.bin"))
       execute("remove_dir",listOf(directory))

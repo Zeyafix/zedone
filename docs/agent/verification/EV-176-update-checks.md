@@ -10,8 +10,8 @@
 - scope: контракт, SQLite-состояние без изменения схемы v1, worker и HTTPS клиент, UI и общие проверки/документация.
 - checks: управляемое время/сеть/повторы/права/ошибки/изоляция, host/native Android, UI desktop/touch, Device APK и обе ABI.
 - reverse_and_failure: automatic on/off, stable/nightly/stable, сетевой отказ без ложной актуальности и блокировки пространств, отсутствие скачивания/установки/отката базы.
-- result: весь P08.04 verified локально; CI/интеграция/публикация не выполнялись.
-- next: ревью/фиксация и применимые CI/интеграция в рамках следующего поручения; P08.05 не начат.
+- result: P08.04 done; PR149/head36410cf принят в nightlyd1ce048 после полного CI36 SUCCESS/1 expected skip/required4 SUCCESS и пустого feedback; A60 passed, T11 partial.
+- next: P08.05 planned, не начат; проверить зависимости P08.02/P08.03/P07.05/P05.08 и A63/ADR-0021 перед реализацией.
 
 Исходные артефакты машины, логи/снимки/fixtures и source fingerprints хранятся только в ignored `docs/reports/p08-04/`.
 
@@ -144,3 +144,52 @@ c3c3105 и финального результата вне репозитори
 исходная локальная приёмка и её ограничения сохранены. LOG-999.
 
 Пара static Before/After 1440×1080/light просмотрена и загружена в GitHub user attachments; файлы вне репозитория, source fingerprints прежние. Новый CI ожидается после публикации PR; hosted body/media проверяются readback.
+
+PR [#149](https://github.com/Zeyafix/zedone/pull/149) опубликован в nightly:
+head36410cf96843dea1fb70eb94bf32851dbe66729e,41 файл/3451 additions/29 deletions.
+Exact title/body/credit/base/head readback совпал, ready/mergeable/behind0,
+полный feedback пуст. Оба hosted PNG после привязки дали200/image-png и
+SHA-256 совпал с просмотренными исходниками. CI snapshot0 passed/3 pending,
+failed0; финальные checks/merge ещё не приняты. LOG-1000; итоговые records
+локальные без нового commit/push, A60/T11 partial и прежняя приёмка сохранены.
+
+LOG-1001: wake двух required проверен на прежнем head36410cf. Полный список:
+27 SUCCESS/1 expected legacy skip/7 pending, failed0; required Linux/Android
+ещё не завершили матрицы. Ready/mergeable/behind0, feedback пуст без pagination.
+Merge/delete не делались; полный CI не принят, наблюдение149 остаётся активным.
+
+LOG-1002: третий required wake на том же36410cf дал34 SUCCESS/1 expected
+legacy skip/1 pending Linux prototype-ui; Linux gate ещё не создан. Остальные
+три required SUCCESS; Android gate ROUTING/RESULT success, REQUIRED true.
+Ready/mergeable/behind0, полный feedback пуст. Merge/delete ещё нет, полный
+CI не принят; records локальные и наблюдение149 уже активно.
+
+## Принятая интеграция P08.04 — LOG-1003
+
+PR [#149](https://github.com/Zeyafix/zedone/pull/149) слит штатным merge с
+expectedHeadSha36410cf96843dea1fb70eb94bf32851dbe66729e после полного успеха:
+37 завершённых checks =36 SUCCESS и1 expected legacy windows-checks skip;
+required4 SUCCESS, pending/failed0. Полные comments/reviews/threads пусты,
+truncated=false/nextCursor=null. Workflows46589734461/46589734639/
+46589734511 attempt1 SUCCESS на точном head; routing/gates не обойдены,
+reruns нет. Metadata/jobs/полные ZIP logs и SHA-256 сохранены в ignored
+reports/p08-04/pr149-success-ci; итоговые readback/integration там же.
+
+Merge nightlyd1ce04840729dc279c91499555ba0698df6ef940 имеет родителей
+c3c3105192a4fc43719845da1a7711aeed9f7cf5 и проверенный36410cf; tree
+7618e629b6c9d735b8a57592a5c8c8d284758ced равен checked head. Local nightly
+и origin совпадают; main883e0ea прежний. Feature удалена remote с точным
+head lease и local через branch -d; local/remote/tracking отсутствие проверено.
+Два dirty checkpoint journal/EV сохранены побайтово через равенство tree.
+
+Полный scope P08.04 done, A60 partial→passed: runtime/отказы/обратные
+действия/суточное расписание/ручной вызов при on/off/общие права и API/
+Windows и Android покрыты локальной матрицей выше и принятым CI. Все98
+definitions,97 прочих criterion states и80 problem states прежние; T11
+partial, DEC-008 open для оставшегося P08. Все336 source fingerprints
+совпадают. Пять правил проекта соблюдены, как описано выше.
+
+Active_work null, P08 in_progress, последний done P08.04; следующий P08.05
+planned/не начат. Прежние ограничения выпуска/физического ARM64 сохраняются.
+Новых commit/push/release/tag/Device изменений нет; финальные records
+journal/queue/EV локальные, post-merge CI не объявляется принятым.

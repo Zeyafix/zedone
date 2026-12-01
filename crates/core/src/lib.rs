@@ -28,6 +28,7 @@ pub mod tag_deletion;
 pub mod tag_names;
 pub mod tags;
 mod text;
+pub mod updates;
 pub mod wire;
 
 use schema_descriptions::SchemaDescriptions;
@@ -36,7 +37,7 @@ use utoipa::OpenApi;
 #[derive(OpenApi)]
 #[openapi(
     info(title = "ZeDone API"),
-    paths(maintenance::execute_contract, backup_catalog::forget, backup_catalog::folders, backup_catalog::location, backup_catalog::catalog, backup_catalog::read, backup_catalog::delete, backup_catalog::change, backup_catalog::cleanup, backups::inspect, backups::retry, backups::delete, backups::read, access_commands::inspect, access_commands::revoke,
+    paths(updates::execute_contract, maintenance::execute_contract, backup_catalog::forget, backup_catalog::folders, backup_catalog::location, backup_catalog::catalog, backup_catalog::read, backup_catalog::delete, backup_catalog::change, backup_catalog::cleanup, backups::inspect, backups::retry, backups::delete, backups::read, access_commands::inspect, access_commands::revoke,
         access_commands::issue, access_commands::replace, access_commands::list,
         invitations::create, invitations::inspect, invitations::cancel, invitations::list,
         pairing::inspect, pairing::cancel, pairing::list, pairing::confirm, pairing::reject, pairing::unlink,

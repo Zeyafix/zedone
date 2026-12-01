@@ -73,14 +73,23 @@ async fn run() -> Result<CommandResponse<serde_json::Value>, ErrorCode> {
     let storage = zedone_storage::Storage::open(&args[1])
         .await
         .map_err(|e| CommandError::from(e).code)?;
-    let service = Service::new(storage.clone());
+    let mut service = Service::new(storage.clone());
+    if args[5] == "updates.execute" {
+        service = service.with_updates(
+            zedone_adapters::updates::package_build(),
+            std::sync::Arc::new(zedone_adapters::updates::GitHub),
+        );
+    }
     let response = service
         .dispatch(&args[5], &body, key.trim_end_matches(['\r', '\n']))
         .await;
+    if args[5] == "updates.execute" {
+        service.settle_updates().await;
+    }
     if !args[5].starts_with("backups.") {
         service.flush_daily_backups().await;
     }
-    let _ = storage.shutdown().await;
+    let _ = service.storage_shutdown().await;
     Ok(response)
 }
 

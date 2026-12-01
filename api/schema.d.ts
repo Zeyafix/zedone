@@ -1503,6 +1503,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/commands/updates.execute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["updates_execute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4165,6 +4181,37 @@ export interface components {
                 request: string;
             };
         };
+        CommandRequest_UpdateCommand: {
+            id: [
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number
+            ];
+            operation: string;
+            parameters: {
+                action: "inspect";
+            } | {
+                action: "configure";
+                automatic: boolean;
+                channel: components["schemas"]["UpdateChannel"];
+                expected: components["schemas"]["StateVersion"];
+            } | {
+                action: "check";
+            };
+        };
         CommandRequest_Value: {
             id: [
                 number,
@@ -4222,6 +4269,7 @@ export interface components {
         CommandResponse_TagList: components["schemas"]["CommandSuccess_TagList"] | components["schemas"]["CommandFailure"];
         CommandResponse_TagSnapshot: components["schemas"]["CommandSuccess_TagSnapshot"] | components["schemas"]["CommandFailure"];
         CommandResponse_TrashPreview: components["schemas"]["CommandSuccess_TrashPreview"] | components["schemas"]["CommandFailure"];
+        CommandResponse_UpdateView: components["schemas"]["CommandSuccess_UpdateView"] | components["schemas"]["CommandFailure"];
         CommandResponse_Value: components["schemas"]["CommandSuccess_Value"] | components["schemas"]["CommandFailure"];
         CommandSuccess_AccessList: {
             replayed: boolean;
@@ -4575,6 +4623,24 @@ export interface components {
                 includes_space: boolean;
                 selection: components["schemas"]["TrashSelection"];
                 space: string;
+                version: components["schemas"]["StateVersion"];
+            };
+            status: components["schemas"]["SuccessStatus"];
+        };
+        CommandSuccess_UpdateView: {
+            replayed: boolean;
+            result: {
+                automatic: boolean;
+                channel: components["schemas"]["UpdateChannel"];
+                failure?: components["schemas"]["UpdateFailure"] | null;
+                installation_channel: string;
+                installed_version: string;
+                last_attempt_ms?: number | null;
+                last_success_ms?: number | null;
+                manual_after_ms: number;
+                next_automatic_ms?: number | null;
+                release?: components["schemas"]["UpdateRelease"] | null;
+                status: components["schemas"]["UpdateStatus"];
                 version: components["schemas"]["StateVersion"];
             };
             status: components["schemas"]["SuccessStatus"];
@@ -5275,6 +5341,38 @@ export interface components {
         UnlinkPairing: {
             expected: components["schemas"]["StateVersion"];
             request: string;
+        };
+        UpdateChannel: "stable" | "nightly";
+        UpdateCommand: {
+            action: "inspect";
+        } | {
+            action: "configure";
+            automatic: boolean;
+            channel: components["schemas"]["UpdateChannel"];
+            expected: components["schemas"]["StateVersion"];
+        } | {
+            action: "check";
+        };
+        UpdateFailure: "network" | "invalid_feed" | "rate_limited" | "interrupted";
+        UpdateRelease: {
+            channel: components["schemas"]["UpdateChannel"];
+            url: string;
+            version: string;
+        };
+        UpdateStatus: "never" | "checking" | "current" | "available" | "failed";
+        UpdateView: {
+            automatic: boolean;
+            channel: components["schemas"]["UpdateChannel"];
+            failure?: components["schemas"]["UpdateFailure"] | null;
+            installation_channel: string;
+            installed_version: string;
+            last_attempt_ms?: number | null;
+            last_success_ms?: number | null;
+            manual_after_ms: number;
+            next_automatic_ms?: number | null;
+            release?: components["schemas"]["UpdateRelease"] | null;
+            status: components["schemas"]["UpdateStatus"];
+            version: components["schemas"]["StateVersion"];
         };
     };
     responses: never;
@@ -7443,6 +7541,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommandResponse_TrashPreview"];
+                };
+            };
+        };
+    };
+    updates_execute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_UpdateCommand"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_UpdateView"];
                 };
             };
         };

@@ -9,6 +9,7 @@ import DevicesPanel from "./DevicesPanel.vue";
 import ExchangePanel from "./ExchangePanel.vue";
 import AccessPanel from "./AccessPanel.vue";
 import MaintenancePanel from "./MaintenancePanel.vue";
+import UpdatesPanel from "./UpdatesPanel.vue";
 
 const spacesView = ref<InstanceType<typeof SpacesView>>();
 async function selectBackup(space: string, archive: string, missing: boolean) {
@@ -137,6 +138,7 @@ onUnmounted(() => {
           <p>{{ page === 'spaces' ? 'Мысли и дела, собранные по темам.' : 'Удобный вид на этом устройстве.' }}</p>
         </div>
 
+        <UpdatesPanel v-if="connection === 'ready'" :settings="page === 'settings'" />
         <MaintenancePanel :settings="page === 'settings'" @mode="maintenanceMode" />
         <div v-show="page === 'spaces'">
           <section class="connection-panel" :class="{ 'connection-panel-ready': connection === 'ready' }" aria-labelledby="connection-title" :aria-busy="connection === 'checking'">

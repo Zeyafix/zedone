@@ -1,5 +1,11 @@
 # EV-175 — P08.03: подписанные APK nightly/stable
 
+Итог LOG-996: P08.03 `done`, [PR #148](https://github.com/Zeyafix/zedone/pull/148)
+headcd341ed принят в nightlyc3c3105 после полного CI36 SUCCESS/1 expected
+skip/required4 SUCCESS и пустого feedback. Tree merge равен checked head,
+ветка удалена local/remote/tracking; исходные cancelled runs сохранены.
+T11 partial, следующий P08.04 planned/не начат; ниже локальные и CI checkpoints.
+
 Дата: 2026-11-30. База `3c2d1c0eaf985a3b354f5a0bbbc63059e9c2b293`,
 ветка `feat/p08-03-android-packages`, исходное дерево чистое.
 Решение — [ADR-0089](../../architecture/decisions/0089-android-channel-packages.md).
@@ -167,3 +173,53 @@ TauriActivity baseline потребовал материализации из т
 user attachments. Исходные development APK/database/session восстановлены
 и проверены, свой nightly удалён, Device штатно Off. Новый CI/merge ещё
 не приняты; будущая публикация не меняет частичный T11 или ограничения выше.
+
+## PR148 / LOG-993: CI ожидается
+
+Опубликован [PR #148](https://github.com/Zeyafix/zedone/pull/148), head
+`cd341edc8b2bbbd4d1dd12e022f9545f1fc069e7`,17 файлов/665 additions/14 deletions.
+Staged source совпал с tested bytes с учётом штатной Git CRLF→LF нормализации.
+Повторные unit35/118/comments523, реестры98/80, ссылки/privacy/noreply passed.
+Readback title/body/credit/base/head точный, behind0/ready/mergeable, полный
+feedback пуст. Две реальные GitHub user attachments доступны HTTP200/png
+и совпадают SHA-256 с оригиналами после привязки к PR.
+Первый CI snapshot5 SUCCESS/29 pending/0 failed; окончательная приёмка CI
+и merge ещё впереди. P08.03 verified/T11 partial, P08.04 не начат.
+
+## LOG-994: проверка required-события и исправление кодировки body
+
+Required2 wake наcd341ed не означает полного CI: live readback показал
+27 passed/8 pending/0 failed, ready/mergeable/behind0, полный feedback пуст.
+При readback исправлена mojibake пунктуации в описании (Python Windows
+прочитал UTF-8 без явного encoding); новый ASCII body сверён точно.
+Изображения/код/head прежние. Edited CI ещё не принят, исходные snapshots
+сохранены; merge/delete ждут окончательного полного успеха.
+
+## LOG-995: исходные cancelled workflows и новые матрицы
+
+Оба объявленных отказа required gates относятся к прежним
+Android46374068894/host46374068792: ci_logs показал RESULT=cancelled при
+ROUTING=success/REQUIRED=true, exit1. Полные original metadata/jobs/ZIP logs
+с SHA-256 сохранены. Native Android:16 success/3 cancelled/1 gate failure;
+host:12 success/1 cancelled/1 Linux gate failure; non-gate failures0.
+Original Windows environment46374068999 success:2 success/1 expected skip.
+Это последствия concurrency cancellation после body edit; продуктовый
+код не менялся. Новые46375997410/46375997587/46375997463 уже выполняются
+наcd341ed, дополнительного rerun нет, окончательная приёмка/merge ожидаются.
+
+## LOG-996: CI и интеграция приняты
+
+Head `cd341edc8b2bbbd4d1dd12e022f9545f1fc069e7`,37 завершённых checks:
+36 SUCCESS/1 expected legacy skip, required4 SUCCESS, полный feedback пуст.
+Final runs46375997410/46375997587/46375997463 attempt1 success, полные
+metadata/jobs/log ZIP с SHA-256 сохранены рядом с первоначальными cancelled
+runs. Три product gates REQUIRED=true/RESULT=success, environment gate
+REQUIRED=false/RESULT=skipped даёт штатный SUCCESS, без bypass.
+
+Merge `c3c3105192a4fc43719845da1a7711aeed9f7cf5`, parents3c2d1c0/cd341ed,
+tree `25de3ea804917ee0f2805c1d8559445ed7351f58` совпадает с checked head.
+Local nightly/origin равны, main прежний; dirty checkpoint bytes сохранены.
+Feature удалена local/remote/tracking, остальные worktrees не менялись.
+P08.03 done, T11 partial; P08.04 planned/не начат. Все98 definitions/states
+и80 problem states прежние. Итоговые records локальные без нового commit/push;
+post-merge CI/публикация выпуска не заявляются успешными этим checkpoint.

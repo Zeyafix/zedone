@@ -3205,6 +3205,40 @@
           }
         ]
       }
+    },
+    "/v1/commands/updates.execute": {
+      "post": {
+        "tags": [
+          "updates"
+        ],
+        "operationId": "updates_execute",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandRequest_UpdateCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse_UpdateView"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access_key": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -8511,6 +8545,89 @@
         },
         "additionalProperties": false
       },
+      "CommandRequest_UpdateCommand": {
+        "type": "object",
+        "description": "Preserve this entire request, including the ID, for every delivery of an\nintention. New intentions require new client-generated cryptographic IDs.\nConcrete command types define all targets, parameters and original versions.\nThe Value specialization in OpenAPI describes only this envelope, not an\nimplemented operation or a substitute for concrete command validation.",
+        "required": [
+          "id",
+          "operation",
+          "parameters"
+        ],
+        "properties": {
+          "id": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "maxItems": 16,
+            "minItems": 16
+          },
+          "operation": {
+            "type": "string"
+          },
+          "parameters": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "inspect"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "automatic",
+                  "channel",
+                  "expected",
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "configure"
+                    ]
+                  },
+                  "automatic": {
+                    "type": "boolean"
+                  },
+                  "channel": {
+                    "$ref": "#/components/schemas/UpdateChannel"
+                  },
+                  "expected": {
+                    "$ref": "#/components/schemas/StateVersion"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "check"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "CommandRequest_Value": {
         "type": "object",
         "description": "Preserve this entire request, including the ID, for every delivery of an\nintention. New intentions require new client-generated cryptographic IDs.\nConcrete command types define all targets, parameters and original versions.\nThe Value specialization in OpenAPI describes only this envelope, not an\nimplemented operation or a substitute for concrete command validation.",
@@ -8915,6 +9032,17 @@
         "oneOf": [
           {
             "$ref": "#/components/schemas/CommandSuccess_TrashPreview"
+          },
+          {
+            "$ref": "#/components/schemas/CommandFailure"
+          }
+        ],
+        "description": "Transport JSON is explicitly tagged, never Rust Result's Ok/Err encoding.\nA success confirms the original completion, not the current object state.\nConstruct success only AFTER the storage transaction commits. Cancellation,\na lost response or uncertain commit must never be converted to success."
+      },
+      "CommandResponse_UpdateView": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/CommandSuccess_UpdateView"
           },
           {
             "$ref": "#/components/schemas/CommandFailure"
@@ -10616,6 +10744,105 @@
               },
               "space": {
                 "type": "string"
+              },
+              "version": {
+                "$ref": "#/components/schemas/StateVersion"
+              }
+            },
+            "additionalProperties": false
+          },
+          "status": {
+            "$ref": "#/components/schemas/SuccessStatus"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CommandSuccess_UpdateView": {
+        "type": "object",
+        "required": [
+          "status",
+          "result",
+          "replayed"
+        ],
+        "properties": {
+          "replayed": {
+            "type": "boolean"
+          },
+          "result": {
+            "type": "object",
+            "required": [
+              "version",
+              "automatic",
+              "channel",
+              "installed_version",
+              "installation_channel",
+              "status",
+              "manual_after_ms"
+            ],
+            "properties": {
+              "automatic": {
+                "type": "boolean"
+              },
+              "channel": {
+                "$ref": "#/components/schemas/UpdateChannel"
+              },
+              "failure": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/UpdateFailure"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "installation_channel": {
+                "type": "string"
+              },
+              "installed_version": {
+                "type": "string"
+              },
+              "last_attempt_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "minimum": 0
+              },
+              "last_success_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "minimum": 0
+              },
+              "manual_after_ms": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "next_automatic_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "minimum": 0
+              },
+              "release": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/UpdateRelease"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "$ref": "#/components/schemas/UpdateStatus"
               },
               "version": {
                 "$ref": "#/components/schemas/StateVersion"
@@ -13891,6 +14118,192 @@
           },
           "request": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateChannel": {
+        "type": "string",
+        "enum": [
+          "stable",
+          "nightly"
+        ]
+      },
+      "UpdateCommand": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "inspect"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "automatic",
+              "channel",
+              "expected",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "configure"
+                ]
+              },
+              "automatic": {
+                "type": "boolean"
+              },
+              "channel": {
+                "$ref": "#/components/schemas/UpdateChannel"
+              },
+              "expected": {
+                "$ref": "#/components/schemas/StateVersion"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "check"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "UpdateFailure": {
+        "type": "string",
+        "enum": [
+          "network",
+          "invalid_feed",
+          "rate_limited",
+          "interrupted"
+        ]
+      },
+      "UpdateRelease": {
+        "type": "object",
+        "required": [
+          "version",
+          "channel",
+          "url"
+        ],
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/UpdateChannel"
+          },
+          "url": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateStatus": {
+        "type": "string",
+        "enum": [
+          "never",
+          "checking",
+          "current",
+          "available",
+          "failed"
+        ]
+      },
+      "UpdateView": {
+        "type": "object",
+        "required": [
+          "version",
+          "automatic",
+          "channel",
+          "installed_version",
+          "installation_channel",
+          "status",
+          "manual_after_ms"
+        ],
+        "properties": {
+          "automatic": {
+            "type": "boolean"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/UpdateChannel"
+          },
+          "failure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "installation_channel": {
+            "type": "string"
+          },
+          "installed_version": {
+            "type": "string"
+          },
+          "last_attempt_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "last_success_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "manual_after_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "next_automatic_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "release": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateRelease"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/UpdateStatus"
+          },
+          "version": {
+            "$ref": "#/components/schemas/StateVersion"
           }
         },
         "additionalProperties": false

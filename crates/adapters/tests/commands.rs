@@ -37,6 +37,9 @@ mod reinstallation;
 #[path = "commands/snapshots.rs"]
 mod snapshots;
 
+#[path = "commands/updates.rs"]
+mod updates;
+
 #[path = "commands/name_conflicts.rs"]
 mod name_conflicts;
 #[path = "commands/placement_conflicts.rs"]

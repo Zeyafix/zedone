@@ -16,6 +16,7 @@ tokio-rustls = { version = "=0.26.6", default-features = false, features = ["rin
 rustls = { version = "=0.23.46", default-features = false, features = ["std", "ring"] }
 rcgen = { version = "=0.14.10", default-features = false, features = ["ring", "zeroize"] }
 sha2.workspace = true
+webpki-roots = "=1.0.12"
 zeroize = "=1.8.1"
 getrandom.workspace = true
 hyper = { version = "=1.12.0", features = ["client", "server", "http1"] }

@@ -25,6 +25,7 @@ pub mod startup;
 pub mod sync_control;
 pub mod sync_engine;
 mod tags;
+pub mod updates;
 mod version;
 
 #[cfg(test)]

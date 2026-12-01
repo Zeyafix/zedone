@@ -9,6 +9,7 @@ pub mod maintenance;
 pub mod network;
 pub mod pairing;
 pub mod secrets;
+pub mod updates;
 
 use serde_json::Value;
 use zedone_core::{
@@ -70,10 +71,25 @@ pub fn request_limit(operation: &str) -> usize {
 pub struct Service {
     storage: Storage,
     backups: Option<std::sync::Arc<backups::Worker>>,
+    updates: Option<std::sync::Arc<updates::Updates>>,
 }
 
 impl Service {
+    pub async fn settle_updates(&self) {
+        if let Some(worker) = &self.updates {
+            worker.notify();
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(16), async {
+                while self.storage.update_in_progress().await.unwrap_or(false) {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await;
+        }
+    }
     pub async fn storage_shutdown(&self) -> Result<(), CommandError> {
+        if let Some(updates) = &self.updates {
+            updates.shutdown().await;
+        }
         if let Some(backups) = &self.backups {
             backups.shutdown().await;
         }
@@ -87,10 +103,30 @@ impl Service {
         Self {
             storage,
             backups: None,
+            updates: None,
         }
     }
 
+    pub fn with_updates(
+        mut self,
+        build: zedone_storage::updates::UpdateBuild,
+        source: std::sync::Arc<dyn updates::UpdateSource>,
+    ) -> Self {
+        self.updates = Some(std::sync::Arc::new(updates::Updates::start(
+            self.storage.clone(),
+            build,
+            source,
+        )));
+        self
+    }
+
     pub fn with_daily_backups(mut self) -> Self {
+        if self.updates.is_none() {
+            self = self.with_updates(
+                updates::package_build(),
+                std::sync::Arc::new(updates::GitHub),
+            );
+        }
         self.backups = Some(std::sync::Arc::new(backups::Worker::new(
             self.storage.clone(),
         )));
@@ -126,6 +162,13 @@ impl Service {
             let secret = decode_key(key)?;
             if body.len() > request_limit(operation) {
                 return Err(invalid());
+            }
+            if operation == "updates.execute" {
+                let request = decode_request::<zedone_core::updates::UpdateCommand>(body)?;
+                let build = self.updates.as_ref().map_or_else(updates::package_build, |u| u.build.clone());
+                let result = self.storage.update_command(secret.to_vec(), request, build).await.map_err(CommandError::from)?;
+                if let Some(worker) = &self.updates { worker.notify(); }
+                return value(result);
             }
             if operation.starts_with("space.backups.") {
                 self.storage.initialize_daily_backups().await.map_err(CommandError::from)?;

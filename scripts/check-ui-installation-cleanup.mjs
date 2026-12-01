@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, readdir, mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import { chromium } from "playwright";
+
+const root = resolve(import.meta.dir, "..");
+const reports = resolve(root, "docs/reports/ui-installation-cleanup");
+await mkdir(reports, { recursive: true });
+const binary = resolve(process.env.CARGO_TARGET_DIR || resolve(root, "target"), `debug/examples/cleanup-fixture${process.platform === "win32" ? ".exe" : ""}`);
+async function tree(path) {
+  const result = [];
+  for (const name of (await readdir(path)).sort()) {
+    const child = resolve(path, name);
+    result.push([name, (await stat(child)).isDirectory() ? await tree(child) : createHash("sha256").update(await readFile(child)).digest("hex")]);
+  }
+  return result;
+}
+const paths = process.env.UI_BROWSER_PATHS ? JSON.parse(process.env.UI_BROWSER_PATHS) : [undefined];
+for (const executablePath of paths) for (const touch of [false, true]) for (const [working, copies] of [[false, true], [true, false], [true, true]]) {
+  const directory = await mkdtemp(resolve(tmpdir(), "zedone-cleanup-ui-"));
+  const fixture = Bun.spawn([binary, "--serve", directory], { stdout: "pipe", stderr: "inherit" });
+  let browser;
+  try {
+    const reader = fixture.stdout.getReader(); let address = "";
+    while (!address.includes("\n")) { const next = await reader.read(); assert.ok(!next.done, "Fixture readiness"); address += new TextDecoder().decode(next.value); }
+    reader.releaseLock(); address = address.trim(); assert.match(address, /^http:\/\/127\.0\.0\.1:\d+$/);
+    const backups = resolve(directory, "zedone.sqlite.backups");
+    const originalCopies = await tree(backups);
+    const otherDevice = await tree(resolve(directory, "other-device"));
+    const exported = await readFile(resolve(directory, "manual-export.zedone"));
+    browser = await chromium.launch({ headless: true, executablePath });
+    const page = await browser.newPage({ viewport: touch ? { width: 412, height: 860 } : { width: 1280, height: 900 }, hasTouch: touch, isMobile: touch });
+    page.setDefaultTimeout(30000);
+    page.on("pageerror", error => console.error(error.message));
+    let credentialReady = false;
+    await page.route("**/host/maintenance-session", route => credentialReady ? route.continue() : route.fulfill({ status: 503, body: "null" }));
+    await page.goto(`${address}/#/settings`);
+    const panel = page.locator(".installation-cleanup");
+    await panel.getByRole("heading", { name: "Очистка этой установки", exact: true }).waitFor();
+    await panel.getByRole("alert").waitFor();
+    credentialReady = true;
+    await panel.getByRole("button", { name: "Обновить состав очистки", exact: true }).click();
+    const work = panel.getByRole("checkbox", { name: "Удалить рабочие данные этой установки", exact: true });
+    const automatic = panel.getByRole("checkbox", { name: "Удалить автоматические копии этой установки", exact: true });
+    const prepare = panel.getByRole("button", { name: "Подготовить очистку", exact: true });
+    assert.equal(await work.isChecked(), false); assert.equal(await automatic.isChecked(), false); assert.equal(await prepare.isDisabled(), true);
+    await page.evaluate(() => { localStorage.setItem("cleanup-preserved-setting", "chosen"); localStorage.setItem("zedone.pending.v1.cleanup-test.normal", "normal pending action"); });
+    await work.setChecked(working); await automatic.setChecked(copies); await prepare.click();
+    await panel.getByRole("heading", { name: "Состав очистки подготовлен", exact: true }).waitFor();
+    assert.deepEqual(await tree(backups), originalCopies);
+    await panel.getByRole("button", { name: "Подтвердить очистку", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    assert.equal(await dialog.getByRole("button", { name: "Очистить окончательно", exact: true }).isDisabled(), true);
+    await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
+    await panel.getByRole("button", { name: "Отменить подготовку очистки", exact: true }).click();
+    await panel.getByText("Подготовка отменена. Файлы не удалены.", { exact: true }).waitFor();
+    assert.deepEqual(await tree(backups), originalCopies);
+    assert.equal(await page.evaluate(() => localStorage.getItem("cleanup-preserved-setting")), "chosen");
+    await work.setChecked(working); await automatic.setChecked(copies); await prepare.click();
+    await panel.getByRole("heading", { name: "Состав очистки подготовлен", exact: true }).waitFor();
+    const requests = []; let lose = true;
+    await page.route("**/v1/commands/installation.cleanup", async route => {
+      const body = route.request().postData();
+      if (JSON.parse(body).parameters.action === "apply") {
+        requests.push(body);
+        if (lose) { await route.fetch(); await route.abort("failed"); return; }
+      }
+      await route.continue();
+    });
+    await panel.getByRole("button", { name: "Подтвердить очистку", exact: true }).click();
+    await dialog.getByRole("checkbox", { name: "Понимаю риск потери последней копии и подтверждаю показанный состав", exact: true }).check();
+    await page.screenshot({ path: resolve(reports, `${working}-${copies}-${touch ? "touch" : "desktop"}-confirmation.png`), fullPage: true });
+    await dialog.getByRole("button", { name: "Очистить окончательно", exact: true }).click();
+    await dialog.getByRole("alert").waitFor();
+    await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
+    const repeat = panel.getByRole("button", { name: "Проверить результат очистки", exact: true });
+    await repeat.waitFor();
+    await page.waitForFunction(() => [...document.querySelectorAll("button")].some(b => b.textContent === "Проверить результат очистки" && !b.disabled));
+    assert.equal(await page.evaluate(() => localStorage.getItem("cleanup-preserved-setting")), "chosen", "Unknown outcome must not erase saved original request");
+    const saved = await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("zedone.pending.v1.installation-cleanup.")).map(k => localStorage.getItem(k)));
+    assert.equal(saved.length, 1);
+    await page.reload(); await repeat.waitFor();
+    assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("zedone.pending.v1.installation-cleanup.")).map(k => localStorage.getItem(k))), saved);
+    lose = false;
+    await repeat.click();
+    await panel.getByText("Подтверждённый состав очищен.", { exact: true }).waitFor();
+    if (working) {
+      await page.waitForFunction(() => localStorage.getItem("cleanup-preserved-setting") === null);
+      await panel.getByText("Подтверждённый состав очищен.", { exact: true }).waitFor();
+    }
+    assert.ok(requests.length >= 2); assert.ok(requests.every(body => body === requests[0]), "Replay must retain id, expected, plan and confirmation");
+    assert.equal(await page.evaluate(() => localStorage.getItem("cleanup-preserved-setting")), working ? null : "chosen");
+    assert.equal(await page.evaluate(() => localStorage.getItem("zedone.pending.v1.cleanup-test.normal")), working ? null : "normal pending action");
+    assert.deepEqual(await readFile(resolve(directory, "manual-export.zedone")), exported);
+    assert.deepEqual(await tree(resolve(directory, "other-device")), otherDevice);
+    if (!copies) assert.deepEqual(await tree(backups), originalCopies);
+    else {
+      const remaining = await tree(backups);
+      assert.equal(remaining.length, originalCopies.length);
+      assert.equal(remaining.filter(([, files]) => files.some(([name]) => name === "space.bin")).length, 1, "Foreign installation's copy survives");
+      assert.equal(remaining.filter(([, files]) => files.length === 1 && files[0][0] === "foreign.txt").length, 1, "Unknown file survives in owned copy");
+    }
+    if (working) {
+      await assert.rejects(stat(resolve(directory, "local-session.json")), { code: "ENOENT" });
+      await assert.rejects(stat(resolve(directory, "host-namespace-v1")), { code: "ENOENT" });
+      await Promise.all([
+        page.waitForEvent("load"),
+        panel.getByRole("button", { name: "Открыть пространства после очистки", exact: true }).click(),
+      ]);
+      if (touch) await page.getByRole("button", { name: "Меню", exact: true }).click();
+      await page.getByRole("link", { name: "Пространства", exact: true }).first().click();
+      await page.getByText("Для этой установки ещё не настроен локальный доступ. Настройки оформления уже доступны.", { exact: true }).waitFor();
+      await page.getByRole("heading", { name: "Служебный режим", exact: true }).waitFor({ state: "hidden" });
+    } else {
+      if (touch) await page.getByRole("button", { name: "Меню", exact: true }).click();
+      await page.getByRole("link", { name: "Пространства", exact: true }).first().click();
+      await page.getByText("До очистки", { exact: true }).first().waitFor();
+    }
+    await page.reload();
+    assert.equal(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("zedone.pending.v1.installation-cleanup.")).length), 0);
+    console.log(`Installation cleanup ${working}/${copies}/${touch ? "touch" : "desktop"}: default off, cancel, warning, lost outcome/reload/original replay, independent scope, foreign data and reopen passed.`);
+  } catch (error) {
+    const page = browser?.contexts()[0]?.pages()[0];
+    if (page) {
+      await page.screenshot({ path: resolve(reports, "failure.png"), fullPage: true }).catch(() => {});
+      await writeFile(resolve(reports, "failure.txt"), await page.locator("body").innerText().catch(() => "Unavailable page"));
+    }
+    throw error;
+  } finally {
+    await browser?.close(); fixture.kill(); await fixture.exited;
+    await rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+}

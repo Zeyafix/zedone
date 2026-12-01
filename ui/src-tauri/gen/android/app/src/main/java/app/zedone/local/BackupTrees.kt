@@ -41,8 +41,10 @@ object BackupTrees {
     var id=Docs.getTreeDocumentId(tree)
     var directory=true
     var exists=true
+    var parentId=id
     args.path.forEachIndexed { index,name ->
       require(directory)
+      parentId=id
       val child=children(resolver,tree,id).singleOrNull { it.second==name }
       if (child==null) {
         require(index==args.path.lastIndex)
@@ -126,6 +128,46 @@ object BackupTrees {
         require(exists && args.path.isNotEmpty())
         require(directory==(args.operation=="remove_dir"))
         if(directory) require(children(resolver,tree,id).isEmpty())
+        require(Docs.deleteDocument(resolver,uri))
+      }
+      "rename_file" -> {
+        require(exists && !directory && args.path.isNotEmpty())
+        val raw=args.bytes ?: throw java.io.IOException()
+        require(raw.size in 1..180 && raw.all { it in 0..127 })
+        val name=String(ByteArray(raw.size){raw[it].toByte()},Charsets.UTF_8)
+        require(name!="." && name!=".." && name.all { it.isLetterOrDigit() || it in "-._" })
+        require(children(resolver,tree,parentId).none { it.second==name })
+        val renamed=Docs.renameDocument(resolver,uri,name) ?: throw java.io.IOException()
+        resolver.query(renamed,projection,null,null,null)?.use { cursor -> require(cursor.moveToFirst() && cursor.getString(1)==name && cursor.getString(2)!=Docs.Document.MIME_TYPE_DIR) } ?: throw java.io.IOException()
+      }
+      "cleanup_capable" -> {
+        require(exists && !directory && args.path.isNotEmpty())
+        resolver.query(uri,arrayOf(Docs.Document.COLUMN_FLAGS),null,null,null)?.use { cursor ->
+          require(cursor.moveToFirst())
+          val flags=cursor.getInt(0)
+          require(flags and Docs.Document.FLAG_SUPPORTS_RENAME!=0 && flags and Docs.Document.FLAG_SUPPORTS_DELETE!=0)
+        } ?: throw java.io.IOException()
+      }
+      "remove_checked" -> {
+        require(exists && !directory && args.path.isNotEmpty() && args.offset in 0..68719476736L)
+        val expected=args.bytes ?: throw java.io.IOException()
+        require(expected.size==32 && expected.all { it in 0..255 })
+        val digest=java.security.MessageDigest.getInstance("SHA-256")
+        var count=0L
+        resolver.openInputStream(uri)?.use { input ->
+          val buffer=ByteArray(65536)
+          while(true) {
+            val size=input.read(buffer)
+            if(size<0) break
+            require(size>0)
+            count+=size
+            require(count<=args.offset)
+            digest.update(buffer,0,size)
+          }
+          buffer.fill(0)
+        } ?: throw java.io.IOException()
+        require(count==args.offset && java.security.MessageDigest.isEqual(digest.digest(),ByteArray(32){expected[it].toByte()}))
+        require(children(resolver,tree,parentId).singleOrNull { it.second==args.path.last() }?.first==id)
         require(Docs.deleteDocument(resolver,uri))
       }
       "sync" -> require(exists && directory)

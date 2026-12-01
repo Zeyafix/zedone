@@ -36,6 +36,9 @@ pub trait TreeBackend: Send + Sync {
 
 static TREE: Mutex<Option<Arc<dyn TreeBackend>>> = Mutex::new(None);
 
+#[cfg(test)]
+pub(crate) static TREE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 pub fn register_tree_backend(backend: Arc<dyn TreeBackend>) -> StorageResult<()> {
     *TREE.lock().map_err(|_| StorageError::Unavailable)? = Some(backend);
     Ok(())
@@ -214,6 +217,27 @@ pub fn remove_file(path: &Path) -> StorageResult<()> {
     }
     io(fs::remove_file(path))?;
     sync(path.parent().ok_or(StorageError::Unavailable)?)
+}
+
+pub(crate) fn rename_file(path: &Path, target: &str) -> StorageResult<()> {
+    if !valid_name(target) {
+        return Err(StorageError::InvalidDatabase);
+    }
+    external(path, "rename_file", Some(target.as_bytes()), 0)
+        .ok_or(StorageError::InvalidDatabase)?
+        .map(|_| ())
+}
+
+pub(crate) fn cleanup_capable(path: &Path) -> StorageResult<()> {
+    external(path, "cleanup_capable", None, 0)
+        .transpose()
+        .map(|_| ())
+}
+
+pub(crate) fn remove_checked(path: &Path, bytes: u64, digest: [u8; 32]) -> StorageResult<()> {
+    external_chunk(path, "remove_checked", Some(&digest), bytes)
+        .ok_or(StorageError::InvalidDatabase)?
+        .map(|_| ())
 }
 
 pub fn remove_dir(path: &Path) -> StorageResult<()> {

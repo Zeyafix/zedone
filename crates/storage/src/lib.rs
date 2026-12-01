@@ -9,6 +9,7 @@ mod columns;
 pub mod daily_backup;
 mod document;
 pub mod emergency;
+pub mod installation_cleanup;
 mod invitations;
 pub mod migration_backup;
 mod ordering;
@@ -140,6 +141,9 @@ impl Storage {
                         &connection,
                     )?;
                     startup::initialize(&mut connection, options.as_ref(), registry, |_| Ok(()))?;
+                    emergency::complete_admission(std::path::Path::new(
+                        connection.path().ok_or(StorageError::Unavailable)?,
+                    ))?;
                     Ok(connection)
                 })();
                 let mut connection = match initialized {

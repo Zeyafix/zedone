@@ -310,3 +310,74 @@ pub(crate) fn forget_copy(c: &rusqlite::Connection, space: &str, id: &str) -> St
     }
     Ok(())
 }
+
+pub(crate) fn cleanup_ownership(c: &rusqlite::Connection) -> StorageResult<Vec<String>> {
+    let prefix = b"\0zedone/internal/restore-backup/v1/";
+    let mut upper = prefix.to_vec();
+    upper.push(255);
+    let mut q = c.prepare(
+        "SELECT key FROM command_results WHERE key>=?1 AND key<?2 ORDER BY key LIMIT 10001",
+    )?;
+    let keys = q
+        .query_map((prefix.as_slice(), upper), |r| r.get::<_, Vec<u8>>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if keys.len() > 10000 {
+        return Err(StorageError::Unavailable);
+    }
+    let mut names = std::collections::BTreeSet::new();
+    for key in keys {
+        let space =
+            std::str::from_utf8(&key[prefix.len()..]).map_err(|_| StorageError::InvalidDatabase)?;
+        if !crate::columns::valid_id(space) {
+            return Err(StorageError::InvalidDatabase);
+        }
+        if let Some(value) = witness(c, space)? {
+            names.insert(value.current.name);
+            if let Some(previous) = value.previous {
+                names.insert(previous.name);
+            }
+            if names.len() > 10000 {
+                return Err(StorageError::Unavailable);
+            }
+        }
+    }
+    Ok(names.into_iter().collect())
+}
+
+pub(crate) fn forget_for_cleanup(
+    c: &rusqlite::Connection,
+    names: &std::collections::BTreeSet<String>,
+) -> StorageResult<()> {
+    let prefix = b"\0zedone/internal/restore-backup/v1/";
+    let mut upper = prefix.to_vec();
+    upper.push(255);
+    let mut q = c.prepare(
+        "SELECT key FROM command_results WHERE key>=?1 AND key<?2 ORDER BY key LIMIT 10001",
+    )?;
+    let keys = q
+        .query_map((prefix.as_slice(), upper), |r| r.get::<_, Vec<u8>>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if keys.len() > 10000 {
+        return Err(StorageError::Unavailable);
+    }
+    for key in keys {
+        let space =
+            std::str::from_utf8(&key[prefix.len()..]).map_err(|_| StorageError::InvalidDatabase)?;
+        if !crate::columns::valid_id(space) {
+            return Err(StorageError::InvalidDatabase);
+        }
+        if let Some(mut value) = witness(c, space)? {
+            if names.contains(&value.current.name) {
+                c.execute("DELETE FROM command_results WHERE key=?1", [&key])?;
+            } else if value
+                .previous
+                .as_ref()
+                .is_some_and(|r| names.contains(&r.name))
+            {
+                value.previous = None;
+                save_witness(c, space, &value)?;
+            }
+        }
+    }
+    Ok(())
+}

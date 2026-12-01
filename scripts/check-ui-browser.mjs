@@ -192,8 +192,16 @@ async function checkBrowserSlice(slice) {
         await page.getByRole("link", { name: "Пространства", exact: true }).click();
         await page.goBack();
         await page.getByRole("heading", { name: "Настройки", level: 1 }).waitFor();
-        await page.keyboard.press("Tab");
-        assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("type")), "radio");
+        assert.equal(await page.getByRole("heading", { name: "Настройки", level: 1 }).evaluate(el => el === document.activeElement), true);
+        let cleanupReached = false, themeReached = false;
+        for (let tab = 0; tab < 50 && !themeReached; tab++) {
+          await page.keyboard.press("Tab");
+          const focused = await page.evaluate(() => ({ text: document.activeElement?.textContent?.trim(), type: document.activeElement?.getAttribute("type") }));
+          cleanupReached ||= focused.text === "Обновить состав очистки";
+          themeReached = focused.type === "radio";
+        }
+        assert.equal(cleanupReached, true, "Keyboard navigation reaches installation cleanup");
+        assert.equal(themeReached, true, "Keyboard navigation leaves cleanup and reaches the theme choices");
 
         await page.setViewportSize({ width: 360, height: 760 });
         await page.getByRole("button", { name: "Меню", exact: true }).click();

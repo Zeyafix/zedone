@@ -17,6 +17,9 @@ use zedone_storage::{
     emergency::{Emergency, LocalSession},
 };
 
+mod cleanup;
+pub use cleanup::{CleanupSecrets, SecretCleaner};
+
 pub struct Maintenance {
     stopping: AtomicBool,
     engine: Arc<Mutex<Emergency>>,
@@ -26,6 +29,9 @@ pub struct Maintenance {
     generation: AtomicU64,
     devices: Mutex<Vec<Weak<dyn DeviceControl>>>,
     endpoint: Mutex<Option<String>>,
+    cleanup_gate: AtomicBool,
+    cleanup_secrets: Mutex<Option<Arc<dyn CleanupSecrets>>>,
+    cleanup_background: bool,
 }
 impl Maintenance {
     pub async fn shutdown(&self) -> Result<(), CommandError> {
@@ -107,10 +113,13 @@ impl Maintenance {
         service: Option<Service>,
         failure: Option<String>,
     ) -> Result<Arc<Self>, CommandError> {
+        let cleanup_background = service.as_ref().is_some_and(Service::background_enabled);
         let source = path.clone();
         let engine = tokio::task::spawn_blocking(move || {
             let mut value = Emergency::open(source)?;
-            if let Some(reason) = failure {
+            if let Some(reason) = failure
+                && !value.cleanup_blocks_startup()?
+            {
                 value.activate_failed(reason)?;
             }
             Ok::<_, zedone_storage::StorageError>(value)
@@ -120,6 +129,7 @@ impl Maintenance {
             code: ErrorCode::Unavailable,
         })?
         .map_err(CommandError::from)?;
+        let cleanup_gate = engine.cleanup_busy().map_err(CommandError::from)?;
         Ok(Arc::new(Self {
             stopping: AtomicBool::new(false),
             engine: Arc::new(Mutex::new(engine)),
@@ -129,9 +139,15 @@ impl Maintenance {
             generation: AtomicU64::new(0),
             devices: Mutex::new(Vec::new()),
             endpoint: Mutex::new(None),
+            cleanup_gate: AtomicBool::new(cleanup_gate),
+            cleanup_secrets: Mutex::new(None),
+            cleanup_background,
         }))
     }
     pub fn service(&self) -> Option<Service> {
+        if self.cleanup_gate.load(Ordering::Acquire) || self.stopping.load(Ordering::Acquire) {
+            return None;
+        }
         self.service.lock().ok()?.clone()
     }
     pub fn generation(&self) -> u64 {
@@ -163,6 +179,9 @@ impl Maintenance {
         body: &[u8],
         key: &str,
     ) -> CommandResponse<serde_json::Value> {
+        if operation == "installation.cleanup" {
+            return self.dispatch_cleanup(body, key).await;
+        }
         if operation != "maintenance.execute" || body.len() > crate::MAX_REQUEST_BYTES {
             return Err(CommandError {
                 code: ErrorCode::InvalidRequest,

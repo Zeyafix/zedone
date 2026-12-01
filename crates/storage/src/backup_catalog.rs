@@ -207,6 +207,58 @@ pub(crate) fn writable(c: &Connection) -> StorageResult<()> {
     }
     Ok(())
 }
+
+pub(crate) fn cleanup_roots(c: &Connection) -> StorageResult<Vec<PathBuf>> {
+    let loc = location(c)?;
+    let mut roots = std::collections::BTreeSet::from([default_folder(c)?, folder(c)?]);
+    if let Some(pending) = loc.pending {
+        roots.insert(PathBuf::from(pending.source));
+        roots.insert(PathBuf::from(pending.target));
+    }
+    for deletion in loc.deletions {
+        roots.insert(PathBuf::from(deletion.root));
+    }
+    let mut upper = CAP.as_bytes().to_vec();
+    upper.push(255);
+    let mut q = c.prepare(
+        "SELECT key FROM command_results WHERE key>=?1 AND key<?2 ORDER BY key LIMIT 10001",
+    )?;
+    let keys = q
+        .query_map((CAP.as_bytes(), upper), |r| r.get::<_, Vec<u8>>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if keys.len() > 10000 {
+        return Err(unavailable());
+    }
+    for key in keys {
+        let cap: Capability = load(c, &key)?.ok_or(StorageError::InvalidDatabase)?;
+        valid_root(Path::new(&cap.root))?;
+        if cap.writable {
+            roots.insert(PathBuf::from(cap.root));
+            if roots.len() > 128 {
+                return Err(unavailable());
+            }
+        }
+    }
+    if roots.len() > 128 {
+        return Err(unavailable());
+    }
+    Ok(roots.into_iter().collect())
+}
+
+pub(crate) fn forget_for_cleanup(
+    c: &Connection,
+    names: &std::collections::BTreeSet<String>,
+) -> StorageResult<()> {
+    let mut loc = location(c)?;
+    loc.deletions.retain(|d| !names.contains(&d.copy.id));
+    if let Some(pending) = &mut loc.pending {
+        pending.copies.retain(|copy| !names.contains(&copy.id));
+        if pending.copies.is_empty() {
+            loc.pending = None;
+        }
+    }
+    save(c, KEY, &loc)
+}
 pub(crate) fn detach_after_recovery(c: &Connection) -> StorageResult<()> {
     save(c, KEY, &Location::default())?;
     let mut upper = CAP.as_bytes().to_vec();

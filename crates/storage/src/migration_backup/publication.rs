@@ -153,6 +153,33 @@ pub(crate) fn has_commit_witness(connection: &Connection) -> StorageResult<bool>
     Ok(committed(connection)?.is_some())
 }
 
+pub(crate) fn cleanup_ownership(c: &Connection) -> StorageResult<Vec<String>> {
+    let mut names = Vec::new();
+    if let Some(record) = committed(c)? {
+        names.push(record.current.name);
+        if let Some(previous) = record.previous {
+            names.push(previous.name);
+        }
+        names.push(INDEX.into());
+    }
+    Ok(names)
+}
+
+pub(crate) fn forget_for_cleanup(c: &Connection) -> StorageResult<()> {
+    c.execute("DELETE FROM command_results WHERE key=?1", [KEY])?;
+    Ok(())
+}
+
+pub(crate) fn cleanup_owns_index(c: &Connection, folder: &Path) -> StorageResult<bool> {
+    let Some(record) = committed(c)? else {
+        return Ok(false);
+    };
+    let Some(indexed) = index(folder)? else {
+        return Ok(false);
+    };
+    Ok(indexed == record.current || record.previous.as_ref() == Some(&indexed))
+}
+
 fn committed(connection: &Connection) -> StorageResult<Option<CommitRecord>> {
     let row: Option<(Vec<u8>, Vec<u8>)> = connection
         .query_row(

@@ -307,3 +307,19 @@ pub fn namespace(directory: &FilePath) -> Result<[u8; 32], ErrorCode> {
         Err(_) => Err(ErrorCode::Unavailable),
     }
 }
+
+pub fn existing_namespace(directory: &FilePath) -> Result<Option<[u8; 32]>, ErrorCode> {
+    use std::io::Read;
+    let path = directory.join("host-namespace-v1");
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(ErrorCode::Unavailable),
+    };
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take(33)
+        .read_to_end(&mut bytes)
+        .map_err(|_| ErrorCode::Unavailable)?;
+    Ok(Some(bytes.try_into().map_err(|_| ErrorCode::Unavailable)?))
+}

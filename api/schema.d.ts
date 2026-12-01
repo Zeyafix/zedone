@@ -751,6 +751,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/commands/installation.cleanup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["installation_cleanup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/commands/invitation.cancel": {
         parameters: {
             query?: never;
@@ -1663,6 +1679,53 @@ export interface components {
         CleanupBackupLocation: {
             expected: components["schemas"]["StateVersion"];
         };
+        CleanupCommand: {
+            action: "inspect";
+        } | {
+            action: "prepare";
+            expected: components["schemas"]["StateVersion"];
+            selection: components["schemas"]["CleanupSelection"];
+        } | {
+            action: "apply";
+            confirm_final_loss: boolean;
+            expected: components["schemas"]["StateVersion"];
+            plan: string;
+        } | {
+            action: "continue";
+            confirm_final_loss: boolean;
+            expected: components["schemas"]["StateVersion"];
+            plan: string;
+        } | {
+            action: "cancel";
+            expected: components["schemas"]["StateVersion"];
+            plan: string;
+        };
+        CleanupItem: {
+            bytes: number;
+            files: string[];
+            kind: string;
+            location: string;
+        };
+        CleanupPhase: "preparing" | "prepared" | "applying" | "completed" | "cancelled";
+        CleanupPlan: {
+            id: string;
+            items: components["schemas"]["CleanupItem"][];
+            phase: components["schemas"]["CleanupPhase"];
+            preserved_unknown_files: number;
+            removed_files: number;
+            selection: components["schemas"]["CleanupSelection"];
+            total_bytes: number;
+        };
+        CleanupSelection: {
+            automatic_copies: boolean;
+            working_data: boolean;
+        };
+        CleanupView: {
+            normal_ready: boolean;
+            plan?: components["schemas"]["CleanupPlan"] | null;
+            reset_epoch?: string | null;
+            version: components["schemas"]["StateVersion"];
+        };
         ClearHistory: {
             card?: string | null;
             expected: components["schemas"]["StateVersion"];
@@ -1947,6 +2010,48 @@ export interface components {
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
+            };
+        };
+        CommandRequest_CleanupCommand: {
+            id: [
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number
+            ];
+            operation: string;
+            parameters: {
+                action: "inspect";
+            } | {
+                action: "prepare";
+                expected: components["schemas"]["StateVersion"];
+                selection: components["schemas"]["CleanupSelection"];
+            } | {
+                action: "apply";
+                confirm_final_loss: boolean;
+                expected: components["schemas"]["StateVersion"];
+                plan: string;
+            } | {
+                action: "continue";
+                confirm_final_loss: boolean;
+                expected: components["schemas"]["StateVersion"];
+                plan: string;
+            } | {
+                action: "cancel";
+                expected: components["schemas"]["StateVersion"];
+                plan: string;
             };
         };
         CommandRequest_ClearHistory: {
@@ -4245,6 +4350,7 @@ export interface components {
         CommandResponse_CardPlacements: components["schemas"]["CommandSuccess_CardPlacements"] | components["schemas"]["CommandFailure"];
         CommandResponse_CardSnapshot: components["schemas"]["CommandSuccess_CardSnapshot"] | components["schemas"]["CommandFailure"];
         CommandResponse_CardTags: components["schemas"]["CommandSuccess_CardTags"] | components["schemas"]["CommandFailure"];
+        CommandResponse_CleanupView: components["schemas"]["CommandSuccess_CleanupView"] | components["schemas"]["CommandFailure"];
         CommandResponse_ColumnList: components["schemas"]["CommandSuccess_ColumnList"] | components["schemas"]["CommandFailure"];
         CommandResponse_ColumnPositions: components["schemas"]["CommandSuccess_ColumnPositions"] | components["schemas"]["CommandFailure"];
         CommandResponse_ColumnSnapshot: components["schemas"]["CommandSuccess_ColumnSnapshot"] | components["schemas"]["CommandFailure"];
@@ -4373,6 +4479,16 @@ export interface components {
             result: {
                 assignments: components["schemas"]["TagAssignment"][];
                 card: components["schemas"]["CardSnapshot"];
+            };
+            status: components["schemas"]["SuccessStatus"];
+        };
+        CommandSuccess_CleanupView: {
+            replayed: boolean;
+            result: {
+                normal_ready: boolean;
+                plan?: components["schemas"]["CleanupPlan"] | null;
+                reset_epoch?: string | null;
+                version: components["schemas"]["StateVersion"];
             };
             status: components["schemas"]["SuccessStatus"];
         };
@@ -6460,6 +6576,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommandResponse_HistoryPreview"];
+                };
+            };
+        };
+    };
+    installation_cleanup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_CleanupCommand"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_CleanupView"];
                 };
             };
         };

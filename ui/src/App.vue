@@ -10,6 +10,7 @@ import ExchangePanel from "./ExchangePanel.vue";
 import AccessPanel from "./AccessPanel.vue";
 import MaintenancePanel from "./MaintenancePanel.vue";
 import UpdatesPanel from "./UpdatesPanel.vue";
+import InstallationCleanup from "./InstallationCleanup.vue";
 
 const spacesView = ref<InstanceType<typeof SpacesView>>();
 async function selectBackup(space: string, archive: string, missing: boolean) {
@@ -30,6 +31,7 @@ const dark = ref(systemDark.matches);
 const effectiveTheme = computed(() => theme.value === "system" ? dark.value ? "dark" : "light" : theme.value);
 const connection = ref<Connection>("checking");
 const managementOpened = ref(false);
+const cleanupActive = ref(false);
 watch(connection, value => { if (value === "ready") managementOpened.value = true; });
 const managementReady = computed(() => connection.value === "ready" || connection.value === "checking");
 let controller: AbortController | undefined;
@@ -139,7 +141,8 @@ onUnmounted(() => {
         </div>
 
         <UpdatesPanel v-if="connection === 'ready'" :settings="page === 'settings'" />
-        <MaintenancePanel :settings="page === 'settings'" @mode="maintenanceMode" />
+        <InstallationCleanup :settings="page === 'settings'" :ready="connection === 'ready'" @mode="maintenanceMode" @active="cleanupActive = $event" />
+        <MaintenancePanel v-if="!cleanupActive" :settings="page === 'settings'" @mode="maintenanceMode" />
         <div v-show="page === 'spaces'">
           <section class="connection-panel" :class="{ 'connection-panel-ready': connection === 'ready' }" aria-labelledby="connection-title" :aria-busy="connection === 'checking'">
             <span class="connection-indicator" :data-state="connection" aria-hidden="true"></span>

@@ -99,7 +99,7 @@ async fn command(
         return failure(ErrorCode::InvalidRequest);
     };
     if let Some(maintenance) = state.maintenance {
-        if operation == "maintenance.execute" {
+        if matches!(operation, "maintenance.execute" | "installation.cleanup") {
             return respond(maintenance.dispatch(operation, &body, key).await);
         }
         if let Some(service) = maintenance.service() {

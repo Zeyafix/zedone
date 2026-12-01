@@ -523,3 +523,75 @@ pub(crate) fn forget_copy(c: &Connection, space: &str, id: &str) -> StorageResul
     s.obsolete.retain(|r| r.id != id);
     save(c, &state_key(space), &s)
 }
+
+pub(crate) fn cleanup_ownership(c: &Connection) -> StorageResult<(Option<String>, Vec<String>)> {
+    let namespace = load::<Global>(c, GLOBAL)?
+        .map(|_| global(c).map(|g| format!("zedone-daily-{}-", g.installation)))
+        .transpose()?;
+    let mut upper = PREFIX.as_bytes().to_vec();
+    upper.push(255);
+    let mut q = c.prepare(
+        "SELECT key FROM command_results WHERE key>=?1 AND key<?2 ORDER BY key LIMIT 10001",
+    )?;
+    let keys = q
+        .query_map((PREFIX.as_bytes(), upper), |r| r.get::<_, Vec<u8>>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if keys.len() > 10000 {
+        return Err(unavailable());
+    }
+    let mut names = BTreeSet::new();
+    for key in keys {
+        let space = std::str::from_utf8(&key[PREFIX.len()..]).map_err(|_| invalid())?;
+        if !crate::columns::valid_id(space) {
+            return Err(invalid());
+        }
+        let value = state(c, space)?;
+        for reference in value
+            .files
+            .iter()
+            .chain(&value.obsolete)
+            .chain(value.last_success.iter())
+        {
+            if !namespace
+                .as_ref()
+                .is_some_and(|prefix| reference.id.starts_with(prefix))
+                || !crate::backup_io::valid_name(&reference.id)
+            {
+                return Err(invalid());
+            }
+            names.insert(reference.id.clone());
+            if names.len() > 10000 {
+                return Err(unavailable());
+            }
+        }
+    }
+    Ok((namespace, names.into_iter().collect()))
+}
+
+pub(crate) fn forget_for_cleanup(c: &Connection, names: &BTreeSet<String>) -> StorageResult<()> {
+    let mut upper = PREFIX.as_bytes().to_vec();
+    upper.push(255);
+    let mut q = c.prepare(
+        "SELECT key FROM command_results WHERE key>=?1 AND key<?2 ORDER BY key LIMIT 10001",
+    )?;
+    let keys = q
+        .query_map((PREFIX.as_bytes(), upper), |r| r.get::<_, Vec<u8>>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if keys.len() > 10000 {
+        return Err(unavailable());
+    }
+    for key in keys {
+        let space = std::str::from_utf8(&key[PREFIX.len()..]).map_err(|_| invalid())?;
+        if !crate::columns::valid_id(space) {
+            return Err(invalid());
+        }
+        let mut s = state(c, space)?;
+        let old = (s.files.len(), s.obsolete.len());
+        s.files.retain(|r| !names.contains(&r.id));
+        s.obsolete.retain(|r| !names.contains(&r.id));
+        if old != (s.files.len(), s.obsolete.len()) {
+            save(c, &key, &s)?;
+        }
+    }
+    Ok(())
+}

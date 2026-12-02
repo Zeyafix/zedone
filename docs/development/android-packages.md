@@ -73,3 +73,9 @@ cleanup и штатно закрыть свой Device. Физические и�
 Проверки сборочной логики: `bun test ./tests/android-package.test.mjs`,
 `bun run check:comments`, обычная debug-сборка и instrumentation прежнего
 среза. Изменения CI-артефактов и выпусков относятся к P08.06.
+
+P08.06 включает полную лицензию и сторонние уведомления в bundled assets,
+добавляет `source_tree` в receipt. После сборки Gradle проверяется реальный
+runtime graph/POM/notices до подписи APK. Несовпадение требует пересмотра
+каталога. Регенерация и CI-комплекты описаны в [package-artifacts](package-artifacts.md),
+фактическая приёмка — EV-179.

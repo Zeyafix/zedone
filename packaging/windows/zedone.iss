@@ -66,8 +66,11 @@ russian.CleanupSummary=Файлов: %1. Всего байтов в файлах
 russian.CleanupUnknown=Неучтённые члены, обнаруженные при подготовке: %1. Они не включены в очистку.
 
 [Files]
-Source: "{#PayloadDirectory}\zedone-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceRoot}\LICENSE"; DestDir: "{app}"
+Source: "{#PayloadDirectory}\zedone-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion notimestamp
+Source: "{#SourceRoot}\LICENSE"; DestDir: "{app}"; Flags: notimestamp
+Source: "{#SourceRoot}\packaging\legal\CC-BY-NC-SA-4.0.txt"; DestDir: "{app}\legal"; Flags: notimestamp
+Source: "{#SourceRoot}\packaging\legal\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}\legal"; Flags: notimestamp
+Source: "{#SourceRoot}\packaging\legal\ANDROID-SERVICES.txt"; DestDir: "{app}\legal"; Flags: notimestamp
 
 [Icons]
 Name: "{userprograms}\{#PackageName}"; Filename: "{app}\zedone-desktop.exe"; WorkingDir: "{app}"

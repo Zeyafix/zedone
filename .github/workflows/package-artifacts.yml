@@ -1,0 +1,177 @@
+name: Package artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Package channel (no Release is published)
+        required: true
+        type: choice
+        options: [nightly, stable]
+      version:
+        description: Four-component package version; stable vX.Y.Z uses X.Y.Z.0
+        required: true
+        type: string
+      source_sha:
+        description: Full SHA with successful platform workflows
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+
+concurrency:
+  group: packages-${{ github.ref }}-${{ inputs.channel }}-${{ inputs.version }}
+  cancel-in-progress: false
+
+env:
+  PACKAGE_CHANNEL: ${{ inputs.channel }}
+  PACKAGE_VERSION: ${{ inputs.version }}
+  SOURCE_SHA: ${{ inputs.source_sha }}
+  DELIVERY_PROVENANCE: docs/reports/delivery-provenance.json
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      bun: ${{ steps.versions.outputs.bun }}
+      rust: ${{ steps.versions.outputs.rust }}
+      jdk: ${{ steps.versions.outputs.jdk }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read pinned versions
+        id: versions
+        run: |
+          echo "bun=$(jq -r .bun scripts/environment-versions.json)" >> "$GITHUB_OUTPUT"
+          echo "rust=$(jq -r .rust scripts/environment-versions.json)" >> "$GITHUB_OUTPUT"
+          echo "jdk=$(jq -r .android.jdk scripts/environment-versions.json)" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ steps.versions.outputs.bun }}
+          no-cache: true
+      - name: Verify exact source and completed platform workflows
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p docs/reports
+          bun scripts/delivery-source.mjs
+          bun scripts/package-notices.mjs
+
+  windows:
+    needs: source
+    env:
+      RUSTUP_TOOLCHAIN: ${{ needs.source.outputs.rust }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ needs.source.outputs.bun }}
+          no-cache: true
+      - name: Prepare pinned Rust and Inno Setup
+        run: |
+          rustup toolchain install ${{ needs.source.outputs.rust }} --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust installation failed' }
+          cargo fetch --locked --manifest-path ui/src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Cargo fetch failed' }
+          $versions = Get-Content scripts/environment-versions.json -Raw | ConvertFrom-Json
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+          Invoke-WebRequest "https://github.com/jrsoftware/issrc/releases/download/is-$($versions.windows.inno_setup.Replace('.', '_'))/innosetup-$($versions.windows.inno_setup).exe" -OutFile $installer
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant() -ne $versions.windows.inno_setup_installer_sha256) { throw 'Inno Setup checksum mismatch' }
+          $compiler = Join-Path $env:RUNNER_TEMP 'inno'
+          $process = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$compiler") -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw 'Inno Setup installation failed' }
+          "ZEDONE_ISCC=$compiler/ISCC.exe" >> $env:GITHUB_ENV
+      - name: Build installer
+        run: ./scripts/build-windows-installer.ps1 -Channel $env:PACKAGE_CHANNEL -Version $env:PACKAGE_VERSION -Compiler $env:ZEDONE_ISCC
+      - name: Recheck source and stage exact files
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          bun scripts/delivery-source.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Source verification failed' }
+          $package = "docs/reports/windows-packages/$env:PACKAGE_CHANNEL-$env:PACKAGE_VERSION"
+          bun scripts/delivery-artifact.mjs --provenance $env:DELIVERY_PROVENANCE --receipt "$package/receipt.json" --binary "$package/ZeDone-$env:PACKAGE_CHANNEL-$env:PACKAGE_VERSION-windows-x64.exe" --platform windows --target x86_64-pc-windows-msvc --output docs/reports/delivery/windows-x64
+          if ($LASTEXITCODE -ne 0) { throw 'Artifact staging failed' }
+          bun scripts/delivery-artifact.mjs --verify docs/reports/delivery/windows-x64
+          if ($LASTEXITCODE -ne 0) { throw 'Artifact verification failed' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ZeDone-${{ inputs.channel }}-${{ inputs.version }}-${{ github.sha }}-windows-x64
+          path: docs/reports/delivery/windows-x64/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  android:
+    needs: source
+    env:
+      RUSTUP_TOOLCHAIN: ${{ needs.source.outputs.rust }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64, aarch64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ needs.source.outputs.bun }}
+          no-cache: true
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: ${{ needs.source.outputs.jdk }}
+          cache-jdk: false
+      - name: Prepare pinned Android build tools
+        run: |
+          bash scripts/prepare-package-android.sh
+          rustup toolchain install "${{ needs.source.outputs.rust }}" --profile minimal --target x86_64-linux-android --target aarch64-linux-android
+          bash scripts/install-ci-tauri.sh
+          echo "$RUNNER_TEMP/zedone-tauri-cli/bin" >> "$GITHUB_PATH"
+          cargo fetch --locked --manifest-path ui/src-tauri/Cargo.toml
+          bun install --frozen-lockfile --ignore-scripts
+      - name: Prepare external signing profile
+        env:
+          KEYSTORE: ${{ secrets[format('ZEDONE_{0}_ANDROID_KEYSTORE', inputs.channel)] }}
+          ALIAS: ${{ vars[format('ZEDONE_{0}_ANDROID_ALIAS', inputs.channel)] }}
+          CERTIFICATE: ${{ vars[format('ZEDONE_{0}_ANDROID_CERTIFICATE', inputs.channel)] }}
+        run: |
+          mkdir -p docs/reports
+          bun scripts/prepare-package-signing.mjs
+      - name: Build signed APK
+        env:
+          ZEDONE_ANDROID_STORE_PASSWORD: ${{ secrets[format('ZEDONE_{0}_ANDROID_STORE_PASSWORD', inputs.channel)] }}
+          ZEDONE_ANDROID_KEY_PASSWORD: ${{ secrets[format('ZEDONE_{0}_ANDROID_KEY_PASSWORD', inputs.channel)] }}
+        run: bun scripts/build-android-package.mjs --channel "$PACKAGE_CHANNEL" --version "$PACKAGE_VERSION" --target "${{ matrix.target }}" --signing docs/reports/package-signing.json --output docs/reports/android-package
+      - name: Recheck source and stage exact files
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          bun scripts/delivery-source.mjs
+          bun scripts/delivery-artifact.mjs --provenance "$DELIVERY_PROVENANCE" --receipt docs/reports/android-package/receipt.json --binary "docs/reports/android-package/ZeDone-$PACKAGE_CHANNEL-$PACKAGE_VERSION-android-${{ matrix.target }}.apk" --platform android --target "${{ matrix.target }}" --output docs/reports/delivery/android
+          bun scripts/delivery-artifact.mjs --verify docs/reports/delivery/android
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ZeDone-${{ inputs.channel }}-${{ inputs.version }}-${{ github.sha }}-android-${{ matrix.target }}
+          path: docs/reports/delivery/android/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Remove this job's signing material
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/zedone-package.jks" docs/reports/package-signing.json

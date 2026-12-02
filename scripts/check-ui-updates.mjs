@@ -23,13 +23,13 @@ export async function checkUpdates(browser, binary) {
       const result = scenario === "new" ? "Доступна новая версия" : scenario === "current" ? "Новых версий в выбранном канале нет" : "Не удалось проверить обновления";
       await panel.getByText(result, { exact: scenario !== "network" }).waitFor();
       if (scenario === "new") {
-        assert.equal(await panel.getByRole("link", { name: "Открыть выпуск на GitHub" }).getAttribute("href"), "https://github.com/Zeyafix/zedone/releases/tag/v0.2.0.1");
+        assert.equal(await panel.getByRole("link", { name: "Открыть выпуск на GitHub" }).getAttribute("href"), "https://github.com/Zeyafix/zedone/releases/tag/v0.2.0");
         await panel.getByLabel("Канал обновлений").selectOption("nightly");
         await panel.getByRole("button", { name: "Сохранить настройки обновлений" }).click();
         await panel.locator('a[href$="/nightly-v0.3.0.1"]').waitFor();
         await panel.getByLabel("Канал обновлений").selectOption("stable");
         await panel.getByRole("button", { name: "Сохранить настройки обновлений" }).click();
-        await panel.locator('a[href$="/v0.2.0.1"]').waitFor();
+        await panel.locator('a[href$="/v0.2.0"]').waitFor();
       }
       await panel.getByLabel("Проверять автоматически").check();
       await panel.getByRole("button", { name: "Сохранить настройки обновлений" }).click();

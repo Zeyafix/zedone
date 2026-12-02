@@ -21,6 +21,10 @@ Authenticode-подпись издателя Pyrsys B.V. Версия компи
 [Лицензия Inno Setup](https://jrsoftware.org/files/is/license.txt) сохраняет
 условия upstream; инструмент не включается в программу как отдельная зависимость.
 
+P08.06 включает полный текст лицензии и сторонние уведомления в `legal/`
+установки и просмотр в настройках; receipt дополнен SHA дерева исходников.
+Стадирование комплекта CI описано в [package-artifacts](package-artifacts.md).
+
 Из корня проекта:
 
 ```powershell

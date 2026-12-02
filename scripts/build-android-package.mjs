@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { verifyAndroidNotices } from "./package-notices.mjs";
 import { createHash } from "node:crypto";
 import { mkdirSync, existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -46,7 +47,11 @@ mkdirSync(output, { recursive: true });
 const config = resolve(output, "tauri-package.json");
 await Bun.write(config, JSON.stringify({ version: identity.tauriVersion, bundle: { android: { versionCode: identity.versionCode } } }, null, 2));
 env.ZEDONE_ANDROID_TAURI_CONFIG = config;
+const runtimeNotices = resolve(output, "runtime-notices.json");
+const gradleRoot = resolve(root, "ui/src-tauri/gen/android");
 run([process.execPath, resolve(root, "scripts/build-ui-android.mjs"), values.target, "--release"], { stdout: "inherit", stderr: "inherit" });
+run([resolve(gradleRoot, process.platform === "win32" ? "gradlew.bat" : "gradlew"), "--no-configuration-cache", "-I", resolve(root, "scripts/export-android-notices.gradle"), ":app:exportReleaseNotices"], { cwd: gradleRoot, env: { ...env, ZEDONE_ANDROID_NOTICES_OUTPUT: runtimeNotices, ZEDONE_ANDROID_NOTICES_VARIANT: values.target === "aarch64" ? "arm64" : "x86_64" } });
+verifyAndroidNotices(JSON.parse(readFileSync(runtimeNotices, "utf8")), root);
 const arch = values.target === "aarch64" ? "arm64" : "x86_64";
 const unsigned = resolve(root, `ui/src-tauri/gen/android/app/build/outputs/apk/${arch}/release/app-${arch}-release-unsigned.apk`);
 const aligned = resolve(output, "aligned-unsigned.apk");
@@ -70,6 +75,6 @@ assert.ok(metadata.includes(`native-code: '${values.target === "aarch64" ? "arm6
 const manifest = run([aapt, "dump", "xmltree", apk, "AndroidManifest.xml"]);
 assert.ok(manifest.includes(`${identity.application_id}.fileprovider`));
 assertAndroidReleaseManifest(manifest);
-const receipt = { ...identity, target: values.target, apk: apk.split(/[\\/]/).at(-1), sha256: createHash("sha256").update(readFileSync(apk)).digest("hex"), certificate_sha256: signing.certificate_sha256.toLowerCase(), source: run(["git", "rev-parse", "HEAD"]).trim(), source_status: run(["git", "status", "--porcelain"]).trim(), tools: versions };
+const receipt = { ...identity, target: values.target, apk: apk.split(/[\\/]/).at(-1), sha256: createHash("sha256").update(readFileSync(apk)).digest("hex"), certificate_sha256: signing.certificate_sha256.toLowerCase(), source: run(["git", "rev-parse", "HEAD"]).trim(), source_tree: run(["git", "rev-parse", "HEAD^{tree}"]).trim(), source_status: run(["git", "status", "--porcelain"]).trim(), tools: versions };
 for (const [name, data] of Object.entries({ "receipt.json": JSON.stringify(receipt, null, 2), "signature.txt": signature, "metadata.txt": metadata, "manifest.txt": manifest })) await Bun.write(resolve(output, name), data);
 console.log(JSON.stringify(receipt, null, 2));

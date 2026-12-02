@@ -4,11 +4,11 @@
 
 - step: весь P08.05 (.1–.5); внутренний манифест отдельно проверен в EV-177.
 - base_revision: nightly d1ce04840729dc279c91499555ba0698df6ef940; ветка feat/p08-05-installation-cleanup.
-- authorization: разработчик поручил «Продолжай работать полностью над P08.05», затем продолжение после перезапуска. Зависимые части выполнялись последовательно в той же ветке; публикация/слияние/выпуск не поручены.
+- authorization: разработчик поручил «Продолжай работать полностью над P08.05», затем продолжение после перезапуска. Зависимые части выполнялись последовательно в той же ветке; позднее поручены PR и, при успехе CI/ревью, merge/delete (LOG-1013). Выпуск не поручен.
 - goal: единый авторизованный путь подготовки, подтверждения, отмены и продолжения очистки рабочих данных/управляемых копий на Windows и Android, включая Windows-деинсталлятор.
 - requirements: T11, A63, ADR-0021, DEC-003/DEC-008; зависимости EV-174/175/161/086/177.
-- result: verified локально 2026-12-01; A63 partial, T11 partial. Новый CI и интеграция ещё не выполнены; BUG-013/014/015 локально исправлены и остаются in_progress до интеграции.
-- next: ревью полного diff и фиксация P08.05, затем применимые CI/интеграция при отдельном поручении. P08.06 не начат.
+- result: done 2026-12-01, PR150/head5c0ef16 → nightlya9391a2 с checked treeb9c5f240; финальные36 SUCCESS/1 expected skip, required4 SUCCESS, полный feedback пуст. A63 passed, BUG-013–016 resolved; T11 partial. EV-178/LOG-1032.
+- next: P08.06 planned, зависимости выполнены; перед началом прочитать карточку/требования и проверить ревизию. Шаг не начат, выпуск не поручен.
 
 ## Реализация и границы
 
@@ -193,3 +193,150 @@ cleanup-комбинации, но working-only/touch начал переход 
 assertions/30s budget сохранены, sleeps/retry/force нет. Chrome/Opera12 и
 comments552/diff check passed; отдельный test commit/push и новый exact-head
 CI впереди. Старые failures/annotations/полный log сохранены.
+
+LOG-1019: отдельный commit5c0ef16a90da79dcfe49eb50818de8b95b0f6f99
+`test(ui): finish reopening before navigating to spaces` отправлен в PR150.
+Только UI-test синхронизация и связанные records; продуктовые fingerprints
+прежние. Все12 Chrome/Opera сценариев passed, comments552/diff/noreply
+проверены. Readback exact head5c0ef16, ready/mergeable/behind0, feedback пуст
+без pagination, новый CI0 passed/2 pending/failed0. Прежний19617b1 и его
+attempts больше не основание интеграции: нужен полный CI нового head.
+Наблюдение PR остаётся активным; merge/delete ещё не выполнялись.
+
+LOG-1020: первый required wake нового head5c0ef16 относится только к
+environment(windows-2025). Readback5 passed/29 pending/failed0; остальные
+матрицы и итоговые gates ещё не завершены. Полный feedback пуст без
+pagination, ready/mergeable/behind0. CI/интеграция не принимаются до полного
+завершения; наблюдение уже активно, повторно не создавалось. Записи локальные,
+без нового commit/push/merge/delete/release.
+
+LOG-1021: второй required wake на5c0ef16 дал27 passed/8 pending/failed0.
+Оба Windows required SUCCESS; pairing-tags на новом head SUCCESS.
+Три Linux и пять Android job ещё выполняются, итоговые gates не завершены.
+Feedback пуст без pagination, ready/mergeable/behind0; merge/delete ещё нет.
+Состояния приёмки прежние, наблюдение активно, records локальные.
+
+LOG-1022: на прежнем5c0ef16 CI снова не завершён: Linux shell и shell-conflicts
+cancelled по10m job limit, Android pairing-fields failed с apt exit100 до
+запуска тестов. Полные логи всех трёх заданий показывают ошибки соединения с
+Ubuntu mirrors/security и длительную установку зависимостей. Shell целиком
+исчерпал лимит в prepare-host-check; shell-conflicts потратил389s на setup и
+220s на прошедшие сценарии до отмены. Это не успех UI и не доказательство
+нового продуктового отказа. Исходные logs/annotations/metadata/SHA сохранены.
+Штатный повтор Android подтверждён; Linux retry GitHub отклонил, поскольку
+его workflow ещё выполняется. Повторить после завершения по следующему wake;
+не менять код/assertions/бюджеты. Feedback пуст без pagination, merge/delete
+нет, A63/T11 partial и проблемы прежние. Records локальные, head не менялся.
+
+LOG-1023: новые сообщения Android prototype-native/fields-column/positions-same
+также относятся к apt exit100 при загрузке Ubuntu-зависимостей в prepare
+emulator/KVM; Android-сценарии не запущены. Полные logs/job metadata/annotations
+и SHA-256 сохранены для каждого задания. Новые job IDs attempt2 имеют исходные
+timestamps этих отказов: по одному новому ID нельзя считать job исполненным
+заново; это уточняет прежнее описание повторения всего workflow. Успехом
+считается только полный успешный результат проверяемого head, не факт rerun.
+Readback28 passed/2 pending/пять failed; полный feedback пуст без pagination.
+Host и Android workflows ещё in_progress; повторить оставшиеся failed после
+их завершения. Не запускать повтор поверх выполняющейся попытки. Код/бюджеты
+и head5c0ef16 прежние; merge/delete нет, A63/T11 partial сохраняются.
+
+LOG-1024: работа продолжена в новом треде, прежнее наблюдение передано.
+PR150 на5c0ef16 ready/mergeable/behind0, feedback пуст без pagination;
+readback29 passed/1 pending/шесть failed. Linux required gate отражает
+RESULT=cancelled прежних jobs. Host46649063359 attempt1 completed/cancelled;
+штатный ci_rerun подтвердил повтор, metadata attempt2 in_progress на том же
+head. Полные metadata/jobs/log ZIP первой попытки и лог gate сохранены с
+SHA-256 в ignored continue-full/pr150-resume-*. Android46649063480 attempt2
+ещё выполняется: повтор оставшихся failed после завершения. Новый код,
+assertions и бюджеты не менялись; A63/T11 partial и BUG-013–016 in_progress
+прежние. CI/merge/delete ещё не приняты, записи локальные без commit/push.
+
+LOG-1025: required Android gate142667890353 завершился с RESULT=failure
+из-за прежних трёх APT failures; pairing-fields теперь SUCCESS. Android
+attempt2 completed/failure; штатный ci_rerun всех оставшихся failures
+подтвердил четыре Android targets, metadata attempt3 in_progress на5c0ef16.
+Host attempt2 ещё выполняется; shell-conflicts с новым ID имеет прежние
+12:53–13:04 timestamps и cancellation, не новый прогон. Его retry GitHub
+отклонил до завершения workflow. Повторить после завершения host attempt2.
+Полные Android attempt2 metadata/jobs/log ZIP, gate и Linux conflicts logs
+сохранены с SHA-256 в continue-full/pr150-wake9-*. Readback30 passed/1 pending/
+пять failed, feedback пуст без pagination; ready/mergeable/behind0. Код и
+бюджеты прежние, A63/T11 partial и проблемы прежние. Наблюдение продолжается,
+merge/delete ещё нет; records локальные без commit/push.
+
+LOG-1026: уведомление о двух required относится только к Windows.
+Exact head5c0ef16:30 passed/4 pending/один перенесённый Linux shell-conflicts
+cancelled; Linux shell и три Android repeats выполняются. Host attempt2 и
+Android attempt3 in_progress; retry shell-conflicts только после завершения
+host. Feedback пуст без pagination, ready/mergeable/behind0. Полный CI ещё
+не принят, merge/delete нет; приёмка/проблемы прежние, records локальные.
+
+LOG-1027: Linux shell142666941665 SUCCESS, все шесть cleanup desktop/touch
+сценариев passed, включая прежний working-only/touch/reopen. Required Linux
+gate142671411914 failed с RESULT=cancelled из-за перенесённой отмены
+shell-conflicts; host attempt2 completed/cancelled. Штатный повтор
+shell-conflicts принят, host attempt3 in_progress на том же5c0ef16.
+Три Android targets attempt3 ещё выполняются. Readback31 passed/3 pending/
+два failed до повтора; feedback пуст без pagination, ready/mergeable/behind0.
+Полные host attempt2 metadata/jobs/log ZIP, gate и успешный shell log/job
+сохранены с SHA-256 в continue-full/pr150-wake11-*. Приёмка и проблемы
+прежние до полного CI/интеграции, код/бюджеты/head прежние. Merge/delete нет,
+records локальные без commit/push; наблюдение продолжается.
+
+LOG-1028: очередной required wake относится к двум Windows checks.
+Exact head5c0ef16:31 passed/4 pending/failed0, Linux shell-conflicts и три
+Android targets ещё выполняются; Linux/Android gates не завершены. Feedback
+пуст без pagination, ready/mergeable/behind0. Полный CI/merge ещё не приняты,
+дополнительных rerun нет; приёмка/проблемы прежние, records локальные.
+
+LOG-1029: прежний полный CI на5c0ef16 завершён:36 SUCCESS/1 expected legacy
+skip, required4 SUCCESS, pending/failed0; host46649063359 attempt3,
+Android46649063480 attempt3/environment46649063521 attempt1 SUCCESS.
+Полные metadata/jobs/log ZIP/SHA и readback сохранены в continue-full/integration.
+Testing в PR body обновлён этими результатами, что запустило новые workflows
+по pull_request edited:46657418319/46657418548/46657418528 attempt1 на том же
+head. Агент не учёл edited-триггер до правки описания; metadata до merge
+повторно не менять. Штатный merge с expectedHeadSha отклонён защитой GitHub:
+«4 of 4 required status checks have not succeeded: 3 expected»; отказ не
+обходился, ветки прежние, merge/delete нет. Новый synthetic ref73203f8 имеет
+те же parentsd1ce048/5c0ef16 и treeb9c5f240, что прежний5bb8835. Предыдущий
+успех не заменяет новую активную матрицу. Обе dirty записи и исходная очередь
+побайтово сохранены до merge. Приёмка/проблемы прежние до нового полного CI
+и интеграции, records локальные без commit/push; наблюдение продолжается.
+
+LOG-1030: edited host46657418319 attempt1 завершился failure; prototype-ui
+142677614075 не установил fonts-freefont-ttf из Ubuntu mirror/security:
+Connection failed/apt exit100, до UI-тестов. Linux gate142692644241 отразил
+RESULT=failure. Остальные host targets и весь Android46657418548/environment
+46657418528 attempt1 SUCCESS. Readback35 passed/0 pending/два failed, feedback
+пуст без pagination, ready/mergeable/behind0. Штатный ci_rerun(prototype-ui)
+принят на прежнем5c0ef16. Полные metadata/jobs/log ZIP всех edited attempt1,
+оба failure job/log и SHA-256 сохранены в integration/wake14-*; код/бюджеты/
+assertions/PR metadata прежние. Полный новый CI/интеграция ожидаются, A63/T11
+partial и проблемы прежние; merge/delete нет, records локальные.
+
+LOG-1031: уведомление required4 не завершает текущий повтор. На5c0ef16
+readback36 passed/1 pending/failed0; prototype-ui142693951550 ещё выполняется,
+а отображаемый Linux gate SUCCESS относится к прежнему46649063359. Нужен
+финальный результат host46657418319 attempt2. Feedback пуст без pagination,
+ready/mergeable/behind0; metadata не менялись, merge/delete нет, приёмка прежняя.
+
+## Интеграция — LOG-1032
+
+PR150 merged в nightlya9391a26a29c584d922f658e649fd2a233ae9826 из checked
+head5c0ef16a90da79dcfe49eb50818de8b95b0f6f99. Финальные37 checks завершены:
+36 SUCCESS/1 expected legacy skip, required4 SUCCESS, pending/failed0;
+полный feedback пуст без pagination. Host46657418319 attempt2/Android
+46657418548 attempt1/environment46657418528 attempt1 SUCCESS. Полные
+metadata/jobs/log ZIP/SHA и прежние failures/retries сохранены в ignored
+continue-full/integration. Metadata PR до финального merge больше не менялись.
+
+Merge parentsd1ce048/5c0ef16 и treeb9c5f240 равен checked head. Nightly и
+origin/nightly совпадают, main883e0ea прежний. Feature удалена local/remote/
+tracking; обе dirty записи и очередь побайтово сохранены при equal-tree switch.
+A63 passed/P08.05 и .1–.5 done, BUG-013–016 resolved. Все98 definitions/97
+прочих criterion states и80 исходных problem rows сохранены. T11 partial/P08
+in_progress до P08.06; следующий шаг planned, не начат. Пять правил AGENTS.md
+подтверждены локальной матрицей и финальным exact-head CI, исключение
+необратимости ADR-0021 сохранено. Итоговые records локальные без нового
+commit/push; post-merge CI не объявляется прошедшим, release/tag нет.

@@ -3,6 +3,27 @@
 use zedone_shell::installation::{arguments, check_http_port, data_directory, parse_package};
 
 #[test]
+fn backup_default_is_next_to_the_executable_and_disjoint_between_channels() {
+    let root = tempfile::tempdir().unwrap();
+    let nightly = root.path().join("Nightly");
+    let stable = root.path().join("Stable");
+    std::fs::create_dir(&nightly).unwrap();
+    std::fs::create_dir(&stable).unwrap();
+    let next_to = |folder: &std::path::Path| {
+        zedone_shell::installation::backup_directory(&folder.join("zedone-desktop.exe")).unwrap()
+    };
+    assert_eq!(
+        next_to(&nightly),
+        std::fs::canonicalize(&nightly).unwrap().join("Backups")
+    );
+    assert_ne!(next_to(&nightly), next_to(&stable));
+    assert!(
+        zedone_shell::installation::backup_directory(std::path::Path::new("zedone-desktop.exe"))
+            .is_err()
+    );
+}
+
+#[test]
 fn channels_have_disjoint_data_and_origins_and_reject_overrides() {
     let root = tempfile::tempdir().unwrap();
     let nightly = parse_package("nightly", "0.1.0.1").unwrap().unwrap();

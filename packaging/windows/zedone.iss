@@ -65,6 +65,9 @@ russian.CleanupPending=Есть незавершённый план очистк
 russian.CleanupSummary=Файлов: %1. Всего байтов в файлах: %2.
 russian.CleanupUnknown=Неучтённые члены, обнаруженные при подготовке: %1. Они не включены в очистку.
 
+[Dirs]
+Name: "{app}\Backups"
+
 [Files]
 Source: "{#PayloadDirectory}\zedone-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion notimestamp
 Source: "{#SourceRoot}\LICENSE"; DestDir: "{app}"; Flags: notimestamp

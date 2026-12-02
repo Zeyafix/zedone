@@ -68,6 +68,8 @@ struct Deletion {
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Location {
+    #[serde(default)]
+    default_root: Option<String>,
     #[serde(deserialize_with = "required_option")]
     current: Option<String>,
     generation: u64,
@@ -114,6 +116,9 @@ fn save(c: &Connection, key: &[u8], value: &impl Serialize) -> StorageResult<()>
 }
 fn location(c: &Connection) -> StorageResult<Location> {
     let loc: Location = load(c, KEY)?.unwrap_or_default();
+    if let Some(root) = &loc.default_root {
+        valid_root(Path::new(root))?;
+    }
     if let Some(root) = &loc.current {
         valid_root(Path::new(root))?;
     }
@@ -191,6 +196,10 @@ fn valid_record(record: &CopyRecord) -> StorageResult<()> {
     Ok(())
 }
 pub(crate) fn default_folder(c: &Connection) -> StorageResult<PathBuf> {
+    if let Some(root) = load::<Location>(c, KEY)?.and_then(|loc| loc.default_root) {
+        valid_root(Path::new(&root))?;
+        return Ok(PathBuf::from(root));
+    }
     let db = std::fs::canonicalize(c.path().ok_or_else(unavailable)?).map_err(|_| unavailable())?;
     let name = db.file_name().ok_or_else(unavailable)?.to_string_lossy();
     Ok(db.with_file_name(format!("{name}.backups")))
@@ -567,6 +576,33 @@ fn cleanup(c: &Connection) -> StorageResult<()> {
 }
 
 impl Storage {
+    pub async fn configure_backup_default(&self, root: PathBuf) -> StorageResult<()> {
+        valid_root(&root)?;
+        if !root.is_absolute() {
+            return Err(StorageError::InvalidDatabase);
+        }
+        self.transact(move |ctx| {
+            let c = ctx.connection();
+            let previous = default_folder(c)?;
+            if previous == root {
+                return Ok(());
+            }
+            let mut loc = location(c)?;
+            if loc.current.is_none()
+                && (loc.default_root.is_some()
+                    || crate::daily_backup::has_policy(c)?
+                    || loc.pending.is_some()
+                    || io::exists(&previous).unwrap_or(true))
+            {
+                loc.current = Some(root_text(&previous)?);
+            }
+            loc.default_root = Some(root_text(&root)?);
+            loc.generation = loc.generation.checked_add(1).ok_or_else(unavailable)?;
+            save(c, KEY, &loc)
+        })
+        .await
+    }
+
     pub async fn select_backup_folder(
         &self,
         secret: Vec<u8>,

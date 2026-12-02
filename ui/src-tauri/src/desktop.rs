@@ -117,11 +117,16 @@ pub async fn run_host(
     open: bool,
     ready: impl FnOnce(Arc<Application>),
 ) -> Result<()> {
-    if let Some(package) = crate::installation::package()? {
+    let backup_default = if let Some(package) = crate::installation::package()? {
         crate::installation::check_http_port(directory, &package)?;
-    }
+        Some(crate::installation::backup_directory(
+            &std::env::current_exe()?,
+        )?)
+    } else {
+        None
+    };
     let (listener, save_address) = crate::http_address::bind(directory).await?;
-    let shell = Arc::new(crate::open_shell(directory).await);
+    let shell = Arc::new(crate::open_shell_with_backup_default(directory, backup_default).await);
     let result: Result<()> = async {
         if shell.maintenance_session().is_none() { return Err("application owner session unavailable".into()); }
         let address = listener.local_addr()?;

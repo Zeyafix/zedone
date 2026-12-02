@@ -212,9 +212,21 @@ impl Shell {
 }
 
 pub async fn open_shell(directory: &Path) -> Shell {
+    open_shell_with_backup_default(directory, None).await
+}
+
+pub async fn open_shell_with_backup_default(
+    directory: &Path,
+    backup_default: Option<std::path::PathBuf>,
+) -> Shell {
     let mut failure = None;
     let service = if std::fs::create_dir_all(directory).is_ok() {
-        match zedone_storage::Storage::open(directory.join("zedone.sqlite")).await {
+        match zedone_storage::Storage::open_with_backup_default(
+            directory.join("zedone.sqlite"),
+            backup_default.clone(),
+        )
+        .await
+        {
             Ok(storage) => match storage.recover_editing_sessions().await {
                 Ok(()) => Some(Service::new(storage).with_daily_backups()),
                 Err(error) => {
@@ -232,10 +244,11 @@ pub async fn open_shell(directory: &Path) -> Shell {
         None
     };
     let mut shell = Shell::new(service.clone(), directory.join("local-session.json"));
-    match zedone_adapters::maintenance::Maintenance::open(
+    match zedone_adapters::maintenance::Maintenance::open_with_backup_default(
         directory.join("zedone.sqlite"),
         service,
         failure,
+        backup_default,
     )
     .await
     {

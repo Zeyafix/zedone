@@ -359,3 +359,20 @@ LOG-1049 прошла; новые runtime changes не внесены. Комм�
 P08.02.4 и документацию приёмки. Visible UI/layout не меняются.
 До завершения точного CI и ревью локальные статусы не повышаются;
 независимые USB-копии ключей/actual Actions package/P09 остаются открыты.
+
+## PR152: готовность формы выбора — LOG-1051
+
+Первый headf9b3f4d не принят: Windows shell143488105919 упал на setChecked
+рабочего выбора в touch, после4 успешных cleanup cases. FIX.11 replay wait
+прошёл. BUG-019/FIX.12: перед выбором после refresh/cancel теперь ожидаются
+ready connection, updates panel aria-busy=false и enabled fieldset. Read-only
+updates inspect задержан1500ms. Нет новых force/retry, ослабленных assertions
+или увеличенных тайм-аутов; пользовательский UI/продукт не менялись.
+
+Chromium6/Chrome6/Opera6 passed; comments563/diff --check passed. Delayed
+baseline6 также passed, controlled red не получен; CPU4 дал другой timeout
+на visibility replay, не доказал CI root cause. Исходные логи/trace сохранены;
+reflow/readiness — inference. Принимается только полный новый CI того же head.
+Все11 остальных frozen runtime fingerprints совпали с LOG-1049; повторные
+пакеты/Device/VM для test-only правки не требуются. BUG-019 in_progress,
+FIX.12 verified локально. Merge/delete ждут полного CI и пустого feedback.

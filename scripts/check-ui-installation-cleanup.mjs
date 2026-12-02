@@ -36,6 +36,10 @@ for (const executablePath of paths) for (const touch of [false, true]) for (cons
     page.on("pageerror", error => console.error(error.message));
     let credentialReady = false;
     await page.route("**/host/maintenance-session", route => credentialReady ? route.continue() : route.fulfill({ status: 503, body: "null" }));
+    await page.route("**/v1/commands/updates.execute", async route => {
+      if (JSON.parse(route.request().postData()).parameters.action === "inspect") await new Promise(done => setTimeout(done, 1500));
+      await route.continue();
+    });
     await page.goto(`${address}/#/settings`);
     const panel = page.locator(".installation-cleanup");
     await panel.getByRole("heading", { name: "Очистка этой установки", exact: true }).waitFor();
@@ -45,6 +49,12 @@ for (const executablePath of paths) for (const touch of [false, true]) for (cons
     const work = panel.getByRole("checkbox", { name: "Удалить рабочие данные этой установки", exact: true });
     const automatic = panel.getByRole("checkbox", { name: "Удалить автоматические копии этой установки", exact: true });
     const prepare = panel.getByRole("button", { name: "Подготовить очистку", exact: true });
+    async function selectionReady() {
+      await page.locator('.connection-indicator[data-state="ready"]').waitFor({ state: "attached" });
+      await page.locator('[aria-labelledby="updates-title"][aria-busy="false"]').waitFor();
+      await panel.locator("fieldset:enabled").waitFor();
+    }
+    await selectionReady();
     assert.equal(await work.isChecked(), false); assert.equal(await automatic.isChecked(), false); assert.equal(await prepare.isDisabled(), true);
     await page.evaluate(() => { localStorage.setItem("cleanup-preserved-setting", "chosen"); localStorage.setItem("zedone.pending.v1.cleanup-test.normal", "normal pending action"); });
     await work.setChecked(working); await automatic.setChecked(copies); await prepare.click();
@@ -58,6 +68,7 @@ for (const executablePath of paths) for (const touch of [false, true]) for (cons
     await panel.getByText("Подготовка отменена. Файлы не удалены.", { exact: true }).waitFor();
     assert.deepEqual(await tree(backups), originalCopies);
     assert.equal(await page.evaluate(() => localStorage.getItem("cleanup-preserved-setting")), "chosen");
+    await selectionReady();
     await work.setChecked(working); await automatic.setChecked(copies); await prepare.click();
     await panel.getByRole("heading", { name: "Состав очистки подготовлен", exact: true }).waitFor();
     const requests = []; let lose = true;

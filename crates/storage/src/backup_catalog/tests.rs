@@ -3,6 +3,203 @@ use crate::access::PendingAccess;
 use std::sync::Arc;
 use zedone_core::spaces::SpaceStore;
 const SPACE: &str = "00000000000000000000000000000001";
+
+#[tokio::test]
+async fn configured_default_survives_relocation_before_the_first_backup() {
+    let directory = tempfile::tempdir().unwrap();
+    let original = directory.path().join("Original/Backups");
+    let db = Storage::open_with_backup_default(
+        directory.path().join("fresh.db"),
+        Some(original.clone()),
+    )
+    .await
+    .unwrap();
+    assert!(!original.exists());
+    let replacement = directory.path().join("Replacement/Backups");
+    db.configure_backup_default(replacement.clone())
+        .await
+        .unwrap();
+    db.read(move |ctx| {
+        assert_eq!(folder(ctx.connection())?, original);
+        assert_eq!(default_folder(ctx.connection())?, replacement);
+        assert!(!crate::daily_backup::has_policy(ctx.connection())?);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    db.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn installation_default_survives_restart_and_unavailable_folder_never_falls_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Backups");
+    let db = Storage::open_with_backup_default(dir.path().join("fresh.db"), Some(root.clone()))
+        .await
+        .unwrap();
+    let a = Arc::new(PendingAccess::generate().unwrap());
+    let boot = a.clone();
+    db.transact(move |ctx| {
+        ctx.bootstrap_access(&boot)?;
+        ctx.create_space(SPACE, "Новая установка", boot.subject())?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    db.daily_tick(true).await.unwrap();
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+    assert!(!dir.path().join("fresh.db.backups").exists());
+    db.shutdown().await.unwrap();
+    let db = Storage::open(dir.path().join("fresh.db")).await.unwrap();
+    let expected = root.clone();
+    db.read(move |ctx| {
+        assert_eq!(default_folder(ctx.connection())?, expected);
+        assert!(location(ctx.connection())?.current.is_none());
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let preserved = dir.path().join("preserved");
+    std::fs::rename(&root, &preserved).unwrap();
+    std::fs::write(&root, b"unavailable directory").unwrap();
+    assert!(
+        db.select_backup_folder(a.credential().0.to_vec(), None, true)
+            .await
+            .is_err()
+    );
+    assert!(!dir.path().join("fresh.db.backups").exists());
+    assert_eq!(std::fs::read_dir(&preserved).unwrap().count(), 1);
+    db.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn new_installation_default_preserves_legacy_copies_until_authorized_transfer() {
+    let (dir, db, a) = setup().await;
+    let legacy = dir.path().join("source.db.backups");
+    let entry = std::fs::read_dir(&legacy)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let original = std::fs::read(entry.join("space.bin")).unwrap();
+    let root = dir.path().join("Backups");
+    std::fs::create_dir(&root).unwrap();
+    let unavailable = dir.path().join("temporarily-unavailable");
+    std::fs::rename(&legacy, &unavailable).unwrap();
+    db.configure_backup_default(root.clone()).await.unwrap();
+    let previous = std::fs::canonicalize(dir.path())
+        .unwrap()
+        .join("source.db.backups");
+    let expected = root.clone();
+    db.read(move |ctx| {
+        assert_eq!(folder(ctx.connection())?, previous);
+        assert_eq!(default_folder(ctx.connection())?, expected);
+        assert!(location(ctx.connection())?.current.is_some());
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let space = db
+        .transact(|ctx| Ok(ctx.space_snapshot(SPACE)?))
+        .await
+        .unwrap();
+    assert_eq!(space.names, ["Архив ё🙂"]);
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+    let cap = grant(&db, &a, None, true).await;
+    let refused_subject = a.subject().to_owned();
+    let refused_cap = cap.id.clone();
+    let before = db
+        .read(|ctx| version(&location(ctx.connection())?))
+        .await
+        .unwrap();
+    let refused = db
+        .transact(move |ctx| {
+            ctx.backup_change(
+                &refused_subject,
+                &ChangeBackupLocation {
+                    folder: refused_cap,
+                    expected: before,
+                },
+            )?;
+            Ok(())
+        })
+        .await;
+    assert!(refused.is_err());
+    assert_eq!(
+        db.read(|ctx| version(&location(ctx.connection())?))
+            .await
+            .unwrap(),
+        before
+    );
+    std::fs::rename(&unavailable, &legacy).unwrap();
+    assert_eq!(std::fs::read(entry.join("space.bin")).unwrap(), original);
+    let subject = a.subject().to_owned();
+    db.transact(move |ctx| {
+        let before = location_view(ctx.connection(), &subject)?;
+        let after = ctx.backup_change(
+            &subject,
+            &ChangeBackupLocation {
+                folder: cap.id,
+                expected: before.version,
+            },
+        )?;
+        assert!(after.is_default);
+        assert!(after.cleanup_pending);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    db.cleanup_backup_location().await.unwrap();
+    assert_eq!(
+        std::fs::read(root.join(entry.file_name().unwrap()).join("space.bin")).unwrap(),
+        original
+    );
+    assert_eq!(std::fs::read_dir(&legacy).unwrap().count(), 0);
+    db.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn installation_default_keeps_selected_folder_and_pending_transfer() {
+    let (dir, db, a) = setup().await;
+    let selected = dir.path().join("selected");
+    std::fs::create_dir(&selected).unwrap();
+    let cap = grant(&db, &a, Some(selected.to_str().unwrap().into()), true).await;
+    let subject = a.subject().to_owned();
+    db.transact(move |ctx| {
+        let before = location_view(ctx.connection(), &subject)?;
+        ctx.backup_change(
+            &subject,
+            &ChangeBackupLocation {
+                folder: cap.id,
+                expected: before.version,
+            },
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let root = dir.path().join("Backups");
+    db.configure_backup_default(root.clone()).await.unwrap();
+    db.cleanup_backup_location().await.unwrap();
+    let chosen = std::fs::canonicalize(&selected).unwrap();
+    db.read(move |ctx| {
+        assert_eq!(folder(ctx.connection())?, chosen);
+        assert_eq!(default_folder(ctx.connection())?, root);
+        assert!(location(ctx.connection())?.pending.is_none());
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read_dir(&selected).unwrap().count(), 1);
+    assert!(
+        db.configure_backup_default(PathBuf::from("relative"))
+            .await
+            .is_err()
+    );
+    db.shutdown().await.unwrap();
+}
+
 async fn setup() -> (tempfile::TempDir, Storage, Arc<PendingAccess>) {
     let dir = tempfile::tempdir().unwrap();
     let db = Storage::open(dir.path().join("source.db")).await.unwrap();

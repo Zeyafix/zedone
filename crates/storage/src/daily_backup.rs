@@ -103,6 +103,15 @@ fn global(c: &Connection) -> StorageResult<Global> {
     }
     Ok(g)
 }
+
+pub(crate) fn has_policy(c: &Connection) -> StorageResult<bool> {
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM command_results WHERE key=?1)",
+        [GLOBAL],
+        |row| row.get(0),
+    )?)
+}
+
 fn state(c: &Connection, space: &str) -> StorageResult<State> {
     let s: State = load(c, &state_key(space))?.unwrap_or_else(|| State {
         space: space.into(),

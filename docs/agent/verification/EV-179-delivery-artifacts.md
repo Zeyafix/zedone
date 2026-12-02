@@ -1,7 +1,44 @@
 # EV-179 — Подготовка артефактов поставки P08.06
 
-Дата: 2026-12-02. Реализация и локальная матрица проверены; реальный CI,
-постоянные ключи и интеграция ещё не приняты. P08.06 `in_progress`.
+Дата: 2026-12-02. Продолжение в feat/p08-06-signing-acceptance:
+FIX.11/P08.02.4 verified локально; окончательные EXE/APK и шесть acceptance
+комплектов приняты локально. Чистая Windows583 guest hashes и Android Device
+update/изоляция passed, исходные diagnostic bytes прежние, VM/Device Off.
+Постоянные ключи и repository signing settings готовы; независимые копии
+ждут двух флешек. Actual Package artifacts/новый CI/интеграция ещё впереди.
+P08.06 in_progress; LOG-1049. Последний итог расположен в конце этого EV.
+
+Исторический принятый срез: реализация, локальная матрица и platform CI приняты;
+[PR #151](https://github.com/Zeyafix/zedone/pull/151) интегрирован в nightlyd35da82
+с тем же tree, что checked headfd0b317. Все37 checks/required4 SUCCESS,
+feedback пуст. Реальный Package artifacts и постоянные signing prerequisites
+не приняты. P08.06 `in_progress`, .1 done, .2 verified, .3 in_progress.
+
+Итог LOG-1042: host46835690425 attempt1, Android46835690256 attempt2,
+environment46835690220 attempt1 completed/success. Metadata/jobs/полные ZIP logs
+и хеши сохранены в ignored reports/p08-06/integration, исходные отмены и15m
+timeout — там же и wake1/wake2. Feature удалена local/remote/tracking;
+main/tag/Release/P09 прежние. A60 снова passed, прочие97 states и98
+определений прежние. Итоговые journal/queue/EV records локальные без нового
+commit/push; post-merge CI не принимается. Далее — постоянные keys/backups/
+secrets и настоящий Actions-комплект; stable требует отдельного разрешённого
+тега main. Нижние сведения о паузе/локальной приёмке — исторические срезы.
+
+## Продолжение P08.06 — LOG-1043–1049
+
+```yaml
+step: P08.06.3
+base_revision: d35da82307590c61f02d70bfd1e2d1b66b881f92
+branch: feat/p08-06-signing-acceptance
+goal: "Принять постоянную подпись и настоящий Actions-комплект в оставшемся охвате P08.06."
+scope: ["FIX.11: корректное завершение replay в CI-тесте", "P08.02.4: default копий рядом с EXE", "P08.06.2/.3: подпись/резервирование/комплекты"]
+checks: ["источник и полный CI того же SHA", "подпись и восстановление резервной копии", "upload/download и проверка трёх комплектов", "применимая Windows/Device матрица"]
+reverse_and_failure: "Не заменять прежние ключи; исходные пакеты/данные сохранять; отказы CI/подписи фиксировать, gates не обходить."
+result: "FIX.11/P08.02.4 verified locally; host582/native580 + probes, shell25, final13/1.3.0 Windows583 hashes/Device and6 acceptance kits passed. Permanent signing ready; USB recovery/actual Actions/new CI integration pending."
+next: "Ревью/фиксация FIX.11/P08.02.4, CI и интеграция того же SHA; независимые копии ключей после подключения двух флешек; настоящий Package artifacts."
+```
+
+Историческая карточка реализации ниже сохранена с прежней базой и результатами.
 
 ## Карточка
 
@@ -28,8 +65,8 @@ checks:
   - "UI/main, host/native Android, три браузера desktop/touch"
   - "EXE/APK обоих каналов, Android обеих ABI, чистая Windows и Device"
 reverse_and_failure: "Закрытие/повтор лицензий, update/uninstall/reinstall; неверные происхождение/подпись/состав/версии отклоняются."
-result: "Локальная матрица passed; .1/.2 verified, .3 ждёт принятого CI-комплекта. LOG-1037."
-next: "Ревью diff, фиксация/CI/интеграция; отдельно реальный артефакт и постоянные signing prerequisites."
+result: "PR151/headfd0b317 → nightlyd35da82, CI37/required4 SUCCESS; .1 done, .2 verified, .3 ждёт настоящего Actions-комплекта. LOG-1042."
+next: "Постоянные signing prerequisites с резервным хранением; затем реальный Actions-комплект без публикации Release. Stable требует отдельно разрешённого тега main."
 ```
 
 Родитель разделён до реализации. Три среза находятся в одной локальной ветке
@@ -188,3 +225,154 @@ SHA-256 индекса и рабочего файла совпали. Экспо
 Chromium156, светлая тема, viewport1280x900, пустой fixture, одинаковый участок
 от «Оформление» до footer. Оба изображения просмотрены. Изолированная сборка
 base успешна; capture scripts/data/images находятся вне репозитория.
+
+## FIX.11 — завершение replay перед навигацией в приёмочном тесте
+
+Post-merge host run46840294602/Windows shell143318983782 упал на pending1
+вместо0, строка122. Исходные metadata/jobs/log/SHA-256 сохранены в ignored
+reports/p08-06-continuation/post-merge-ci. Inspect после потерянного ответа
+уже показывает completed; ожидание этого текста не ждало повторную доставку.
+
+Причинный red: исходный тест с задержкой replay1500ms на той же fixture
+получает completed1/pending1 до нажатия и исходный отказ после навигации.
+Исправление: ждать скрытия кнопки replay после завершения обработки, затем
+выполнять прежние проверки. Задержка сохранена в тесте, чтобы гонка не
+скрывалась быстрым ответом. Проверки/тайм-ауты не ослаблены, продукт не менялся.
+Chromium/Chrome/Opera: по6 сценариев desktop/touch, всего18 passed.
+Red/green и снимки — reports/p08-06-continuation/cleanup-race-*.
+
+Историческая граница LOG-1044: постоянные ключи ещё не созданы; разработчик не располагает сведениями о них.
+Место независимого резервирования выясняется. Копии ключей не относятся
+к пользовательской папке копий пространств. Product backup root не менялся:
+по умолчанию он рядом с SQLite в каталоге данных, отдельно от программы;
+смысл уточнения разработчика о корне ожидает ответа.
+
+## P08.02.4 и постоянные ключи — checkpoint LOG-1046/1047
+
+По уточнению разработчика installer создаёт Backups рядом с EXE своего
+канала; старые папки и пользовательский выбор сохраняются. Общая Location
+хранит default_root, runtime и Maintenance retry передают одну конфигурацию.
+Штатный API выполняет явный перенос/возврат с сохранением копий и чужих файлов.
+ADR-0094 и product/user/agent/development docs описывают новое требование.
+
+Проверено: storage12/1 прежний ignored (3 новых), shell25 (2 новых), shell
+clippy, native Android579/9 прежних ignored + isolated search probe, contracts/
+unsafe и host↔native TLS/pending pairs. Полные host/UI/main и финальные пакеты
+ещё проверяются. UI Node26 вместо закреплённого24 ограничивает локальное
+соответствие CI, как в прежней матрице; CI не заменён этой проверкой.
+
+Разные постоянные JKS nightly/stable созданы по указанным разработчиком путям,
+RSA3072/10000days. Пароли random256bit защищены Windows DPAPI CurrentUser;
+каталог имеет owner/SYSTEM-only ACL. Export DER и certreq после DPAPI recovery
+проверены для обоих ключей. Шесть repository secrets переданы stdin без логов,
+четыре variables прочитаны обратно и совпали с профилями. GH secret readback
+подтверждает имена, не содержимое; реальная CI-подпись ещё не проверена.
+
+Разработчик подключит две флешки позже. Нужны независимые копии и переносимый
+защищённый способ восстановить оба пароля: DPAPI-файл не подтверждает recovery
+на другой машине. Локальное хранение не закрывает эту часть P08.06.
+Machine metadata и evidence — ignored reports/p08-06-continuation; private
+material остаётся вне репозитория. Публикация Release/тега/main/P09 отдельно.
+
+## Заключительное ревью — LOG-1048
+
+Предварительный срез nightly12/stable1.2.0 проверен: host581+probe/native579+probe,
+shell25, UI/main,18 browser cleanup cases; подписанные APK обеих ABI и оба EXE,
+побайтовые повторы. Чистая Windows runner0/stderr0,588 файлов guest→host SHA-256
+совпали; VM Off. Исходные PS disconnect и debug-fixture exit53 сохранены отдельно,
+исправленный static CRT helper прошёл без смены assertions. Device manual update
+сохранил11 product files до запуска, карточку/описание/доступ/dark theme; чужая
+подпись и downgrade отказали без изменений. Stable fresh изолирован.
+
+Ревью выявило BUG-018 в локальной реализации: пропавший legacy root мог считаться
+новой установкой. Причинный red сохранён; default_root/наличие авторитетной политики
+теперь удерживают прежний адрес даже без папки. Рабочая модель доступна, перенос
+отказывается без изменения версии, после возврата папки проходит. Дополнительный
+случай — relocation заданного default до первой копии. Catalog13 passed/1 ignored.
+
+После этого изменения предварительные комплекты не являются окончательной
+приёмкой нового источника. Новые nightly13/stable1.3.0 собираются заново;
+полные host/native runtime и применимая матрица повторяются. Доказательства
+и исходные отказы — ignored reports/p08-06-continuation. Независимые копии
+ключей/настоящий Actions-комплект/CI-интеграция ещё не приняты.
+
+## Окончательный локальный результат — LOG-1049
+
+Окончательный runtime после BUG-018 заморожен и сверён по12 SHA-256;
+источник — dirty worktree от d35da823, не новый принятый CI SHA. Host582 и
+native Android580 passed, отдельно по1 isolated search probe; штатные ignored
+сохранены. Contracts/types, native TLS/pending request pairs, shell25/clippy,
+fmt/comments563/notices521 passed. Полные UI/main и18 browser cleanup cases
+прошли до последнего backend-only edge; новый edge повторён host/native и
+в реальном EXE. Node26 вместо закреплённого24 — ограничение локального UI/CI.
+
+Nightly0.1.0.13/stable0.1.3.0: два EXE и четыре APK x86_64/aarch64, реальные
+разные постоянные сертификаты совпали с профилями. Повтор EXE/APK одинаков
+побайтово. Шесть комплектов, каждый из7 файлов, verified; все явно
+acceptance_only/source_dirty=true. Negative production staging отказал из-за
+dirty checkout. GitHub upload/download и exact-SHA Actions gates не проверены.
+
+Чистая Windows8CPU/16GiB без SDK/VC runtime: обычный vmtester, видимые мастера
+и Edge, оба update/лицензии offline, exact replay/изоляция, пропавшая старая
+папка без fallback, явный API перенос с точными хешами/чужими файлами,
+отказы owner/downgrade, uninstall/reinstall и fresh Backups passed.
+Runner0/stderr0,583 файла guest-source→host SHA-256 verified. Raw cold-start
+shutdown/ранний PS session отказ сохранены; guest штатно выключен изнутри,
+загружен заново и прошёл неизменённые assertions. VM Off.
+
+Device nightly12→13 через Files:11 файлов до запуска одинаковы; downgrade
+отказал и сохранил11 файлов. Карточка/описание/доступ/dark theme/version13
+подтверждены UI. Stable1.2→1.3 сохранил8 файлов до запуска;11 nightly файлов
+прежние после установки и UI stable. Свои каналы/два download APK удалены
+после архивирования; diagnostic APK/product tar SHA-256 прежние, adb uid2000,
+Device Off. Harness неверно ожидал физический старый APK по записи Files:
+старые entries всё ещё видны при пустом physical Downloads, прежние cleanup
+scripts фиксируют удаление этих fixtures. Physical baseline Downloads не
+снимался, external восстановление и полная byte-preservation не заявляются.
+
+Ключи по заданным разработчиком путям и repository settings готовы в охвате
+LOG-1046/1047; реальные APK signatures проверены. Нет независимых копий и
+переносимого recovery паролей: ждём две флешки. Actual Actions signing/три
+комплекта одного channel run, новый CI/ревью/интеграция, stable main/tag,
+Release и P09 остаются отдельными незавершёнными условиями.
+
+P08.02.4/FIX.11 verified, P08.06.3/родитель in_progress; BUG-017/018 пока
+in_progress. A29/A42/A57/A63 partial до новой CI-интеграции. Все98 определений,
+94 прочих состояний и84 исходных issue rows сохранены. Active_work null;
+commit/push/PR/новый CI/refs/release отсутствуют. Пять правил AGENTS проверены:
+обратная смена/отказы/reinstall; общий API человека/агента; документация;
+Windows/native Android/Device с physical ARM64 отдельно; одна Location,
+авторитетная политика копий и pinned signing profiles без второго источника.
+
+Ignored evidence: reports/p08-06-continuation/final-verification.json,
+final-kits.json, vm-final/verification.json (583 hashes),
+android-final-restoration.json, final-runtime-fingerprints.json и raw logs.
+Следующий конкретный шаг: ревью/фиксация локального diff и полный CI того же
+SHA перед настоящим Package artifacts. Носители для независимых копий
+подключает разработчик позже; этого ожидания локальное хранение не закрывает.
+
+## PR и условная интеграция — LOG-1050
+
+По поручению разработчика подготовлены PR в nightly, полный CI/feedback и
+merge/delete при успехе. Повторная сверка12 source fingerprints с матрицей
+LOG-1049 прошла; новые runtime changes не внесены. Коммиты разделяют FIX.11,
+P08.02.4 и документацию приёмки. Visible UI/layout не меняются.
+До завершения точного CI и ревью локальные статусы не повышаются;
+независимые USB-копии ключей/actual Actions package/P09 остаются открыты.
+
+## PR152: готовность формы выбора — LOG-1051
+
+Первый headf9b3f4d не принят: Windows shell143488105919 упал на setChecked
+рабочего выбора в touch, после4 успешных cleanup cases. FIX.11 replay wait
+прошёл. BUG-019/FIX.12: перед выбором после refresh/cancel теперь ожидаются
+ready connection, updates panel aria-busy=false и enabled fieldset. Read-only
+updates inspect задержан1500ms. Нет новых force/retry, ослабленных assertions
+или увеличенных тайм-аутов; пользовательский UI/продукт не менялись.
+
+Chromium6/Chrome6/Opera6 passed; comments563/diff --check passed. Delayed
+baseline6 также passed, controlled red не получен; CPU4 дал другой timeout
+на visibility replay, не доказал CI root cause. Исходные логи/trace сохранены;
+reflow/readiness — inference. Принимается только полный новый CI того же head.
+Все11 остальных frozen runtime fingerprints совпали с LOG-1049; повторные
+пакеты/Device/VM для test-only правки не требуются. BUG-019 in_progress,
+FIX.12 verified локально. Merge/delete ждут полного CI и пустого feedback.

@@ -67,6 +67,16 @@ pub fn data_directory(local_app_data: &Path, package: &Package) -> desktop::Resu
         .join(&package.identity.directory))
 }
 
+pub fn backup_directory(executable: &Path) -> desktop::Result<PathBuf> {
+    if !executable.is_absolute() {
+        return Err("application executable must be an absolute path".into());
+    }
+    let directory = executable
+        .parent()
+        .ok_or("executable directory unavailable")?;
+    Ok(std::fs::canonicalize(directory)?.join("Backups"))
+}
+
 pub fn arguments(
     args: &[OsString],
     package: &Package,

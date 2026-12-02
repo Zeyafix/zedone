@@ -32,6 +32,7 @@ pub struct Maintenance {
     cleanup_gate: AtomicBool,
     cleanup_secrets: Mutex<Option<Arc<dyn CleanupSecrets>>>,
     cleanup_background: bool,
+    backup_default: Option<PathBuf>,
 }
 impl Maintenance {
     pub async fn shutdown(&self) -> Result<(), CommandError> {
@@ -113,6 +114,14 @@ impl Maintenance {
         service: Option<Service>,
         failure: Option<String>,
     ) -> Result<Arc<Self>, CommandError> {
+        Self::open_with_backup_default(path, service, failure, None).await
+    }
+    pub async fn open_with_backup_default(
+        path: PathBuf,
+        service: Option<Service>,
+        failure: Option<String>,
+        backup_default: Option<PathBuf>,
+    ) -> Result<Arc<Self>, CommandError> {
         let cleanup_background = service.as_ref().is_some_and(Service::background_enabled);
         let source = path.clone();
         let engine = tokio::task::spawn_blocking(move || {
@@ -142,6 +151,7 @@ impl Maintenance {
             cleanup_gate: AtomicBool::new(cleanup_gate),
             cleanup_secrets: Mutex::new(None),
             cleanup_background,
+            backup_default,
         }))
     }
     pub fn service(&self) -> Option<Service> {
@@ -280,7 +290,9 @@ impl Maintenance {
                 code: ErrorCode::OutcomeUnknown,
             })?
             .map_err(CommandError::from)?;
-            match Storage::open(self.path.clone()).await {
+            match Storage::open_with_backup_default(self.path.clone(), self.backup_default.clone())
+                .await
+            {
                 Ok(db) => {
                     if let Err(error) = db.recover_editing_sessions().await {
                         let _ = db.shutdown().await;

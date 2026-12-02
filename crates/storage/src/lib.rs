@@ -115,6 +115,20 @@ impl Storage {
         startup::Startup::new(path).automatic(None).await
     }
 
+    pub async fn open_with_backup_default(
+        path: impl Into<PathBuf>,
+        backup_default: Option<PathBuf>,
+    ) -> StorageResult<Self> {
+        let storage = Self::open(path).await?;
+        if let Some(root) = backup_default
+            && let Err(error) = storage.configure_backup_default(root).await
+        {
+            let _ = storage.shutdown().await;
+            return Err(error);
+        }
+        Ok(storage)
+    }
+
     fn begin_open(
         path: PathBuf,
         options: Option<startup::MigrationOptions>,

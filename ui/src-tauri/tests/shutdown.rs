@@ -3,6 +3,115 @@ use serde_json::json;
 use zedone_core::spaces::SpaceStore;
 
 #[tokio::test]
+async fn cleanup_retry_reapplies_installation_backup_default_to_the_new_database() {
+    let directory = tempfile::tempdir().unwrap();
+    let backups = directory.path().join("program/Backups");
+    std::fs::create_dir_all(&backups).unwrap();
+    std::fs::write(backups.join("foreign.txt"), b"keep").unwrap();
+    let shell =
+        zedone_shell::open_shell_with_backup_default(directory.path(), Some(backups.clone())).await;
+    let key = shell.maintenance_session().unwrap().key;
+    async fn call(
+        shell: &zedone_shell::Shell,
+        key: &str,
+        operation: &str,
+        id: u8,
+        parameters: serde_json::Value,
+    ) -> serde_json::Value {
+        let result = serde_json::to_value(
+            shell
+                .dispatch(
+                    operation,
+                    json!({"id":vec![id;16],"operation":operation,"parameters":parameters})
+                        .to_string()
+                        .as_bytes(),
+                    key,
+                )
+                .await,
+        )
+        .unwrap();
+        assert_eq!(result["status"], "ok", "{result}");
+        result["result"].clone()
+    }
+    let state = call(
+        &shell,
+        &key,
+        "installation.cleanup",
+        1,
+        json!({"action":"inspect"}),
+    )
+    .await;
+    let prepared = call(&shell, &key, "installation.cleanup", 2, json!({"action":"prepare","selection":{"working_data":true,"automatic_copies":false},"expected":state["version"]})).await;
+    call(&shell, &key, "installation.cleanup", 3, json!({"action":"apply","plan":prepared["plan"]["id"],"expected":prepared["version"],"confirm_final_loss":true})).await;
+    let state = call(
+        &shell,
+        &key,
+        "maintenance.execute",
+        4,
+        json!({"action":"inspect"}),
+    )
+    .await;
+    call(
+        &shell,
+        &key,
+        "maintenance.execute",
+        5,
+        json!({"action":"retry","expected":state["version"]}),
+    )
+    .await;
+    assert!(shell.current_service().is_some());
+    shell.shutdown().await.unwrap();
+    let db = zedone_storage::Storage::open(directory.path().join("zedone.sqlite"))
+        .await
+        .unwrap();
+    let access = std::sync::Arc::new(zedone_storage::access::PendingAccess::generate().unwrap());
+    let boot = access.clone();
+    db.transact(move |ctx| {
+        ctx.bootstrap_access(&boot)?;
+        ctx.create_space(&"1".repeat(32), "After cleanup", boot.subject())?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    db.daily_tick(true).await.unwrap();
+    assert!(std::fs::read_dir(&backups).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("zedone-daily-")
+    }));
+    assert_eq!(std::fs::read(backups.join("foreign.txt")).unwrap(), b"keep");
+    assert!(!directory.path().join("zedone.sqlite.backups").exists());
+    db.shutdown().await.unwrap();
+    let shell =
+        zedone_shell::open_shell_with_backup_default(directory.path(), Some(backups.clone())).await;
+    let key = shell.maintenance_session().unwrap().key;
+    let state = call(
+        &shell,
+        &key,
+        "installation.cleanup",
+        6,
+        json!({"action":"inspect"}),
+    )
+    .await;
+    let prepared = call(&shell, &key, "installation.cleanup", 7, json!({"action":"prepare","selection":{"working_data":false,"automatic_copies":true},"expected":state["version"]})).await;
+    call(&shell, &key, "installation.cleanup", 8, json!({"action":"apply","plan":prepared["plan"]["id"],"expected":prepared["version"],"confirm_final_loss":true})).await;
+    assert_eq!(std::fs::read(backups.join("foreign.txt")).unwrap(), b"keep");
+    assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 1);
+    shell.shutdown().await.unwrap();
+    let db = zedone_storage::Storage::open(directory.path().join("zedone.sqlite"))
+        .await
+        .unwrap();
+    let space = db
+        .transact(|ctx| Ok(ctx.space_snapshot(&"1".repeat(32))?))
+        .await
+        .unwrap();
+    assert_eq!(space.names, ["After cleanup"]);
+    db.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn shutdown_drains_accepted_storage_work_before_reopening_database() {
     let directory = tempfile::tempdir().unwrap();
     let db = zedone_storage::Storage::open(directory.path().join("zedone.sqlite"))

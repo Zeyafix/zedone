@@ -66,6 +66,7 @@ for (const executablePath of paths) for (const touch of [false, true]) for (cons
       if (JSON.parse(body).parameters.action === "apply") {
         requests.push(body);
         if (lose) { await route.fetch(); await route.abort("failed"); return; }
+        await new Promise(done => setTimeout(done, 1500));
       }
       await route.continue();
     });
@@ -85,6 +86,7 @@ for (const executablePath of paths) for (const touch of [false, true]) for (cons
     assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("zedone.pending.v1.installation-cleanup.")).map(k => localStorage.getItem(k))), saved);
     lose = false;
     await repeat.click();
+    await repeat.waitFor({ state: "hidden" });
     await panel.getByText("Подтверждённый состав очищен.", { exact: true }).waitFor();
     if (working) {
       await page.waitForFunction(() => localStorage.getItem("cleanup-preserved-setting") === null);

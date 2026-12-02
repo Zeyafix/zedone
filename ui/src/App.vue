@@ -11,6 +11,7 @@ import AccessPanel from "./AccessPanel.vue";
 import MaintenancePanel from "./MaintenancePanel.vue";
 import UpdatesPanel from "./UpdatesPanel.vue";
 import InstallationCleanup from "./InstallationCleanup.vue";
+import LegalNotices from "./LegalNotices.vue";
 
 const spacesView = ref<InstanceType<typeof SpacesView>>();
 async function selectBackup(space: string, archive: string, missing: boolean) {
@@ -186,6 +187,7 @@ onUnmounted(() => {
             <p>{{ connectionLabels[connection] }}. {{ connectionDescriptions[connection] }}</p>
             <button :disabled="connection === 'checking'" @click="probe">{{ connection === 'checking' ? 'Проверяем…' : 'Проверить снова' }}</button>
           </section>
+          <LegalNotices />
         </template>
         <p class="sr-only" role="status" aria-live="polite">{{ connectionLabels[connection] }}</p>
       </main>

@@ -50,6 +50,31 @@ pub fn shared_router(shell: Arc<Shell>, address: std::net::SocketAddr) -> Router
                 )
             }),
         )
+        .route(
+            "/legal/{name}",
+            get(|Path(name): Path<String>| async move {
+                let data: Option<&'static [u8]> = match name.as_str() {
+                    "LICENSE.txt" => Some(include_bytes!("../../dist/legal/LICENSE.txt")),
+                    "CC-BY-NC-SA-4.0.txt" => {
+                        Some(include_bytes!("../../dist/legal/CC-BY-NC-SA-4.0.txt"))
+                    }
+                    "THIRD_PARTY_NOTICES.txt" => {
+                        Some(include_bytes!("../../dist/legal/THIRD_PARTY_NOTICES.txt"))
+                    }
+                    "ANDROID-SERVICES.txt" => {
+                        Some(include_bytes!("../../dist/legal/ANDROID-SERVICES.txt"))
+                    }
+                    _ => None,
+                };
+                data.map(|data| asset("text/plain; charset=utf-8", data))
+                    .unwrap_or_else(|| {
+                        Response::builder()
+                            .status(StatusCode::NOT_FOUND)
+                            .body(Body::empty())
+                            .expect("fixed response")
+                    })
+            }),
+        )
         .route("/host/session", get(session))
         .route("/host/maintenance-session", get(maintenance_session))
         .route("/host/maintenance-folder", post(maintenance_folder))

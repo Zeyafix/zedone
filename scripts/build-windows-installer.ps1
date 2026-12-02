@@ -34,7 +34,7 @@ try {
     Invoke-Checked bun @('run', 'ui:build')
     $env:CARGO_TARGET_DIR = Join-Path $repository 'target/windows-package'
     $env:CARGO_ENCODED_RUSTFLAGS = '-C' + [char]31 + 'target-feature=+crt-static'
-    Invoke-Checked cargo @('build', '--manifest-path', 'ui/src-tauri/Cargo.toml', '--locked', '--offline', '--release', '--target', 'x86_64-pc-windows-msvc', '--bin', 'zedone-desktop')
+    Invoke-Checked cargo @('rustc', '--manifest-path', 'ui/src-tauri/Cargo.toml', '--locked', '--offline', '--release', '--target', 'x86_64-pc-windows-msvc', '--bin', 'zedone-desktop', '--', '-C', 'link-arg=/Brepro', '-C', 'link-arg=/INCREMENTAL:NO')
     $payload = Join-Path $buildRoot 'payload'
     New-Item -ItemType Directory -Path $payload | Out-Null
     $binary = Join-Path $payload 'zedone-desktop.exe'
@@ -56,10 +56,12 @@ try {
         channel = $Channel
         version = $Version
         source = (& git rev-parse HEAD).Trim()
+        source_tree = (& git rev-parse 'HEAD^{tree}').Trim()
         dirty = [bool](& git status --porcelain)
         compiler = '6.7.4'
         target = 'x86_64-pc-windows-msvc'
         crt = 'static'
+        deterministic_link = 'MSVC /Brepro /INCREMENTAL:NO'
         native_imports = $imports
         binary_sha256 = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant()
         installer_sha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()

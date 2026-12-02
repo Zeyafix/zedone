@@ -9,6 +9,7 @@ import { checkRecovery } from "./check-ui-recovery.mjs";
 import { checkReinstallation } from "./check-ui-reinstallation.mjs";
 import { checkDailyBackups } from "./check-ui-backups.mjs";
 import { checkUpdates } from "./check-ui-updates.mjs";
+import { checkLicenses } from "./check-ui-licenses.mjs";
 import { checkBackupCatalog } from "./check-ui-backup-catalog.mjs";
 import { checkCards } from "./check-ui-cards.mjs";
 import { checkEditor } from "./check-ui-editor.mjs";
@@ -132,6 +133,7 @@ async function checkBrowserSlice(slice) {
       if (board && process.env.UI_SCREENSHOT_DIRECTORY) await page.screenshot({ path: resolve(process.env.UI_SCREENSHOT_DIRECTORY, "shell-desktop.png"), fullPage: true });
       assert.equal(await page.evaluate(() => localStorage.length), 0, "no cached notes, rights, keys or lists");
       if (lifecycle) {
+        await checkLicenses(page);
         await checkWorkspace(page, url, JSON.parse(originalSession.toString()));
         await checkCards(page, url, JSON.parse(originalSession.toString()));
         await checkEditor(page, url, JSON.parse(originalSession.toString()));

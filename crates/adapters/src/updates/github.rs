@@ -48,7 +48,12 @@ pub fn select(bytes: &[u8], feed: &mut UpdateFeed) -> Result<usize, (UpdateFailu
         } else {
             continue;
         };
-        let Some(version) = parse_version(number) else {
+        let number = if channel == UpdateChannel::Stable && number.split('.').count() == 3 {
+            format!("{number}.0")
+        } else {
+            number.to_owned()
+        };
+        let Some(version) = parse_version(&number) else {
             continue;
         };
         if r.html_url
@@ -69,7 +74,7 @@ pub fn select(bytes: &[u8], feed: &mut UpdateFeed) -> Result<usize, (UpdateFailu
             .is_none_or(|v| parse_version(&v.version).is_some_and(|old| version > old))
         {
             *slot = Some(UpdateRelease {
-                version: number.into(),
+                version: number,
                 channel,
                 url: r.html_url,
             });

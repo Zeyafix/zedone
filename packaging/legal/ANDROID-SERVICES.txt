@@ -1,0 +1,19 @@
+Android QR scanning uses Google ML Kit through Google Play services.
+These components and the separately delivered barcode model retain their
+own terms; they are not relicensed under ZeDone's CC BY-NC-SA license.
+
+ML Kit Terms and Privacy:
+https://developers.google.com/ml-kit/terms
+Google APIs Terms of Service:
+https://developers.google.com/terms
+Android SDK License Agreement:
+https://developer.android.com/studio/terms
+Google Play services open source notices:
+https://developers.google.com/android/guides/opensource
+
+QR images are processed on the device. ML Kit may contact Google to obtain
+updates and models and sends performance and usage metrics to Google.
+Google's privacy policy applies to that processing:
+https://policies.google.com/privacy
+
+ZeDone's manual text entry remains available without the scanner model.

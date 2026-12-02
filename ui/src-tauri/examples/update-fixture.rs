@@ -25,9 +25,9 @@ impl UpdateSource for Source {
                 }),
                 _ => Ok(UpdateFeed {
                     stable: Some(UpdateRelease {
-                        version: "0.2.0.1".into(),
+                        version: "0.2.0.0".into(),
                         channel: UpdateChannel::Stable,
-                        url: "https://github.com/Zeyafix/zedone/releases/tag/v0.2.0.1".into(),
+                        url: "https://github.com/Zeyafix/zedone/releases/tag/v0.2.0".into(),
                     }),
                     nightly: Some(UpdateRelease {
                         version: "0.3.0.1".into(),

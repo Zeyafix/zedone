@@ -161,6 +161,74 @@ fn releases_are_numeric_channel_filtered_and_link_safe() {
 }
 
 #[tokio::test]
+async fn stable_release_tags_match_four_component_packages_without_losing_legacy_tags() {
+    use axum::body::Bytes;
+    use hyper::{HeaderMap, StatusCode};
+    let fetched = github::fetch_pages(None, |_, _| async {
+        Ok((HeaderMap::new(), StatusCode::OK, Bytes::from_static(br#"[
+            {"tag_name":"v0.2.0","draft":false,"prerelease":false,"html_url":"https://github.com/Zeyafix/zedone/releases/tag/v0.2.0"},
+            {"tag_name":"v0.1.0.9","draft":false,"prerelease":false,"html_url":"https://github.com/Zeyafix/zedone/releases/tag/v0.1.0.9"},
+            {"tag_name":"nightly-v0.3.0","draft":false,"prerelease":true,"html_url":"https://github.com/Zeyafix/zedone/releases/tag/nightly-v0.3.0"},
+            {"tag_name":"v01.2.0","draft":false,"prerelease":false,"html_url":"https://github.com/Zeyafix/zedone/releases/tag/v01.2.0"}
+        ]"#)))
+    }).await.unwrap();
+    let candidate = fetched.stable.unwrap();
+    assert_eq!(candidate.version, "0.2.0.0");
+    assert_eq!(
+        candidate.url,
+        "https://github.com/Zeyafix/zedone/releases/tag/v0.2.0"
+    );
+    assert!(fetched.nightly.is_none());
+    for (tag, expected) in [("v0.2.0", "0.2.0.0"), ("v0.2.0.1", "0.2.0.1")] {
+        let mut feed = feed();
+        let bytes = serde_json::to_vec(&serde_json::json!([{"tag_name": tag, "draft":false,"prerelease":false,"html_url":format!("https://github.com/Zeyafix/zedone/releases/tag/{tag}")}])).unwrap();
+        github::select(&bytes, &mut feed).unwrap();
+        assert_eq!(feed.stable.unwrap().version, expected);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::open(dir.path().join("zedone.sqlite"))
+        .await
+        .unwrap();
+    let access = Arc::new(PendingAccess::generate().unwrap());
+    let captured = access.clone();
+    storage
+        .timed_transact(move |ctx, _| ctx.bootstrap_access(&captured))
+        .await
+        .unwrap();
+    let attempt = storage.update_tick().await.unwrap().unwrap();
+    storage
+        .update_finish(
+            attempt,
+            Ok(UpdateFeed {
+                stable: Some(candidate),
+                nightly: None,
+                etag: None,
+                unchanged: false,
+            }),
+        )
+        .await
+        .unwrap();
+    let service = Service::new(storage.clone());
+    let key: String = access
+        .credential()
+        .0
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let request = serde_json::to_vec(&serde_json::json!({"id":([8;16]),"operation":"updates.execute","parameters":{"action":"inspect"}})).unwrap();
+    let CommandResponse::Ok(reply) = service.dispatch("updates.execute", &request, &key).await
+    else {
+        panic!("inspect");
+    };
+    assert_eq!(reply.result["release"]["version"], "0.2.0.0");
+    assert_eq!(
+        reply.result["release"]["url"],
+        "https://github.com/Zeyafix/zedone/releases/tag/v0.2.0"
+    );
+    service.storage_shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn automatic_manual_receipt_and_network_failure_keep_core_available() {
     for fail in [false, true] {
         let dir = tempfile::tempdir().unwrap();

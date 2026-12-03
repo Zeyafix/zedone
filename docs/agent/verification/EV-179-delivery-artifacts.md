@@ -1,5 +1,19 @@
 # EV-179 — Подготовка артефактов поставки P08.06
 
+Текущая точка LOG-1073: две независимые physical signing copies приняты:
+оба канала в encrypted archive, readback3 files на обоих носителях равен;
+fresh second restore10 files без DPAPI/DER/exportcert/certreq passed.
+Original signing files/первая копия прежние, temporary plaintext/secret
+file удалены. Backup prerequisite выполнен; остаётся BUG-021 root cause.
+Actual source9ad3683/3 kits/Windows/Device и PR154/nightly71c5c40 прежние;
+full P08/P09/Release не приняты. Ниже исторические checkpoints.
+
+Текущая точка LOG-1072: PR154/head27c9e18 → nightly71c5c40/equal tree73b06dee,
+full routed11/required4 success и feedback пуст. Второй physical USB copy
+и3-file readback passed; fresh portable restore pending прежнего archive
+password через private card. Actual3 kits source9ad3683 прежние, full P08/
+BUG-021 root cause/P09/Release не приняты. Ниже исторические checkpoints.
+
 Текущая точка LOG-1070: actual [Package artifacts47063608077](https://github.com/Zeyafix/zedone/actions/runs/47063608077)
 nightly0.1.0.15/source9ad3683 attempt1 SUCCESS. Все3 скачанных комплекта
 verified; обе APK source-clean/permanent signing/ABI/manifest. Windows
@@ -646,3 +660,54 @@ LOG-1070. Все98 criterion definitions/states и87 прежних issue rows �
 P08.06.3/родитель остаются in_progress: второй независимый USB пока не указан,
 BUG-021 startup root cause открыт. Physical ARM64 runtime/stable actual
 Actions/main/tag/Release/P09 не расширены.
+
+## Публикация итоговых записей — LOG-1071
+
+[PR154](https://github.com/Zeyafix/zedone/pull/154), head27c9e18f0726441cf08eda9b0db85e11b4308926,
+feat/p08-06-actions-verification → nightly. Только3 agent docs; staged
+review/audit98/87/1020/diff/privacy/noreply passed. Body/head/base/credit
+прочитаны обратно, behind0/mergeable и полный feedback пуст. Initial
+routed CI11:6 success/4 expected skips/1 required pending; required3/4
+success. Full source/artifact evidence остаётся9ad3683/run47063608077.
+CI/integration записей ещё не приняты; запись локальная после push.
+Второй USB/BUG-021 root cause/full P08/P09/Release прежние.
+
+## Второй носитель: copy/readback — LOG-1072
+
+PR154 integrated nightly71c5c40e9ac32910f458737310703f81740db243, checked
+head27c9e18/tree73b06dee равны; full routed11:7 success/4 expected skips,
+required4 success и пустой feedback. Source/runtime acceptance9ad3683
+сохранён отдельно от docs-only CI. Новая feat/p08-06-second-usb от merge,
+2 dirty docs SHA-preserved при equal-tree switch, local nightly обновлён CAS.
+
+По новому указанию разработчика создана копия на втором физическом носителе.
+Разные disk numbers/paths/labels и healthy removable data state проверены,
+новая папка содержит только ciphertext archive/README/SHA256SUMS. После
+flush/readback все3 SHA-256 равны первой проверенной копии, первая прежняя.
+Fresh restore непосредственно со второго USB без DPAPI ещё не выполнен:
+прежний archive password не сохранялся, запрашивается через private card.
+Временные private workspace/cleanup/manifest/DER/certreq проверки готовы.
+P08.06.3/полный P08 и BUG-021 root cause не закрываются этим копированием.
+
+## Две независимые signing copies — LOG-1073
+
+Второй носитель предоставлен разработчиком. Разные physical disks проверены;
+новая папка второго носителя содержит только прежний OpenPGP/AES256 encrypted
+archive обоих permanent nightly/stable keys, README и SHA256SUMS. Readback
+всех3 SHA-256/bytes на обеих копиях равен; первая копия/исходные signing files
+прежние. Paths/volume inventory/key material остаются вне Git.
+
+Прежний пароль принят через private card/file, передан GnuPG stdin и не
+сохранён. Fresh restore непосредственно второго archive без DPAPI passed:
+10 flat ZIP files/manifest hashes, trusted verifier hash, два pinned DER,
+оба store passwords и оба private-key passwords через exportcert/certreq.
+Temporary private decrypted workspace/one-use secret file удалены, isolated
+agent остановлен. Первые wrong-password/corrupt-archive negatives остаются
+принятыми для identical ciphertext, повтор negative runs не заявляется.
+
+Backup prerequisite P08.06.3 выполнен. Пять правил AGENTS подтверждены в
+LOG-1073; actual source9ad3683/nightly15/Windows/Device приёмка прежняя,
+PR154 интегрирован71c5c40. Все98 criterion definitions/states и87 прежних
+issue rows сохранены. BUG-021 root cause остаётся in_progress, full P08/
+P09/Release/stable tag/physical ARM64 runtime отдельно. Следующее — commit/
+PR этих записей; bounded diagnostic evidence при повторе startup failure.

@@ -1,8 +1,21 @@
 import { test, expect } from "bun:test";
 import { androidPackage, assertAndroidReleaseManifest } from "../scripts/android-package.mjs";
-import { mkdtempSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, existsSync, rmSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+
+test("Android Gradle wrapper needs no source rewrite before packaging", () => {
+  const root = resolve(import.meta.dir, "..");
+  const wrapper = "ui/src-tauri/gen/android/gradlew";
+  const tracked = Bun.spawnSync(["git", "ls-files", "--stage", "--", wrapper], { cwd: root });
+  expect(tracked.exitCode).toBe(0);
+  expect(tracked.stdout.toString()).toMatch(/^100755 [a-f0-9]{40} 0\tui\/src-tauri\/gen\/android\/gradlew\s*$/);
+  const attributes = Bun.spawnSync(["git", "check-attr", "eol", "--", wrapper], { cwd: root });
+  expect(attributes.exitCode).toBe(0);
+  expect(attributes.stdout.toString().trim()).toBe(`${wrapper}: eol: lf`);
+  expect(readFileSync(resolve(root, wrapper), "utf8")).not.toContain("\r");
+  if (process.platform !== "win32") expect(statSync(resolve(root, wrapper)).mode & 0o111).not.toBe(0);
+});
 
 test("channels cannot reuse development or each other's installation", () => {
   const stable = androidPackage("stable", "0.1.0.1");

@@ -1,12 +1,38 @@
 # EV-179 — Подготовка артефактов поставки P08.06
 
-Дата: 2026-12-02. Продолжение в feat/p08-06-signing-acceptance:
-FIX.11/P08.02.4 verified локально; окончательные EXE/APK и шесть acceptance
-комплектов приняты локально. Чистая Windows583 guest hashes и Android Device
-update/изоляция passed, исходные diagnostic bytes прежние, VM/Device Off.
-Постоянные ключи и repository signing settings готовы; независимые копии
-ждут двух флешек. Actual Package artifacts/новый CI/интеграция ещё впереди.
-P08.06 in_progress; LOG-1049. Последний итог расположен в конце этого EV.
+Текущая точка LOG-1064: исходный PR153 CI/recovery не принят. FIX.14 verified
+локально только как безопасная startup-диагностика; исходный25s Rust-host
+failure не воспроизведён и не объявляется исправленным. Baseline3 suites/
+instrumented deletion/native observer/unit tests/restoration passed, Device
+Off. BUG-021/root cause и BUG-020/actual artifacts открыты; новый head CI впереди.
+
+LOG-1058 / 2026-12-03: FIX.13 продолжен, подготовка коммита/PR в
+feat/p08-06-usb-actions от неизменного origin/nightlyba9b089. Новый CI/
+интеграция/actual artifacts ещё не приняты. Предыдущие результаты ниже.
+
+Текущая точка LOG-1057: первая независимая USB-копия с переносимым recovery
+принята, второго носителя нет. Post-merge CI ba9b089/37 outcomes/required4
+принят. Actual Package artifacts46905970392 failure: Windows artifact/полная
+clean-VM матрица passed, оба Android build/sign passed, staging правильно
+отказал dirty gradlew. FIX.13 executable100755/LF verified локально,22 tests/
+323 expect/comments563/diff checks passed; BUG-020 открыт до нового CI/
+интеграции/actual run. Все критерии прежние. Device/VM Off, active_work null.
+Ниже исторические checkpoints.
+
+Текущая точка LOG-1055: feat/p08-06-usb-actions от nightlyba9b089. Одна
+независимая USB-копия обоих ключей с переносимым recovery проверена;
+второго носителя нет. Post-merge CI37/required4 принят на том же SHA.
+Настоящий Package artifacts46905970392/nightly0.1.0.14 выполняется;
+его результат/скачанные комплекты ещё не приняты. P08/P09/Release прежние.
+Ниже предыдущие checkpoints.
+
+Дата: 2026-12-02. PR152 принят в nightlyba9b089 с checked head93babbc
+и тем же tree. Полный CI37:36 SUCCESS/1 expected skip, required4 SUCCESS;
+feedback пуст. P08.02.4/FIX.11/FIX.12 done, BUG-017/018/019 resolved в scope;
+A29/A42/A57/A63 снова passed. Feature удалена local/remote/tracking.
+P08.06 in_progress: USB-копии/переносимое recovery ключей и настоящий Actions
+комплект ещё впереди. Итоговые записи локальные; post-merge CI не принят.
+LOG-1053; последние результаты ниже. Предыдущие checkpoints исторические.
 
 Исторический принятый срез: реализация, локальная матрица и platform CI приняты;
 [PR #151](https://github.com/Zeyafix/zedone/pull/151) интегрирован в nightlyd35da82
@@ -376,3 +402,142 @@ reflow/readiness — inference. Принимается только полный
 Все11 остальных frozen runtime fingerprints совпали с LOG-1049; повторные
 пакеты/Device/VM для test-only правки не требуются. BUG-019 in_progress,
 FIX.12 verified локально. Merge/delete ждут полного CI и пустого feedback.
+
+## Recovery подготовки CI — LOG-1052
+
+PR body edited после push93babbc отменил первые same-head runs по concurrency.
+Исходные aggregate failure содержат RESULT cancelled; сохранены полные ZIP
+logs/metadata/SHA-256. Replacement host46893740398: Windows prototype-ui
+143504830294 превысил20m на setup; bun install597.32s, тесты не достигнуты.
+Annotation подтверждена, прежний неизменённый prototype job143488105889
+прошёл за5m12s. Один targeted recovery на том же head принят (accepted1/limit1),
+код/assertions/timeout20m не менялись. Реальный scope повторных jobs и полный
+итог нужно сверить перед merge; Android pairing-tags пока pending. Нового
+commit/push из-за progress records нет; merge/delete ещё не выполнены.
+
+## Интеграция PR152 — LOG-1053
+
+Checked head93babbc46f0b191f453c2924504b83df9cfbc882 принят в nightly
+ba9b0899d80fa67fd9f55c5e431c2a9ae36933f8; parentsd35da823/93babbc и одинаковый checked
+tree52f0236fc6dd1e7280dc2b6dce9dafbf7d7ab1f7 сверены. Feature удалена local/remote/tracking,
+local nightly=origin/nightly; обе dirty записи сохранены побайтово, main прежний.
+
+Полные37 outcomes:36 SUCCESS/1 expected legacy skip, required4 SUCCESS,
+pending/failed0. Host46893740398 attempt2, Android46893740427 attempt1,
+environment46893742192 attempt1 SUCCESS. Полный feedback пуст без pagination.
+Metadata/jobs/ZIP logs/SHA-256 включают принятые runs, первоначальный f9b3
+отказ, cancelled edited runs и timeout Windows setup. После targeted recovery
+GitHub переиздал14 IDs, но timestamps и ZIP доказывают повтор только2 jobs:
+prototype-ui и Windows aggregate; остальные12 retained из attempt1. Оба
+shell suite logs содержат6 cleanup passes. Источник/assertions/20m неизменны.
+
+P08.02/.4/FIX.11/FIX.12 done, BUG-017/018/019 resolved в проверенном scope.
+Для BUG-019 сохраняется inference: точного локального red нет, принят новый
+readiness guard с локальными18 cases и полным CI. A29/A42/A57/A63 passed;
+все98 definitions/states и84 прежних issue rows сохранены. Пять правил
+AGENTS подтверждены LOG-1049/1051/1053 в применимом scope.
+
+P08.06/.3 in_progress: независимые копии ключей на двух флешках с переносимым
+восстановлением паролей, actual Package artifacts/signing/upload/download
+ещё не приняты. Новый post-merge CI не проверен; Release/tag/main/P09 отдельно.
+Active_work null; итоговые journal/queue/EV локальные без нового commit/push.
+Следующее условие Package artifacts — успешный CI нужного nightly SHA.
+
+## USB recovery и post-merge CI — LOG-1054/1055
+
+```yaml
+step: P08.06.3
+branch: feat/p08-06-usb-actions
+base_revision: ba9b0899d80fa67fd9f55c5e431c2a9ae36933f8
+goal: "Проверить независимое переносимое резервирование подписи и настоящий nightly Actions-комплект."
+scope: ["USB recovery nightly/stable без смены ключей", "post-merge CI и upload/download точного SHA", "сведение фактической приёмки и документации"]
+checks: ["readback/hash/ошибочный пароль/повреждённый архив", "restore без DPAPI, DER и certreq обоих ключей", "source CI и три подписанных/проверенных комплекта"]
+reverse_and_failure: "Новая папка USB; исходные ключи/пакеты/данные не заменяются; отказ не обходится, удаление копии не отзывает ключ."
+result: "Первая USB-копия и post-merge CI passed; настоящий Package artifacts выполняется; второго носителя нет."
+next: "Проверить завершение Actions46905970392 и скачать/проверить все три комплекта."
+```
+
+Переносимый OpenPGP/AES256 архив включает JKS/относительные профили/сертификаты,
+оба пароля каждого канала и отдельный verification script. Пароль архива получен
+защищённой формой; снаружи только encrypted archive/SHA256SUMS/README. USB readback
+SHA-256 совпал;10 восстановленных файлов/хеши, оба DER и keytool certreq passed
+без исходного DPAPI. Неверный пароль и изменённый ciphertext отклонены.
+Временные открытые файлы/полученные файлы паролей удалены, исходные signing
+files неизменны. Первоначальный GPG Windows/MSYS path отказ сохранён; исправлен
+только локальный runner. Machine metadata/пути/логи остаются ignored reports.
+Вторая папка одного USB не считается независимым носителем; второго USB нет.
+
+Post-merge sourceba9b089/tree52f0236 принят штатным deliverySource:
+host46899671456, Android46899671638, environment46899672032, все attempt1
+completed/success. Полные37 outcomes36 SUCCESS/1 expected legacy skip,
+required4 SUCCESS; metadata/jobs/ZIP logs сохранены локально. Package artifacts
+46905970392/nightly0.1.0.14 запущен без Release/тега/main; результат ожидается.
+Все98 criterion definitions/states и прежние issue rows пока сохранены.
+
+## Actual artifacts и FIX.13 — LOG-1056/1057
+
+Ветка feat/p08-06-usb-actions, база nightlyba9b089. Actual Package artifacts
+[46905970392](https://github.com/Zeyafix/zedone/actions/runs/46905970392)
+attempt1 завершился failure: source и Windows success; обе Android ABI build/
+sign success, затем source recheck success и dirty-source staging refusal.
+Оба receipts содержат только изменённый gradlew в source_status. Исходные
+metadata/jobs/artifacts/full ZIP logs/job logs/receipts сохранены локально.
+Ни одна APK не загружена в Actions, новый actual Android UI не принят.
+
+FIX.13 сохраняет wrapper в Git100755 с прежним blob и закрепляет LF.
+Первичный published Tauri CLI2.12.4 ensure_gradlew добавляет executable bits
+на Unix и нормализует CRLF; новый metadata contract тест получил ожидаемый
+red100644 и green после исправления.22 целевых tests/323 expect, comments563,
+staged/unstaged diff checks passed. Нативная Linux-приёмка исправления ещё не выполнена;
+новый полный CI/интеграция/actual nightly run впереди.
+Dirty-source guard не фильтруется и не отключается, receipt не редактируется.
+FIX.13 verified локально, BUG-020 in_progress; все98 критериев прежние.
+
+Actual Windows artifact ba9b089/nightly0.1.0.14 принят по outer SHA256 digest
+GitHub, точным7 файлам, source/tree/clean flags/лицензиям. Unchanged full clean
+Windows runner с actual nightly14 и локальным stable1.3 companion: exit0,
+stderr0,19 events,588 guest→host file hashes совпали. Update/lifecycle/replay/
+legacy missing folder/API transfer/отказы/uninstall/reinstall/fresh Backups/
+offline licenses passed. Это не actual stable Actions и не полный success run.
+Предтестовый cold-start snapshot delay/session refusal сохранены, VM Off.
+
+Device baseline до/после совпал: исходные local APK/product bytes и physical
+Downloads hashes прежние, nightly/stable отсутствуют. Новая установка/UI не
+выполнялись из-за отказа staging; Device Off. Первая независимая USB-копия
+оба ключа/readback/restore без DPAPI/DER/certreq/wrong password/corruption
+passed; второго физического носителя нет. Все private materials/raw logs/
+machine paths остаются только вне Git/в ignored reports/p08-06-usb-actions.
+
+Следующий шаг: ревью/фиксация подготовленного FIX.13, новый полный head CI и
+интеграция в nightly перед новым Package artifacts. Тексты commit/PR готовы;
+commit/push/PR/merge/main/tag/Release/P09 не выполнены. Active_work null.
+
+## PR153 — LOG-1059
+
+Commit e5ca72e156e00259337c691f71601a008c7725b8, [PR153](https://github.com/Zeyafix/zedone/pull/153)
+в nightly.7 согласованных файлов; wrapper blob прежний, mode100755/LF.
+22 tests/323 expect/comments563/diff/privacy/audit98 definitions/states и
+87 прежних issue rows passed. Title/body/ветки/SHA прочитаны обратно; полный
+начальный feedback пуст, без pagination. Host47046491897, Android47046491900,
+environment47046491933 выполняются; полный успех/интеграция/новый Package
+artifacts ещё не приняты. FIX.13 verified, BUG-020 in_progress, критерии прежние.
+
+## FIX.14 — LOG-1063/1064
+
+PR153 attempt2 реально повторил pairing-tags и зависимый aggregate;
+остальные18 Android jobs сохранили исходные timestamps. Первые2 tag fixtures
+passed/restored, третий --tags-deletion failed initial Android Rust host
+readiness до tag assertions. Full attempt2 logs/metadata/annotations/hash
+сохранены. Same-head retry больше нет, причина старта неизвестна.
+
+Локально original runner3 suites и instrumented deletion через Device passed
+с полной очисткой и SHA restoration. Исходный CI failure не воспроизведён.
+FIX.14 failure-only снимок ограничен2s/500ms per observation, классифицирует
+process/marker/failed/public/namespace без значений/секретов/raw stderr.
+Исходная ошибка сохраняется даже при observer/report failure или late ready.
+25s wait/predicate/selectors/lifecycle/cleanup/tag assertions/workflow15m
+сохранены, product runtime/release code прежний.7 tests/35 expect, combined
+29/358, comments565 и native synthetic read-only observer230ms passed.
+Success path не запускает диагностику; marker/Downloads/APK/product baseline
+после4 fixtures прежний, Device Off. Новый CI/интеграция впереди; FIX.14
+verified в диагностическом scope, BUG-021/root cause остаётся in_progress.

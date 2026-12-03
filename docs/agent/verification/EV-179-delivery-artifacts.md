@@ -1,5 +1,15 @@
 # EV-179 — Подготовка артефактов поставки P08.06
 
+Текущая точка LOG-1087: продолжение приёмки в отдельной
+fix/gap-059-android-input от nightly9eb1f7a, [EV-181](EV-181-android-text-input.md).
+Три сохранённых actual kits/13 evidence hashes reverified; новый Device
+nightly15 exact Markdown/restart/reverse/history/shared API passed.
+Две signing copies/portable restores приняты LOG-1073. FIX.16 verified
+локально, новый native-helper CI/интеграция pending; BUG-021 not_reproduced/
+открыт. P08.06.1/.2 done, .3/родитель/full P08/P09 не закрыты. Device Off,
+original APK/25 files restored, own nightly removed, active_work null.
+Ниже исторические checkpoints, новые результаты и ограничения — EV-181.
+
 Текущая точка LOG-1075: PR155/headab25a70 → nightly1a6f7c6/tree84204267
 равны, full routed11:7 success/4 expected skips/required4 и feedback пуст.
 Две independent signing copies/оба portable restore/cleanup и actual3

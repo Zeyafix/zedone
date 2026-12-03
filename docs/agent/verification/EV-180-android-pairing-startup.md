@@ -1,5 +1,16 @@
 # EV-180 — Расследование Android pairing startup BUG-021
 
+Продолжение GAP-059/FIX.16 и P08.06 — [EV-181](EV-181-android-text-input.md),
+LOG-1086–1087: helper verified локально, новый native CI/интеграция pending.
+BUG-021 остаётся not_reproduced/открыт; причинное расследование при повторе.
+
+Текущая точка LOG-1084: PR156/head d57c254 интегрирован nightly9eb1f7a
+с равным tree9c91357f после полного CI37/required4 и пустого feedback.
+Feature refs сохранены локально/origin, BUG-021 not_reproduced/открыт;
+причинное расследование продолжится при повторе. GAP-059/FIX.16 и полный
+P08/P09 отдельно; post-merge CI не принят. Active_work null.
+Ниже исторические checkpoints.
+
 Текущая точка LOG-1081: разработчик поручил PR и merge при успешном полном
 CI/feedback, сохранив ветку. BUG-021 временно not_reproduced, открыт;
 причинное расследование продолжится при повторе. Исправление не заявляется.
@@ -156,3 +167,26 @@ BUG-021 переведён в not_reproduced по прямому поручен�
 неразрешённых замечаний разрешён merge commit в nightly. Ветка остаётся
 локально и на origin; при повторе startup failure расследование возобновляется.
 Прежние failure attempts/GAP-059 и ограничения98 критериев сохраняются.
+
+## PR156 — LOG-1082
+
+[PR156](https://github.com/Zeyafix/zedone/pull/156), headd57c254d433f4010943ea44e4884c8f23a7758c8,
+base nightly, behind0/mergeable. Readback title/body/head/base совпал,
+полный начальный feedback пуст. Новый full CI pending; merge разрешён только
+после успеха/feedback, feature refs сохраняются. BUG-021 not_reproduced/открыт.
+Эта запись локальная после публикации и не меняет проверяемый head.
+
+## Интеграция PR156 — LOG-1084
+
+Checked headd57c254d433f4010943ea44e4884c8f23a7758c8 → nightly
+9eb1f7a94554c378a4c1dc3c8e0a8a82cacbe819, tree9c91357f равен.
+CI37:36 SUCCESS/1 expected legacy skip, required4 SUCCESS, pending/failed0;
+полный feedback пуст без pagination. Native merge проверил expected head,
+body с финальными результатами прочитан обратно. Feature refs оба d57c254
+сохранены, local nightly обновлён CAS с сохранением dirty records.
+
+BUG-021 not_reproduced/открыт, root cause не доказан; возобновить при повторе.
+Новый Android shell прошёл, GAP-059 не объявляется исправленным.
+FIX.15 остаётся открытым в причинном scope; диагностический срез интегрирован.
+98 definitions/states/P08/P09/Release прежние, active_work null.
+Итоговые checkpoint records локальные; новые post-merge результаты отдельно.

@@ -1,5 +1,22 @@
 # EV-179 — Подготовка артефактов поставки P08.06
 
+Текущая точка LOG-1070: actual [Package artifacts47063608077](https://github.com/Zeyafix/zedone/actions/runs/47063608077)
+nightly0.1.0.15/source9ad3683 attempt1 SUCCESS. Все3 скачанных комплекта
+verified; обе APK source-clean/permanent signing/ABI/manifest. Windows
+runner0/stderr0/19 events/585 guest hashes; Device manual13→15/11 files
+unchanged/card/dark/restart/restoration passed. FIX.13 done/BUG-020 resolved,
+P08.06.2 done; .3/родитель pending второй USB/BUG-021 root cause. Physical
+ARM64/stable actual/tag/main/P09/Release отдельно; все критерии прежние.
+Полный accessibility snapshot большого license text не принят; text
+виден визуально, relaunch восстановил snapshot. Ниже исторические checkpoints.
+
+LOG-1067: [PR153](https://github.com/Zeyafix/zedone/pull/153) integrated
+nightly9ad3683, checked head56d4131/tree2c15fbb равны, full CI36 SUCCESS/
+1 expected skip/required4 и feedback пуст. FIX.14 diagnostic done, BUG-021
+root cause открыт; FIX.13/BUG-020 ждут actual clean staging. Продолжение
+feat/p08-06-actions-verification: post-merge CI9ad3683 pending перед
+actual nightly0.1.0.15. Все критерии прежние, полный P08/P09 не принят.
+
 Текущая точка LOG-1064: исходный PR153 CI/recovery не принят. FIX.14 verified
 локально только как безопасная startup-диагностика; исходный25s Rust-host
 failure не воспроизведён и не объявляется исправленным. Baseline3 suites/
@@ -541,3 +558,91 @@ process/marker/failed/public/namespace без значений/секретов/
 Success path не запускает диагностику; marker/Downloads/APK/product baseline
 после4 fixtures прежний, Device Off. Новый CI/интеграция впереди; FIX.14
 verified в диагностическом scope, BUG-021/root cause остаётся in_progress.
+
+## PR153 head56d4131 — LOG-1065
+
+FIX.14 опубликован commit56d4131d97c317f54df44c33653e13559dc0c37e,
+8 файлов; финальные29 tests/359 expect, diagnostic7/36, comments565 и
+staged diff/privacy passed. Исходные25s/15m/predicate/selectors/cleanup
+не менялись. Missing classification требует exit1; unknown command errors
+не принимаются за missing. Native baseline3/instrumented deletion и observer
+230ms подтверждают локальный диагностический scope; CI root cause не найден.
+Title/body/SHA/base прочитаны обратно, полный feedback пуст. После edited
+event зарегистрированы replacement47055717391/47055717490/47055717445;
+их success/интеграция/actual artifacts ещё не приняты. Старые e5ca72e
+failures сохранены, BUG-020/021 открыты, критерии прежние. Device Off.
+
+## Интеграция PR153 — LOG-1067
+
+Merge9ad368354b8bb24e0e71a0fec9896b3ad481911c, parentsba9b089/56d4131,
+tree2c15fbb014e7426784d91c2f10de42870c916f18 равен checked head. Все37
+latest outcomes:36 SUCCESS/1 expected legacy skip, required4 SUCCESS;
+pending/failed0 и полный feedback пуст без pagination. Replacement3
+workflows attempt1 success; полные logs/metadata/hash сохранены рядом с
+первыми e5ca72e failures и edited/concurrency cancellations56d4131.
+Raw API74 rows не смешиваются с37 latest-per-name; все4 selected gates
+принадлежат принятому replacement. Новые тесты подтверждены в Linux/Windows logs.
+
+FIX.14 done в диагностическом scope; BUG-021/root cause in_progress. FIX.13
+metadata source/CI/integration accepted, source-clean actual APK staging ещё
+не принят. Ни один из98 criterion states не расширен. Новый branch
+feat/p08-06-actions-verification от merge SHA, dirty journal/EV bytes
+сохранены; local nightly=origin/nightly, main прежний, старый feature retained.
+PR watch завершён. Post-merge CI9ad3683 выполняется; actual nightly0.1.0.15
+потребует его успеха по штатному deliverySource, затем verify3 kits/Device.
+Одно USB recovery принято; второй носитель/P08/P09/Release отдельно.
+
+## Post-merge finalization timeout — LOG-1068
+
+Android47059229674 attempt1 merge9ad3683:18 jobs success, pairing-tags
+15m cancelled, dependent aggregate failure. Полные logs/annotations
+сохранены: все3 tag suites и3 SHA-restorations passed, probe cleanup passed;
+лимит сработал после runtime при job finalization. Startup BUG-021 не
+воспроизведён. Один recovery failed jobs запрошен на том же SHA без
+изменения кода/проверок/25s readiness/15m. Пока pending; actual Package
+artifacts не запускался и не принят. Критерии/проблемы прежние.
+
+## Actual nightly0.1.0.15 запущен — LOG-1069
+
+Exact merge9ad368354b8bb24e0e71a0fec9896b3ad481911c/tree2c15fbb принят
+полным CI37:36 SUCCESS/1 expected skip/required4. Host/environment attempt1,
+Android attempt2;18 retained jobs timestamps равны, recovered tags715s
+success. Полные accepted logs и исходный finalization timeout сохранены.
+[Package artifacts47063608077](https://github.com/Zeyafix/zedone/actions/runs/47063608077)
+dispatched nightly0.1.0.15 после штатного deliverySource; source job success,
+3 package jobs pending. Состав/чистый источник/подпись/actual UI ещё не
+приняты. Device synthetic configured13/card/dark/11-file snapshot готов;
+чистая Windows готовится. BUG-020/021/критерии прежние, второй USB отсутствует.
+
+## Actual Actions nightly0.1.0.15 — LOG-1070
+
+Source9ad368354b8bb24e0e71a0fec9896b3ad481911c/tree2c15fbb. Run47063608077
+attempt1 success,4 jobs success. Полный latest SHA41:40 SUCCESS/1 expected
+skip (37 CI +4 packaging), pending/failed0. Все3 GitHub ZIP digest/size
+проверены,7 flat files/manifest/source/check IDs/clean flags/4 legal payloads
+штатным verifyArtifact. Обе APK pinned permanent nightly signer/v2/v3/
+16KiB/version/application ID/ABI/release manifest passed; local accepted
+stable matrix прежняя, stable Actions/main/tag отдельно. FIX.13 done,
+BUG-020 resolved; P08.06.2 done в этом workflow/signing scope.
+
+Actual Windows15 в чистой Windows без SDK/VC runtime, обычный headed user:
+19 events/exit0/stderr0,585 guest→host SHA-256 files passed. Оба канала
+(local stable1.3.0 companion), update/data/queue/replay/lifecycle, исчезнувшая
+legacy folder, общий API transfer копий, отказы/чужие файлы, uninstall/
+reinstall/fresh default Backups и legal UI. Переданный installer SHA совпал.
+
+Device manual Files update synthetic configured nightly13→15 установил
+exact Actions APK. Все11 product hashes до первого запуска прежние; UI
+card title/description/dark/version15/restart passed. Текст notices визуально
+открыт, но полный accessibility snapshot большого текста не принят:
+settle stalled/6 nodes; collapse тем же Device CLI и relaunch восстановили
+обычный snapshot. Initial user access setup не проверялся. Свой APK удалён
+через Files, свой nightly uninstall, исходные APK/product/physical Downloads/
+Files permission/adb UID прежние, staging отсутствует. Device/VM Off.
+
+Результаты/metadata/raw logs/hash manifests/изображения в ignored reports;
+публичные claims ограничены проверенным scope. Пять правил AGENTS подтверждены
+LOG-1070. Все98 criterion definitions/states и87 прежних issue rows сохранены.
+P08.06.3/родитель остаются in_progress: второй независимый USB пока не указан,
+BUG-021 startup root cause открыт. Physical ARM64 runtime/stable actual
+Actions/main/tag/Release/P09 не расширены.

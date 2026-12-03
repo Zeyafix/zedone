@@ -1,5 +1,13 @@
 # EV-179 — Подготовка артефактов поставки P08.06
 
+Текущая точка LOG-1075: PR155/headab25a70 → nightly1a6f7c6/tree84204267
+равны, full routed11:7 success/4 expected skips/required4 и feedback пуст.
+Две independent signing copies/оба portable restore/cleanup и actual3
+nightly15 kits/Windows/Device source9ad3683 приняты. Backup prerequisite
+выполнен; остаётся BUG-021 startup root cause, full P08/P09/Release открыты.
+Active_work null; final checkpoint records локальные после merge.
+Ниже исторические checkpoints.
+
 Текущая точка LOG-1073: две независимые physical signing copies приняты:
 оба канала в encrypted archive, readback3 files на обоих носителях равен;
 fresh second restore10 files без DPAPI/DER/exportcert/certreq passed.
@@ -711,3 +719,34 @@ PR154 интегрирован71c5c40. Все98 criterion definitions/states и8
 issue rows сохранены. BUG-021 root cause остаётся in_progress, full P08/
 P09/Release/stable tag/physical ARM64 runtime отдельно. Следующее — commit/
 PR этих записей; bounded diagnostic evidence при повторе startup failure.
+
+## Публикация двух backup records — LOG-1074
+
+[PR155](https://github.com/Zeyafix/zedone/pull/155), headab25a70dd5c228ac9b1311ab68cdc4fafd9f2709,
+feat/p08-06-second-usb → nightly. Только3 agent docs/119 additions4 deletions;
+staged review/audit98/87/1020/diff/privacy/noreply passed. Body/head/base/
+credit readback равны, behind0/mergeable, полный feedback пуст. Routed CI
+ещё выполняется; full set/required4 не принят. Backup2/recovery accepted
+LOG-1073, actual source9ad3683/runtime evidence прежние. BUG-021/full P08/
+P09/Release открыты, Device/VM Off. Запись локальная после push.
+
+## Интеграция signing backup records — LOG-1075
+
+PR155/headab25a70 → nightly1a6f7c6213e65a98137078707ce8ae1928859779,
+parents71c5c40+ab25a70/tree8420426792f091b1f55097e3d184627a0db7967a
+равен checked head. Полный routed CI11:7 SUCCESS/4 expected skips, required4
+SUCCESS; pending/failed0 и полный feedback пуст. Три attempt1 workflows
+47071803430/47071803394/47071803404 success, полные logs/metadata/hash сохранены.
+
+Две independent physical signing copies и оба portable restore приняты
+LOG-1073; actual runtime/3 kits/nightly15 source9ad3683 приняты LOG-1070.
+Local nightly=origin/nightly1a6f7c6, отдельная feature сохранена, dirty2 docs
+SHA-preserved при CAS reference update; main/tag/Release прежние. Пять правил
+AGENTS в scope LOG-1070/1073 подтверждены, все98 criteria states/definitions
+и87 прежних issue rows сохранены. Device/VM Off; active_work null.
+
+BUG-021 root cause остаётся in_progress; P08.06.3/родитель/full P08/P09
+не закрыты. Next: classified state FIX.14 при повторе startup readiness
+для причинного исправления без ослабления проверок/лимитов/cleanup. Stable
+actual Actions/main/tag/Release/physical ARM64/initial user access отдельно.
+Final checkpoint records локальны после merge, runtime/source/key files прежние.

@@ -20,7 +20,20 @@ function processState(result) {
   return { ...status, state };
 }
 
-export function pairingReadinessState({ phase, elapsedMs, marker, expectedRun, failed, metadata, process, namespace }) {
+function startupState(startup, process) {
+  let process_match = null;
+  const file = fileState(startup, value => {
+    const match = /^(\d+):(storage|bootstrap|namespace|host_start|listener_shutdown|load_identity|listener_start|publish)$/.exec(value);
+    if (!match) return "invalid";
+    const state = processState(process).state;
+    if (state === "absent") process_match = false;
+    if (state === "running") process_match = process.stdout.toString().trim().split(/\s+/).includes(match[1]);
+    return match[2];
+  });
+  return { ...file, process_match };
+}
+
+export function pairingReadinessState({ phase, elapsedMs, marker, expectedRun, failed, metadata, process, namespace, startup }) {
   return {
     phase: ["initial", "restart"].includes(phase) ? phase : "unknown",
     elapsed_ms: Number.isSafeInteger(elapsedMs) && elapsedMs >= 0 ? elapsedMs : null,
@@ -32,14 +45,15 @@ export function pairingReadinessState({ phase, elapsedMs, marker, expectedRun, f
     }),
     process: processState(process),
     namespace: fileState(namespace, () => "present"),
+    startup: startupState(startup, process),
   };
 }
 
 export function observePairingReadiness(probes, now = Date.now) {
   const deadline = now() + 2000;
-  return Object.fromEntries(["marker", "failed", "metadata", "process", "namespace"].map(name => {
+  return Object.fromEntries(["marker", "failed", "metadata", "process", "namespace", "startup"].map(name => {
     const remaining = deadline - now();
-    return [name, remaining <= 0 ? undefined : probes[name](Math.min(500, remaining))];
+    return [name, remaining <= 0 || !probes[name] ? undefined : probes[name](Math.min(500, remaining))];
   }));
 }
 

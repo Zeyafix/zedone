@@ -165,6 +165,7 @@ async function fixtureReady() {
                 metadata: timeout => probe(`${fixture}/public.json`, timeout),
                 process: timeout => invoke([adb, '-s', serial, 'shell', 'pidof', app], { allowFailure: true, timeout }),
                 namespace: timeout => probe(`${fixture}/host-namespace-v1`, timeout),
+                startup: timeout => probe(`${fixture}/startup.stage`, timeout),
             }),
         };
     });

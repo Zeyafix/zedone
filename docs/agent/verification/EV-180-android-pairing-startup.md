@@ -1,4 +1,12 @@
-# EV-180 — Причина Android pairing startup BUG-021
+# EV-180 — Расследование Android pairing startup BUG-021
+
+Текущая точка LOG-1080: причина BUG-021 не воспроизведена и не исправлена.
+Ветка fix/bug-021-android-startup, диагностический source d1746e7 опубликован.
+32 новых startup и две полные native tag-матрицы passed, исходные APK/данные
+восстановлены. Baseline Linux Android20 passed; diagnostic source recovery
+завершился18 success/2 failure: tags/3 restorations passed, shell упал на
+Markdown fill (новый GAP-059), aggregate отказал. Полный CI не принят.
+Product runtime прежний, active_work null, FIX.15 остаётся in_progress.
 
 ## Рабочая карточка
 
@@ -15,9 +23,11 @@
   автоматические проверки и native Device, SHA-256 восстановления APK/данных.
 - Обратимость: изолированные fixtures удаляются, OS keys/transport очищаются,
   исходные APK/данные восстанавливаются; общий API человека/агента сохраняется.
-- Результат: исследование начато; причина и исправление ещё не доказаны.
-- Далее: сопоставить исходный CI failure с воспроизведением, затем изменить
-  только причинный участок и проверить неизменённую матрицу.
+- Результат: диагностический срез проверен, причина BUG-021 и причинное
+  исправление не доказаны. Все ограничения приёмки сохранены.
+- Далее: при первом инструментированном startup failure сопоставить
+  stage/process/marker, воспроизвести механизм и проверить причинное
+  исправление. GAP-059/FIX.16 — отдельная задача native Markdown input.
 
 ## Локализация — LOG-1077
 
@@ -65,3 +75,70 @@ x86_64 acceptance APK собрана. Создан отдельный свежи
 На свежем Device полная tag-матрица ещё выполняется. Исходный Linux workflow
 на nightly также pending. Дальше — отдельный source commit/ветка CI для
 наблюдения failure, без объявления root cause или продуктового исправления.
+
+## Полная локализация и первый source CI — LOG-1079
+
+- Две полные последовательности convergence/names/deletion на Windows host
+  и native Android через Device прошли: основной AOSP4 cores и свежий AOSP2
+  cores/2GiB/software GPU. Вторая использовала d1746e7 diagnostic runtime.
+  Все шесть APK/app-file SHA restorations и OS-key/transport cleanup passed.
+- Дополнительно12 обычных новых startup и20 с25s опросом сразу после начала
+  Device launch прошли. Две задержки около12s раннего опроса произошли до
+  появления процесса; после его появления backend был готов примерно за2s.
+  Это не воспроизведение исходного initial readiness failure.
+- Native read-only synthetic failure control проверил актуальный classifier:
+  stage=publish/process_match=true, исходный error сохранён,189ms. Это
+  проверка диагностики на живом fixture, не причинное воспроизведение BUG-021.
+- Основной Device выключен после восстановления исходных APK/58 files;
+  fresh Device восстановил исходную APK/пустой manifest. Собственная свежая
+  установка удалена, Device штатно выключен и только созданный для задачи
+  AVD удалён после проверки путей. Исходный AVD сохранён, pending IME restore0.
+- Baseline Android47108464318/nightly1a6f7c6 attempt1:20 jobs SUCCESS, три
+  tag suites/три SHA restorations/cleanup passed, classified startup failure0.
+  Полные logs ZIP/metadata/hash сохранены в ignored reports.
+- Diagnostic commit d1746e7831b49a12b8b9dc6bb3bcc14694dd80f2 отправлен в
+  отдельную ветку без PR/merge. Android47110694122 attempt1:17 success,
+  shell failure, tags cancelled и aggregate failure. Tags успел пройти
+  deletion/recovery, но15m остановил последнюю часть/cleanup; только два
+  финальных acceptance результата и два SHA restoration в логах. Это
+  неполный job, не startup failure и не пройденная матрица.
+- Shell дошёл до search после успешных startup/API/domain сценариев;
+  check-ui-search.mjs:61/78 остановился по прежним10000ms, state=idle,
+  configured, pageErrors пусты. Полная Search event trace сохранена отдельно
+  для GAP-053/FIX.09; связь с BUG-021 не доказана, поиск в этом scope не меняется.
+- Один failed-jobs recovery47110694122 attempt2 того же d1746e7 запрошен
+  после сохранения исходных logs/metadata/hash.17 успешных jobs не повторяются.
+  Результат pending; assertions,25s/15m, полная матрица и cleanup прежние.
+
+Обратимость подтверждена cleanup/restoration/удалением своего AVD; общий API
+и авторитетные продуктовые данные не менялись. Windows↔Android native scope
+проверен, user UI/physical ARM64 runtime не заявляются. Agent/development docs
+обновлены;98 criterion definitions/states прежние. BUG-021/FIX.15 остаются
+in_progress до причинного воспроизведения и исправления.
+
+## Результат recovery и передача — LOG-1080
+
+Android47110694122 attempt2/d1746e7 completed/failure: latest20 outcomes
+18 SUCCESS/2 FAILURE. Реально повторились tags/shell/aggregate;17 прежних
+успешных jobs сохранили started_at/completed_at. GitHub выдал новым копиям
+metadata другие job IDs, поэтому неизменность исполнения подтверждалась
+timestamps, а не равенством ID. Полные attempt2 metadata/ZIP/CRC/SHA-256
+сохранены отдельно от attempt1.
+
+Tags SUCCESS: convergence/names/deletion, три финальных acceptance/три
+APK/app-file SHA restorations и cleanup passed. Classified startup failure0;
+BUG-021 этим не воспроизведён. Ни успешная серия, ни stage instrumentation
+не доказывают причину исходного e5ca72e failure.
+
+Shell прошёл search и дошёл до Markdown: fill helper check-ui-android-scenarios
+:59/check-ui-markdown:101 не дождался значения поля за10000ms. State=markdown,
+configured/complete/busy=false/pageErrors0. Зафиксирован GAP-059 и отдельный
+плановый FIX.16; причина ввода не доказана, продуктовый Markdown дефект и
+связь с BUG-021 не заявляются. GAP-053 остаётся открытым после успешного
+повтора поиска. Общий Android aggregate корректно отказал, full CI не принят.
+
+Новых повторов этого source нет. Причинного red→green для BUG-021 нет;
+FIX.15/P08.06.3/P08/P09 остаются открыты. Пять правил в локальном diagnostic
+scope проверены выше;98 definitions/states сохранены, T11/T16 дополнены
+ограниченными evidence. Ветка содержит диагностику и отчёты, без PR/merge/
+main/tag/Release. Все устройства Off, temporary AVD удалён; active_work null.

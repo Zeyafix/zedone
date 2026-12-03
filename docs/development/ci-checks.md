@@ -862,3 +862,20 @@ path-aware файловым стендом, проверяя связь writer/r
 нечитаемый лог и отсутствие тестового секрета в выводе; [EV-153](../agent/verification/EV-153-pairing-server-diagnostics.md).
 Исходный localStorage residue attempt 1 остаётся GAP-032 с неизвестной причиной;
 его строгая проверка не ослабляется и прошла в attempt 2.
+
+### Диагностика готовности парного Android fixture
+
+Диагностика сохраняет исходную ошибку Rust host и не повторяет ожидание
+готовности. Штатная cleanup/restoration выполняется прежним путём.
+Наблюдение process/marker/failed/public/namespace и `startup.stage` делит
+общий бюджет2s; каждому probe отводится до500ms и остатка общего бюджета.
+Готовность по-прежнему ожидается25s, полный Android job ограничен15m.
+
+Debug-only acceptance fixture отмечает этапы storage/bootstrap/namespace/
+host_start/listener_shutdown/load_identity/listener_start/publish. PID остаётся
+в sandbox; в вывод попадают только фиксированный этап и `process_match`
+(true/false/null) относительно наблюдаемого процесса. Это последовательные
+наблюдения, не атомарный снимок. Недоступность диагностики, старый marker или
+поздняя готовность не отменяют первоначальный failure. Stage-файл удаляется
+вместе с fixture; обычные debug/release сборки его не создают. Успешные повторы
+не доказывают исправление исходного startup failure; [EV-180](../agent/verification/EV-180-android-pairing-startup.md).

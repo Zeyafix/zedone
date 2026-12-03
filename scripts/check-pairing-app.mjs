@@ -9,6 +9,7 @@ import { checkColumnPositionExchange } from "./check-column-position-exchange.mj
 import { checkCardDeletionExchange, checkCardRestoreExchange } from "./check-card-deletion-exchange.mjs";
 import { checkContainerDeletionExchange } from "./check-container-deletion-exchange.mjs";
 import { checkHistoryExchange } from "./check-history-exchange.mjs";
+import { observePairingReadiness, withPairingReadinessDiagnostics } from "./pairing-readiness-diagnostics.mjs";
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { randomBytes, createHash } from 'node:crypto';
@@ -141,7 +142,8 @@ async function cleanupUiFixture() {
 const marker = 'pairing-acceptance-run';
 const fixture = `pairing-acceptance-${run}`;
 async function fixtureReady() {
-    return until(() => {
+    const started = Date.now();
+    return withPairingReadinessDiagnostics(() => until(() => {
         if (read(`${fixture}/failed`).exitCode === 0)
             throw new Error('APK fixture unavailable');
         const response = read(`${fixture}/public.json`);
@@ -153,7 +155,19 @@ async function fixtureReady() {
         catch {
             return;
         }
-    }, 'Android Rust host');
+    }, 'Android Rust host'), () => {
+        const probe = (path, timeout) => invoke([adb, '-s', serial, 'shell', '-T', 'run-as', app, 'cat', path], { allowFailure: true, timeout });
+        return {
+            phase: android ? 'restart' : 'initial', elapsedMs: Date.now() - started, expectedRun: run,
+            ...observePairingReadiness({
+                marker: timeout => probe(marker, timeout),
+                failed: timeout => probe(`${fixture}/failed`, timeout),
+                metadata: timeout => probe(`${fixture}/public.json`, timeout),
+                process: timeout => invoke([adb, '-s', serial, 'shell', 'pidof', app], { allowFailure: true, timeout }),
+                namespace: timeout => probe(`${fixture}/host-namespace-v1`, timeout),
+            }),
+        };
+    });
 }
 async function forwardAndroid() {
     const metadata = await fixtureReady();

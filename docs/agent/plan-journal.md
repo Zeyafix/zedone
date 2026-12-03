@@ -10,18 +10,35 @@ current_stage_state: in_progress
 current_step: P08.06.3
 last_completed_stage: P06
 last_completed_step: P08.02.4
-active_work: "EV-179/FIX.13: коммит и PR, полный CI/feedback перед интеграцией и новым Package artifacts"
-next_action: "P08.06.3/FIX.13: принять полный CI и feedback нового PR head, затем интеграция в nightly и новый Package artifacts. USB recovery1 принят, второго физического носителя нет; P08/P09/Release не приняты."
+active_work: "PR153/FIX.14: диагностика startup verified локально; подготовка нового head и полного CI без same-head retry"
+next_action: "PR153: зафиксировать безопасную startup-диагностику FIX.14 и принять новый полный head CI/feedback. BUG-021 root cause неизвестен; FIX.13/actual artifacts/второй USB остаются открыты."
 passed_acceptance: [T03, T05, T06, T07, T09, T13, T14, T15, T16, T17, A03, A04, A05, A06, A08, A09, A12, A13, A14, A15, A16, A17, A19, A20, A22, A23, A24, A25, A26, A29, A31, A32, A35, A38, A39, A40, A42, A43, A46, A48, A49, A51, A52, A53, A57, A58, A59, A60, A63, M05, M06, S01, S02, S03, S04, S05, S06, S07, S08, S09, S10]
-open_bugs: [BUG-020]
+open_bugs: [BUG-020, BUG-021]
 open_gaps: [GAP-007, GAP-012, GAP-013, GAP-020, GAP-028, GAP-032, GAP-034, GAP-035, GAP-036, GAP-038, GAP-039, GAP-042, GAP-043, GAP-046, GAP-047, GAP-048, GAP-049, GAP-050, GAP-053, GAP-054, GAP-055, GAP-056]
 accepted_gaps: [GAP-006]
 open_decisions: [DEC-001, DEC-002, DEC-003, DEC-004, DEC-005, DEC-006, DEC-007, DEC-008, DEC-009]
 blocking_current_stage: []
-blocking_current_step: [BUG-020]
+blocking_current_step: [BUG-020, BUG-021]
 visual_exploration: "Графит, Шов и Минерал интегрированы PR #48 как примеры; в P05.01 применены как ориентиры структуры с утверждёнными цветами. Windows/Android UI проверен локально; EV-064/LOG-308."
-last_event: LOG-1058
+last_event: LOG-1064
 ```
+
+Текущая точка LOG-1064: PR153 head e5ca72e не принят после15m timeout и
+единственного recovery с initial Android Rust host readiness failure.
+Локальный исходный runner прошёл все3 tag suites; failure не воспроизведён.
+FIX.14 verified в диагностическом scope: bounded failure-only safe state,
+прежние25s/15m/predicates/selectors/cleanup,7 tests и native observer passed;
+instrumented deletion passed. Source assertions/runtime не менялись,
+исходные APK/product/physical Downloads прежние, Device Off. BUG-021/root
+cause открыт, BUG-020/actual Package artifacts pending. Далее новый commit/
+head CI/feedback; критерии прежние. Ниже исторические checkpoints.
+
+PR153 создан в nightly, head e5ca72e; title/body/ветки/SHA прочитаны обратно,
+полный начальный feedback пуст. CI выполняется, успех не объявлен.
+Коммит содержит7 согласованных файлов, wrapper blob прежний/mode100755.
+Новые runtime/UI изменения отсутствуют, исходный failure сохранён.
+EV-179/LOG-1059; запись локальная после push, чтобы не отменять CI.
+Ниже предыдущие checkpoints.
 
 FIX.13 продолжен по поручению разработчика 2026-12-03: подготовка коммита
 и PR в прежней ветке feat/p08-06-usb-actions. Origin/nightly по-прежнему
@@ -2561,6 +2578,7 @@ nightly/main/default/protection/обычные/release/hotfix/return поток�
 | BUG-018 | bug | resolved | P08.02.4 / A42, T11 local regression | EV-179/LOG-1048: заключительное ревью локальной реализации выявило fallback при исчезнувшей прежней папке: физическое отсутствие ошибочно принималось за новую установку. Причинный red подтверждён: actual Backups вместо сохранённого source.db.backups. Новый default определяется с учётом сохранённого default_root и авторитетной политики копий, не только файловой системы. Host catalog13 passed/1 прежний ignored: рабочее пространство доступно, отказ переноса без смены версии, возврат папки и штатный перенос, relocation до первой копии без потери адреса. LOG-1049: окончательные host582/native580 + probes, shell25, EXE/APK пересобраны и приняты локально; clean Windows real missing-folder upgrade и общий перенос passed,583 guest hashes verified. CI/интеграция ещё не приняты. LOG-1053: полный current-head CI/feedback и merge PR152 в nightlyba9b089 с checked tree приняты; resolved в указанном scope. Для BUG-019 causal inference LOG-1051 не заменена утверждением о доказанном root cause. |
 | BUG-019 | bug | resolved | P08.06.3 / FIX.12 / T11, T16 UI test | EV-179/LOG-1051: PR152 f9b3f4d Windows shell143488105919 failed: setChecked рабочего выбора не изменил состояние в touch-сценарии. Readiness соседней панели/соединения и самой формы не ожидалась. Добавлены явные ожидания normal-ready, завершённого updates inspect и enabled fieldset перед обоими выборами; inspect задержан1500ms как coverage загрузки. Точная локальная причинность не воспроизведена; inference о reflow/readiness не выдаётся за доказанный root cause. Chromium6/Chrome6/Opera6 passed, assertions/timeouts прежние; продукт не менялся. Новый CI/интеграция впереди. LOG-1053: полный current-head CI/feedback и merge PR152 в nightlyba9b089 с checked tree приняты; resolved в указанном scope. Для BUG-019 causal inference LOG-1051 не заменена утверждением о доказанном root cause. |
 | BUG-020 | bug | in_progress | P08.06.3 / FIX.13 / T11, T16 | EV-179/LOG-1056/1057: Package artifacts46905970392 обе ABI build/sign passed, staging правильно отказал dirty gradlew. Исходный Git mode100644; закреплённый Tauri CLI добавляет Unix executable bits. FIX.13: metadata red100644→green100755/LF,22 tests/323 expect/comments563/diff checks passed локально, source guard прежний. Source metadata исправлен в feat/p08-06-usb-actions, но новый CI/интеграция/actual artifacts ещё не приняты. Не объявлять успешным повтор без нового принятого nightly SHA. |
+| BUG-021 | bug | in_progress | PR153 / FIX.14 / Android acceptance startup | Attempt2 job144058739720: --tags-deletion не дошёл до tag assertions, initial Android Rust host public.json не получен за25s. Первые два fixtures passed, исходные APK/data SHA-restored; причина старта неизвестна, raw state/logcat отсутствуют. Same-head retry исчерпан; требуется воспроизведение/безопасная диагностика с прежними assertions/budget, не объявлять продуктовый tag defect или исправление без доказательств. EV-179/LOG-1063 LOG-1064: исходный CI failure локально не воспроизведён: baseline3 suites и instrumented deletion passed с полной реставрацией. Добавлена failure-only classified диагностика процесса/маркеров/namespace/public metadata с общим2s/per-probe500ms budget.7 unit tests/35 expect,29 combined/358 expect, native synthetic observer230ms и guards passed. Это диагностический scope FIX.14, не продуктовое исправление/root cause; новый CI pending. |
 | BUG-012 | bug | resolved | P08.00.2.2 / T11, T16 | EV-171/LOG-965: raw substring guard заменён decoded segments; causal red→green/13 tests490, CI13936 SUCCESS+1 expected skip/attempt1, accepted nightly4e20dce с checked tree. Real trusted source138/46193663308 accepted nightly source на exact4e20dce подтверждён полными metadata/logs; root failures сохранены. Main promotion/остальные flows — EV-170, не новая причина GAP. |
 | BUG-011 | bug | resolved | P07.09 / Android restart | EV-164/LOG-920: после восстановления следующий запуск APK падал с `there is no reactor running` в Controller::with_automatic. Возвращён прежний вход setup через tauri::async_runtime::block_on. Новый APK прошёл несколько restart на прежнем состоянии, новый ручной enter/prepare/apply/retry и следующий restart/доступ к пространствам; исходный logcat/SIGABRT сохранён. Исправлено и принято после PR130/a6d9453 со всеми32 SUCCESS и интеграции в dee4048; LOG-923. |
 | GAP-056 | gap | open | PR129 / T16 Android prototype-ui revalidation | LOG-912/EV-162:671180a/job140892850528 failed в board-scenarios.mjs:164 при column reorder gesture: saved() не дождался «Перемещение сохранено.» за прежние10000ms. Предыдущие card reorder/inverse и cross-column/API parity passed; Android probe cleanup completed, assertion полного порядка колонок/дальнейшие native сценарии не достигнуты. Причина жеста/связь с emulator graphics warnings или нагрузкой не установлена; priority normal, обязательный CI job остаётся условием merge. Prototype runtime/board driver не менялись относительно успешного7be4018/job140884222868. Исходные tails/snapshot сохранены; один targeted recovery запрошен, GitHub отказал из-за running workflow, accepted0/limit1. После terminal workflow нужен один запрос без смены кода/assertions/10s; успех сам по себе не закрывает первопричину. LOG-913: terminal workflow подтверждён,30 остальных checks SUCCESS; Android aggregate содержит RESULT failure. Единственный targeted recovery принят на том же671180a: rerun=true, accepted1/limit1; source/assertions/10s прежние. Нужны полный prototype-ui/aggregate SUCCESS, дальнейших same-head повторов нет; причина и GAP остаются open. LOG-914/915: recovery prototype-ui140897128481 и aggregate140898595798 SUCCESS, column gesture/весь board/restart/cleanup passed; все32 outcomes SUCCESS и PR129 интегрированa41e762. Запрос был адресным, но job ID comparison подтверждает фактический повтор всех18 Android suites+aggregate,13 host outcomes сохранились. Причина initial10s неизвестна, GAP open, accepted1/limit1. |
@@ -2662,7 +2680,7 @@ observed_on: "Дата, ревизия/сборка, платформа, тра�
 reproduction: "Минимальные исходные условия и действия"
 expected: "Ожидаемый результат по источнику"
 actual: "Фактический результат и ссылка на доказательство"
-next_action: "P06.08 done: PR #112/headc06431e mergeda5501e1,25 SUCCESS; ветка удалена. Далее готов P06.09 по новому поручению; оптимизация CI на паузе."
+next_action: "FIX.14: локальное воспроизведение initial Android Rust host readiness и необходимая диагностика с прежними25s/assertions; затем новый полный CI/feedback. FIX.13/Package artifacts/второй USB остаются открыты."
 resolution: null  # изменение/ADR; для accepted — кто, когда, основание и принятый риск
 recheck: null  # EV-*; исправление без проверки ещё не resolved
 ```
@@ -11646,3 +11664,43 @@ Merge/delete не поручены. Пять правил в scope прежни�
 - Разработчик поручил продолжить после локального FIX.13/USB recovery и actual Package failure. Работа остаётся в feat/p08-06-usb-actions от nightlyba9b089; после fetch origin/nightly прежний, открытого PR ветки нет. Scope — Git executable/LF wrapper, регрессионный тест, recovery instruction и связанные записи приёмки/интеграции. Три исходных dirty документа относятся к этому охвату и сохранены; секреты/ключи/raw logs/машинные paths исключены.
 - Новый продуктовый runtime/UI не меняется. Объём документации включает результаты PR152, первой USB-копии, исходного actual run и принятой Windows-матрицы; это связанные доказательства одной поставки, а не независимая новая функциональность. Проверка полного diff/приватности и локальных guards перед фиксацией; затем полный новый head CI и feedback перед интеграцией/повторным Package artifacts.
 - FIX.13 verified, BUG-020 in_progress; все98 criterion definitions/states и87 прежних issue rows сохранены. Нативная Linux-приёмка нового metadata fix ещё не принята. Один USB recovery принят, второго носителя нет; P08/P09/Release/main/tag не расширены.
+
+### LOG-1059 — 2026-12-03 — PR153 создан; ожидается полный новый head CI
+
+- Создан коммит e5ca72e156e00259337c691f71601a008c7725b8, fix(packaging): keep Android package builds on a clean checkout,7 согласованных source/docs файлов. Wrapper blob249efbb прежний, Git mode100755/eol=lf; secrets/keys/local reports не включены. Повторные22 tests/323 expect, comments563, staged diff checks/privacy/noreply и audit98 definitions/states/87 прежних issues/1020 событий passed. Объём310 добавлений включает связанные прошлые записи PR152 и текущую приёмку одной поставки, кодовый metadata fix и тест малы.
+- Создан и связан [PR153](https://github.com/Zeyafix/zedone/pull/153), feat/p08-06-usb-actions→nightly. Readback head e5ca72e/base nightly, mergeable/behind0; title/body совпали с подготовленными, начальный полный feedback пуст без pagination. CI выполняется: host47046491897, Android47046491900, environment47046491933; его success ещё не принят.
+- FIX.13 verified/BUG-020 in_progress, все критерии прежние. Следующее — полный current head CI и feedback, интеграция и новый Package artifacts; до успеха BUG-020/полный P08 не закрывать. USB recovery1 прежний, второго носителя нет; main/tag/Release/P09 не менялись. Эта запись и точка продолжения локальные после push, чтобы не прерывать CI.
+
+### LOG-1060 — 2026-12-03 — PR153: уведомление о двух gates не означает полный успех
+
+- Получено уведомление T3 о двух прошедших required checks head e5ca72e. Полный readback PR153 подтверждает тот же head/base nightly, mergeable/behind0 и пустой полный feedback без pagination. Текущие35 outcomes:28 SUCCESS/1 expected legacy skip/6 pending, failed0; Windows aggregate и environment success. Linux/Android итоговые gates ещё не завершены/не представлены; требуемая полная матрица37 и4 gates ещё не приняты.
+- Pending: Linux shell/prototype-ui и Android shell/pairing-tags/pairing-fields/pairing-container-deletion. Изменений источника/retry/merge/new Package artifacts нет; FIX.13 verified/BUG-020 in_progress и все критерии прежние. Наблюдение PR153 уже активно, не создаётся повторно. Ждём его следующего события; active_work прежний.
+
+### LOG-1061 — 2026-12-03 — PR153: три gates успешны, ожидается Android pairing-tags
+
+- Уведомление о трёх required checks проверено полным readback: head e5ca72e прежний, mergeable/behind0, failed0 и полный feedback пуст без pagination. Текущие36 outcomes:34 SUCCESS/1 expected legacy skip/1 pending. Оба host aggregates и environment success; Android pairing-tags ещё выполняется, Android итоговый gate ещё не завершён/не представлен.
+- Полный CI37/required4 ещё не принят. Слияние/retry/source changes/new Package artifacts не выполняются; FIX.13 verified/BUG-020 in_progress, все критерии прежние. Продолжается уже активное наблюдение PR153 без повторного watch/list/link.
+
+### LOG-1062 — 2026-12-03 — PR153: pairing-tags15m timeout и один адресный recovery
+
+- Полный current PR readback head e5ca72e terminal:34 SUCCESS/1 expected skip, Android pairing-tags cancelled и Android aggregate failure. Полный feedback пуст без pagination, source не менялся. GitHub annotation подтверждает maximum execution time15m0s; job144047558723 старт06:05:30, completed06:20:51. Aggregate правильно отказал RESULT cancelled; его failure не является независимым продуктовым падением.
+- По полному логу APK/AndroidTest собраны, первые два tag-сценария завершены с восстановлением исходных bytes и cleanup. В третьем tag deletion/recovery/TLS/API/CLI/Keystore/rights checks прошли до отмены; финальное восстановление третьего сценария не подтверждено. Продуктовый assertion failure не установлен, превышение job budget доказано; причину замедления не подменять утверждением о безусловно исправной среде.
+- До повторного запуска сохранены metadata/jobs/full ZIP logs/SHA-256 всех трёх исходных runs47046491897/47046491900/47046491933 attempt1 и annotations. Сравнение: прежний post-merge pairing-tags46899671638 на том же runtime code SUCCESS за724s, текущий source diff не меняет tag runtime. Evidence — ignored reports/p08-06-usb-actions/pr-integration/attempt1; исходный cancelled/aggregate failure сохранены.
+- Запрошен ровно один адресный same-head recovery android (pairing-tags), ci_rerun подтвердил rerun=true. Исходники/assertions/15m/матрица/aggregate guards прежние. Реальный охват повторных jobs и завершение зависимого Android aggregate будут сверены по IDs/timestamps/logs после результата; повтор всех20 jobs не заявляется. Второй recovery этого head не планируется.
+- Слияние/new Package artifacts не выполняются до полного CI/feedback success. FIX.13 verified/BUG-020 in_progress, все критерии прежние; наблюдение PR153 уже активно, watch/list/link не повторяются. Запись локальная без push, чтобы не прерывать recovery.
+
+### LOG-1063 — 2026-12-03 — PR153 attempt2: initial Android Rust host readiness, FIX.14 начат
+
+- Same-head recovery terminal failure: реально повторены только pairing-tags144058739720 и зависимый Android aggregate144064144462;18 остальных jobs сохранили прежние timestamps несмотря на новые IDs. Metadata/jobs/full attempt2 ZIP logs/annotations/check IDs и SHA-256 сохранены в ignored reports/p08-06-usb-actions/pr-integration/attempt2. Полный feedback пуст без pagination; источник e5ca72e прежний. Второго same-head retry не будет.
+- Это иной отказ, чем исходный15m timeout: первые два tag fixtures прошли с cleanup/restoration. В третьем --tags-deletion initial fixtureReady не получил Android Rust host public.json за прежние25s; до tag assertions не дошёл. Исходные APK/app files SHA-restored и outer emulator cleanup completed. Падение aggregate правильно следует RESULT failure. Точная причина startup неизвестна; существующий лог не содержит PID/маркерного состояния/logcat этой точки, emulator graphics warnings не считаются доказанной причиной.
+- Добавлен BUG-021 in_progress и малый FIX.14: воспроизвести startup на локальном Device; при нехватке данных добавить ограниченную безопасную диагностику, сохранив25s/матрицу/полезные assertions. Продуктовые правки/доказанный root cause не заявляются. Исходные dirty journal/EV сохранены до новых изменений. Device открыт штатно, готовится debug pairing-acceptance APK из текущего кода; исходный app сохраняется штатным runner.
+- FIX.13 verified/BUG-020 in_progress, все98 criterion definitions/states и87 прежних issue rows сохранены; P08/P09/main/tag/Release/new Package artifacts не приняты.
+
+### LOG-1064 — 2026-12-03 — FIX.14: безопасная диагностика и native локальная проверка
+
+- Локально через Device, pinned toolchain и debug pairing-acceptance APK из текущего runtime code пройдены все3 исходных tag suites с неизменённым e5ca72e runner: convergence/names/deletion, общие rights/recovery/restart/reverse и каждая OS-key/transport cleanup, APK/app-file SHA restoration. CI initial Rust-host failure не воспроизведён. Локальный Device lifecycle отличается от CI driver; успех не доказывает причину или исправление исходного отказа.
+- FIX.14 добавляет только failure-only наблюдение после первоначального отказа fixtureReady: initial/restart, PID presence без PID values, marker match без marker value, presence/parseability failed/public/namespace и exit/interrupted states. Общий budget2s, каждому native read до500ms и остатка общего лимита; пропущенные наблюдения явно not_observed. Никаких PIN/key/addresses/raw stdout/stderr/marker values в отчёте. Исключение observer/reporter не маскирует исходную ошибку; late metadata не превращает timeout в success.
+- Predicate ожидания Android Rust host, общий until25s, selector union, native lifecycle/invoke, restoration/finally, оба tag assertion files и Android workflow15m побайтово прежние после нормализации EOL; hashes сохранены. Source/release product code не менялся. Новые unit tests добавлены в обычный host UI check обоих CI platforms. Developer release-workflow описывает смысл и пределы наблюдения, диагностика не становится источником приёмочного success.
+- 7 новых unit tests/35 expect и combined29 tests/358 expect passed; comments565/diff checks passed. Повтор одного instrumented --tags-deletion через Device passed со всеми assertions/cleanup, на success path диагностического вывода нет. Отдельная синтетическая исходная ошибка с настоящими read-only ADB observations проверила отсутствие процесса/файлов, сохранение того же error и230ms elapsed; это проверка диагностики, не воспроизведение CI failure.
+- После всех4 fixtures исходные APK и product tar SHA-256 совпали с baseline; полные app files сверены самим runner. Physical Downloads hashes прежние, nightly/stable отсутствуют, acceptance marker отсутствует. Device штатно Off; собственные fixtures/OS keys/rules очищены. Native raw reports/build logs/paths остаются ignored reports/p08-06-usb-actions/fix14. Постоянные signing keys/USB не менялись.
+- FIX.14 verified в диагностическом scope, BUG-021 in_progress/root cause неизвестен. FIX.13 verified/BUG-020 in_progress; все98 criterion definitions/states и87 прежних issue rows сохранены. Обновляется PR153 новым source head, исходные cancelled/failure attempts не стираются. Новый полный CI/feedback/интеграция/actual Package artifacts ещё не приняты; P08/P09/main/tag/Release прежние.

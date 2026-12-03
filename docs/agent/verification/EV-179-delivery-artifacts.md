@@ -1,5 +1,11 @@
 # EV-179 — Подготовка артефактов поставки P08.06
 
+Текущая точка LOG-1064: исходный PR153 CI/recovery не принят. FIX.14 verified
+локально только как безопасная startup-диагностика; исходный25s Rust-host
+failure не воспроизведён и не объявляется исправленным. Baseline3 suites/
+instrumented deletion/native observer/unit tests/restoration passed, Device
+Off. BUG-021/root cause и BUG-020/actual artifacts открыты; новый head CI впереди.
+
 LOG-1058 / 2026-12-03: FIX.13 продолжен, подготовка коммита/PR в
 feat/p08-06-usb-actions от неизменного origin/nightlyba9b089. Новый CI/
 интеграция/actual artifacts ещё не приняты. Предыдущие результаты ниже.
@@ -505,3 +511,33 @@ machine paths остаются только вне Git/в ignored reports/p08-06
 Следующий шаг: ревью/фиксация подготовленного FIX.13, новый полный head CI и
 интеграция в nightly перед новым Package artifacts. Тексты commit/PR готовы;
 commit/push/PR/merge/main/tag/Release/P09 не выполнены. Active_work null.
+
+## PR153 — LOG-1059
+
+Commit e5ca72e156e00259337c691f71601a008c7725b8, [PR153](https://github.com/Zeyafix/zedone/pull/153)
+в nightly.7 согласованных файлов; wrapper blob прежний, mode100755/LF.
+22 tests/323 expect/comments563/diff/privacy/audit98 definitions/states и
+87 прежних issue rows passed. Title/body/ветки/SHA прочитаны обратно; полный
+начальный feedback пуст, без pagination. Host47046491897, Android47046491900,
+environment47046491933 выполняются; полный успех/интеграция/новый Package
+artifacts ещё не приняты. FIX.13 verified, BUG-020 in_progress, критерии прежние.
+
+## FIX.14 — LOG-1063/1064
+
+PR153 attempt2 реально повторил pairing-tags и зависимый aggregate;
+остальные18 Android jobs сохранили исходные timestamps. Первые2 tag fixtures
+passed/restored, третий --tags-deletion failed initial Android Rust host
+readiness до tag assertions. Full attempt2 logs/metadata/annotations/hash
+сохранены. Same-head retry больше нет, причина старта неизвестна.
+
+Локально original runner3 suites и instrumented deletion через Device passed
+с полной очисткой и SHA restoration. Исходный CI failure не воспроизведён.
+FIX.14 failure-only снимок ограничен2s/500ms per observation, классифицирует
+process/marker/failed/public/namespace без значений/секретов/raw stderr.
+Исходная ошибка сохраняется даже при observer/report failure или late ready.
+25s wait/predicate/selectors/lifecycle/cleanup/tag assertions/workflow15m
+сохранены, product runtime/release code прежний.7 tests/35 expect, combined
+29/358, comments565 и native synthetic read-only observer230ms passed.
+Success path не запускает диагностику; marker/Downloads/APK/product baseline
+после4 fixtures прежний, Device Off. Новый CI/интеграция впереди; FIX.14
+verified в диагностическом scope, BUG-021/root cause остаётся in_progress.

@@ -168,6 +168,57 @@ export async function checkNativeControls(browser) {
     await tap("#target");
     assert.deepEqual(await page.evaluate(() => [window.clicks, window.clickedSettled]), [2, true]);
     assert.equal(touches, 2);
+    await checkTextReplacement(context);
     console.log("Native touch: moving layout, pending refresh, stable hit target and exactly one touch per action passed.");
   } finally { await context.close(); }
+}
+
+async function checkTextReplacement(context) {
+  const page = await context.newPage();
+  try {
+    const source = "# Ёж 😀\n\n**важно** и *курсив*, `код`.\n\nХвост исходного Markdown";
+    const replacement = "**После ошибки**\n\n![Новое](https://markdown.invalid/new.png)";
+    await page.setContent('<textarea id="description" style="width:280px;height:200px"></textarea>');
+    await page.locator("textarea").fill(source);
+    const cdp = await context.newCDPSession(page);
+    let touches = 0, selections = 0, insertions = 0, delayed = true;
+    const adapter = new Proxy(page, { get(target, name) {
+      if (name === "context") return () => ({ newCDPSession: async () => ({ send: async (method, parameters) => {
+        if (method === "Input.dispatchTouchEvent" && parameters.type === "touchStart") touches++;
+        if (method === "Input.dispatchKeyEvent" && parameters.type === "keyDown" && parameters.code === "KeyA") {
+          selections++;
+          await page.evaluate(delayed => {
+            const field = document.querySelector("textarea");
+            if (!field.value.length) return;
+            field.setSelectionRange(0, 10);
+            let frames = 0;
+            function select() {
+              if (++frames < 12) requestAnimationFrame(select);
+              else field.setSelectionRange(0, field.value.length);
+            }
+            if (delayed) requestAnimationFrame(select);
+          }, delayed);
+          return;
+        }
+        if (method === "Input.insertText") insertions++;
+        return cdp.send(method, parameters);
+      } }) });
+      const value = target[name];
+      return typeof value === "function" ? value.bind(target) : value;
+    } });
+    const { fill } = await nativeControls(adapter);
+    await fill("#description", replacement);
+    assert.equal(await page.locator("textarea").inputValue(), replacement,
+      "Text replacement must wait for the whole selection, preserving no old suffix");
+    assert.deepEqual([touches, selections, insertions], [1, 1, 1], "Never retry an edit to repair a partial replacement");
+    await fill("#description", "");
+    assert.equal(await page.locator("textarea").inputValue(), "", "Clearing uses the same selection contract");
+    await fill("#description", source);
+    assert.equal(await page.locator("textarea").inputValue(), source, "An empty field can be filled and the edit reversed");
+    delayed = false;
+    await assert.rejects(fill("#description", replacement), error => error.name === "TimeoutError");
+    assert.equal(await page.locator("textarea").inputValue(), source, "Incomplete selection must fail before changing the text");
+    assert.deepEqual([touches, selections, insertions], [4, 4, 3], "A rejected selection never inserts or retries");
+    console.log("Native input: delayed selection, exact Unicode Markdown replacement, clear/reverse and incomplete-selection refusal passed.");
+  } finally { await page.close(); }
 }

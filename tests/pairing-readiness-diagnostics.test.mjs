@@ -7,7 +7,7 @@ const absent = () => probe("", 1, "cat: fixture: No such file or directory");
 test("readiness diagnostics distinguish process, marker and fixture states without exposing credentials", () => {
   const secret = "synthetic-private-key-pin-and-run-value";
   const state = pairingReadinessState({phase:"initial", elapsedMs:25000, expectedRun:secret, marker:probe(secret), failed:absent(), metadata:probe(JSON.stringify({pin:secret, key:secret, address:secret})), process:probe("123 456\n"), namespace:probe(secret)});
-  expect(state).toEqual({phase:"initial", elapsed_ms:25000, marker:{exit_code:0, interrupted:false, state:"matched"}, failed:{exit_code:1, interrupted:false, state:"missing"}, metadata:{exit_code:0, interrupted:false, state:"json"}, process:{exit_code:0, interrupted:false, state:"running"}, namespace:{exit_code:0, interrupted:false, state:"present"}});
+  expect(state).toEqual({phase:"initial", elapsed_ms:25000, marker:{exit_code:0, interrupted:false, state:"matched"}, failed:{exit_code:1, interrupted:false, state:"missing"}, metadata:{exit_code:0, interrupted:false, state:"json"}, process:{exit_code:0, interrupted:false, state:"running"}, namespace:{exit_code:0, interrupted:false, state:"present"}, startup:{exit_code:null, interrupted:false, state:"not_observed", process_match:null}});
   expect(JSON.stringify(state)).not.toContain(secret);
   expect(JSON.stringify(state)).not.toContain("123");
   const invalid = pairingReadinessState({phase:"restart", elapsedMs:1, expectedRun:"expected", marker:probe(secret), failed:probe(secret), metadata:probe(secret), process:probe("", 1)});
@@ -81,4 +81,31 @@ test("metadata arriving during diagnostics cannot turn the original readiness ti
   catch(error){expect(error).toBe(original);}
   expect(JSON.parse(messages[0][1]).metadata.state).toBe("json");
   expect(JSON.stringify(messages)).not.toContain("synthetic-sensitive-pin");
+});
+
+test("startup stages distinguish the current process from an old launch without reporting process IDs", () => {
+  const classify = (startup, process) => pairingReadinessState({startup, process}).startup;
+  expect(classify(probe('123:host_start'),probe('123\n'))).toEqual({exit_code:0,interrupted:false,state:'host_start',process_match:true});
+  expect(classify(probe('123:load_identity'),probe('456\n')).process_match).toBe(false);
+  expect(classify(probe('123:storage'),probe('',1)).process_match).toBe(false);
+  expect(classify(probe('123:namespace'),probe('',null,'','SIGTERM')).process_match).toBeNull();
+  for (const privateValue of ['synthetic-private-content','123:private-stage','123:host_start\nprivate']) {
+    const state=classify(probe(privateValue),probe('123\n'));
+    expect(state.state).toBe('invalid');
+    expect(JSON.stringify(state)).not.toContain(privateValue);
+    expect(JSON.stringify(state)).not.toContain('123');
+  }
+  expect(classify(absent(),probe('123\n')).state).toBe('missing');
+});
+
+test("the startup probe shares the existing two second diagnostic budget", () => {
+  let time=0;const calls=[];
+  const names=['marker','failed','metadata','process','namespace','startup'];
+  const probes=Object.fromEntries(names.map(name=>[name,timeout=>{calls.push([name,timeout]);time+=350;return absent();}]));
+  const state=observePairingReadiness(probes,()=>time);
+  expect(calls.at(-1)).toEqual(['startup',250]);
+  expect(state.startup.exitCode).toBe(1);
+  time=0;calls.length=0;probes.namespace=timeout=>{calls.push(['namespace',timeout]);time=2000;return absent();};
+  expect(observePairingReadiness(probes,()=>time).startup).toBeUndefined();
+  expect(calls.some(([name])=>name==='startup')).toBe(false);
 });

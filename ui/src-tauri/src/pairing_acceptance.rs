@@ -7,6 +7,12 @@ use zedone_adapters::{
     secrets::{Secret, SecretStore, Slot},
 };
 struct Fixture(#[allow(dead_code)] zedone_adapters::network::SecureListener);
+fn startup_stage(directory: &std::path::Path, stage: &'static str) {
+    let _ = std::fs::write(
+        directory.join("startup.stage"),
+        format!("{}:{stage}", std::process::id()),
+    );
+}
 fn agent_run(base: &std::path::Path) -> Option<String> {
     let run = std::fs::read_to_string(base.join("pairing-agent-run")).ok()?;
     (run.len() == 32 && run.bytes().all(|c| c.is_ascii_hexdigit())).then_some(run)
@@ -122,6 +128,7 @@ pub fn start<R: Runtime>(app: tauri::AppHandle<R>) {
                     .map_err(|_| ())?;
                 return Ok(());
             }
+            startup_stage(&directory, "storage");
             let agent = agent_run(&base).is_some();
             let existed = agent || directory.join("data.sqlite").exists();
             let db = if agent {
@@ -133,6 +140,7 @@ pub fn start<R: Runtime>(app: tauri::AppHandle<R>) {
                         .map_err(|_| ())?,
                 )
             };
+            startup_stage(&directory, "bootstrap");
             if !existed {
                 let admin =
                     Arc::new(zedone_storage::access::PendingAccess::generate().map_err(|_| ())?);
@@ -152,6 +160,7 @@ pub fn start<R: Runtime>(app: tauri::AppHandle<R>) {
                 );
                 std::fs::write(directory.join("admin.key"), &key).map_err(|_| ())?;
             }
+            startup_stage(&directory, "namespace");
             let key = std::fs::read_to_string(directory.join("admin.key")).map_err(|_| ())?;
             let store = Arc::new(
                 crate::secrets::AndroidSecrets::new(&app, namespace(&directory).map_err(|_| ())?)
@@ -165,11 +174,14 @@ pub fn start<R: Runtime>(app: tauri::AppHandle<R>) {
                 },
                 store.clone(),
             ));
+            startup_stage(&directory, "host_start");
             let (listener, pin) = host
                 .start("127.0.0.1:0".parse().map_err(|_| ())?, &key)
                 .await
                 .map_err(|_| ())?;
+            startup_stage(&directory, "listener_shutdown");
             listener.shutdown().await;
+            startup_stage(&directory, "load_identity");
             let identity = zedone_adapters::channel::load_identity(&store)
                 .await
                 .map_err(|_| ())?
@@ -182,6 +194,7 @@ pub fn start<R: Runtime>(app: tauri::AppHandle<R>) {
                     )
                     .with_state(host.clone()),
             );
+            startup_stage(&directory, "listener_start");
             let listener = zedone_adapters::network::SecureListener::start(
                 "127.0.0.1:0".parse().map_err(|_| ())?,
                 Arc::new(identity),
@@ -189,6 +202,7 @@ pub fn start<R: Runtime>(app: tauri::AppHandle<R>) {
             )
             .await
             .map_err(|_| ())?;
+            startup_stage(&directory, "publish");
             let value = serde_json::json!({"address":listener.address,"pin":pin.0});
             std::fs::write(
                 directory.join("public.json"),

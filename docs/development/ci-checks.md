@@ -13,6 +13,31 @@ cancelled run до адресного повтора; успешная PR мат
 и pinned release-source проверены: P08.00 принят в scope EV-170/EV-171.
 Полная поставка/критерий T11 остаются последующими шагами, без нового UI claim.
 
+## Android tags: отдельные бюджеты трёх fixtures — FIX.17
+
+PR161/head9fe6e6a дважды исчерпал15m общего `pairing-tags`: все три
+изолированных child suites и SHA-restorations прошли, но завершение job
+не уложилось в бюджет. Исходные failures сохранены; это не принятый CI.
+FIX.17 заменяет один matrix job тремя обязательными владельцами существующих
+selectors: `pairing-tags-convergence` → `--tags-convergence`,
+`pairing-tags-names` → `--tags-names`, `pairing-tags-deletion` → `--tags-deletion`.
+Каждый сохраняет подготовку production/acceptance APK, свой полный fixture,
+TLS/права/replay/restart/reverse/SHA-restoration/OS-key/rule/outer cleanup.
+
+Сценарии, таймауты240s/25s и15m на job не меняются. `--tags`, полный default
+и служебный dispatcher `pairing-tags` сохраняют совместимость. Guard
+проверяет точное объединение трёх CI selectors с прежним `--tags`, полный
+порядок подготовки и отказ/сигнал каждого шага. Итоговый Android gate требует
+все20 suites; при полной применимости ожидается39 outcomes (22 Android,
+14 host,3 Windows environment), четыре required gates прежние. Подготовка
+трёх jobs повторяется, поэтому уменьшение общих runner-минут не обещается.
+Фактическое время/новый полный CI и интеграция проверяются отдельно;
+[EV-186](../agent/verification/EV-186-android-tag-ci-slices.md).
+LOG-1123: FIX.17 принят PR162/head581920e → nightlyea5d5e3 после всех39
+SUCCESS/required4; три actual tags jobs со всей restoration/cleanup завершены
+в прежних15m. GAP-048 resolved в scope объединённого job; исходные отказы
+сохранены, будущая длительность и экономия runner-минут не гарантируются.
+
 ## Источник PR main — P08.00.2.1
 
 Отдельный [trusted metadata workflow](../../.github/workflows/release-source.yml)
@@ -31,9 +56,10 @@ gates и их матрицы сохраняются. Исходный PR сам�
 описаны в [процессе разработки и выпуска](release-workflow.md).
 Новые события не ограничиваются paths; три routing jobs выбирают прежние
 полные матрицы, четыре итоговых checks завершаются и при ожидаемом пропуске.
-При всех затронутых областях ожидается 37 jobs: прежние 32, отдельная
-Windows environment suite/gate и три routing jobs. GitHub CI этого среза
-ещё не принят. Ниже сохранена история исходных матриц и измерений.
+До FIX.17 при всех затронутых областях ожидалось 37 jobs: прежние 32,
+отдельная Windows environment suite/gate и три routing jobs. Текущий состав
+после разделения tags описан выше. Ниже сохранена история исходных матриц
+и измерений.
 
 ## Linux shell: основные UI и conflicts/pairing отдельно — FIX.08
 
@@ -49,7 +75,7 @@ Linux теперь использует прежние режимы Windows: `sh
 strict aggregate требует успеха всей матрицы. Существующий shell-conflicts
 namespace получает read-only seed от shell; cache keys/owners/writer policy
 прежние. Подготовка двух jobs повторяется, экономия runner-minutes не обещается.
-Текущая ожидаемая матрица32: пять Linux, шесть Windows, восемнадцать Android,
+Исходная матрица FIX.08 содержала32: пять Linux, шесть Windows, восемнадцать Android,
 три strict aggregates. Routing guard проверяет union режимов, ошибки/сигналы
 каждого шага, точные команды обеих ОС и aggregate. Оба раздельных Linux UI jobs
 и полный CI32 SUCCESS на671180a, PR129 интегрированa41e762; wall/runner-minutes

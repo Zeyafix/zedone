@@ -1,7 +1,76 @@
 # EV-185: доставка исходной локальной сессии
 
 Дата: 2026-12-04. Шаг P08.07.2.2.1; ADR-0095, T11/A08, GAP-060.
-Статус: verified локально на Windows/native Android; новый CI/интеграция ожидаются.
+Статус: verified локально на source9fe6e6a; FIX.17 принят, идёт обновление базы PR161 и новый полный CI. Приёмки порта пока нет.
+
+LOG-1124: в feature подготовлен обычный merge nightlyea5d5e3;
+все4 source files порта и guide совпадают с9fe6e6a blobs, CI source —
+с принятой базой. Три doc conflicts разрешены с сохранением полного result
+tail/истории и5 checkpoint bytes; Android guards/comments569/diff passed.
+Merge commit/push и новый полный CI39 ещё впереди; Rust/Device/package
+не повторялись, старый9fe6e6a не перезапускается. Приёмки порта пока нет.
+
+LOG-1123: CI prerequisite FIX.17 принят PR162/nightlyea5d5e3 после
+actual39 SUCCESS/required4/пустого feedback, GAP-048 resolved в scope
+общего job бюджета. PR161 должен получить эту базу обычным merge и пройти
+новый полный CI; исходный session source сохраняется без изменений.
+Прежние локальные Windows450/native Android453 — доказательства source9fe6e6a,
+не новый прогон объединённой ревизии. Интеграция порта пока не принята.
+
+LOG-1121: отдельный CI repair опубликован в
+[PR162](https://github.com/Zeyafix/zedone/pull/162)/head581920e → nightly.
+Его actual CI39/required4 ещё выполняется; source session-порта в него не
+входит. PR161/head9fe6e6a остаётся blocked, watch161 off, новых retry нет.
+После интеграции fix — merge базы в161 и новый полный CI.
+
+LOG-1119: единственный recovery tags144967875779 снова cancelled по15m,
+три suites/restorations/OS-key/rule cleanup passed; outer probe cleanup не
+подтверждён до отмены. Full CI34 SUCCESS/1 expected skip/2 failure outcomes,
+pending0; PR161 не принят, новых same-head reruns нет. Оба полных archives/
+metadata/jobs/annotations/CRC/SHA сохранены. FIX.17/EV-186 начат отдельной
+веткой от nightlyc09cba6 без source session-порта; после его интеграции нужен
+merge базы в PR161 и новый полный CI. Локальная верификация ниже относится
+к исходному source9fe6e6a, не к CI repair ветке.
+
+LOG-1118: fresh PR161/head9fe6e6a readback34 SUCCESS/1 expected skip/
+1 pending/0 failed, required Linux/Windows/environment3 SUCCESS. Pending tags
+recovery и итоговый Android gate ещё не приняты. Host/environment attempt1
+completed/success, полные metadata/jobs/ZIP/CRC/SHA сохранены, native Windows
+gate RESULT=success подтверждён. Feedback пуст/behind0/mergeable; ждём CI.
+
+LOG-1117: fresh PR161/head9fe6e6a readback32 SUCCESS/1 expected skip/
+2 pending/0 failed. Required Linux aggregate и environment Windows SUCCESS,
+native Linux gate ROUTING/RESULT=success подтверждён. Pending tags recovery
+и Windows product-build; итоговые Android/Windows gates ещё не приняты.
+Feedback пуст/behind0/mergeable, новых повторов нет; ждём полный CI.
+
+LOG-1116: fresh PR161/head9fe6e6a readback28 SUCCESS/1 expected skip/
+5 pending/0 failed. Required environment Windows SUCCESS; tags recovery
+и4 host suites ещё pending, итоговые platform gates не приняты. Feedback
+пуст/behind0/mergeable, source прежний; новых повторов нет. Ждём полный CI.
+
+LOG-1115: initial Android47308755284 attempt1 cancelled по tags15m0s
+на финализации. Все3 tag child suites/три SHA-restorations/OS-key/rule/outer
+probe cleanup прошли; job cancelled, strict android gate корректно failed.
+Остальные18 Android jobs SUCCESS. Полные metadata/jobs/annotations/ZIP430/
+CRC/SHA сохранены до повтора. Один адресный native tags recovery принят на
+том же9fe6e6a, accepted1/limit1; штатный зависимый gate ожидается. Source/
+assertions/15m прежние; GAP-048 open, причина длительности не устранена.
+Host CI ещё pending, full CI/merge не принят; следующего same-head повтора
+нет. Ждём полный CI/feedback перед интеграцией и .2.2.2. Ниже история.
+
+LOG-1114: fresh PR161/head9fe6e6a readback13 SUCCESS/1 expected skip/
+20 pending/0 failed. Required environment Windows SUCCESS; полный CI/
+остальные gates ещё не приняты. Feedback пуст/behind0/mergeable, source
+прежний; новых повторов нет. Ждём полный CI перед merge и .2.2.2.
+
+LOG-1113: [PR161](https://github.com/Zeyafix/zedone/pull/161),
+head9fe6e6a9b81db7f0270e9af34baa2d7a9bce9854 → nightly.9 файлов,
+749 additions/13 deletions; staged equality/privacy/audit/noreply/diff passed.
+Readback title/body/head/base совпал, behind0/mergeable, полный feedback пуст.
+Первый CI readback4 success/30 pending/failed0, полный CI/required4 ещё
+не принят. После успеха интегрировать .2.2.1, затем .2.2.2; feature сохранить.
+Ниже локальные доказательства и исходная карточка.
 
 ```yaml
 step: P08.07.2.2.1

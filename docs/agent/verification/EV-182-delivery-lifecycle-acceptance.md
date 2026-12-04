@@ -1,5 +1,19 @@
 # EV-182 — Приёмка жизненного цикла поставляемого Windows-комплекта
 
+Итог LOG-1099: [PR158](https://github.com/Zeyafix/zedone/pull/158) принят в
+nightlya3f9d88, checked head574f6a0/treed0fe1b81 равны.
+Полный docs CI11:7 SUCCESS/4 expected skips, required4 SUCCESS, полный
+feedback пуст; metadata/jobs/полные ZIP logs/CRC/hashes сохранены. Текущая
+feature удалена local/origin, local nightly=origin/nightly; checkpoints
+сохранены побайтно при switch. A11/A27/A37 passed, GAP-060/061/BUG-021
+прежние, следующий P08.07.1; полный P08/P09/Release не принят. Ниже история.
+
+Текущая публикация LOG-1098: [PR158](https://github.com/Zeyafix/zedone/pull/158),
+head574f6a079dab35524892ed9fde4f93feab07268c → nightly. Полный исходный
+scope8 docs принят локальным аудитом; title/body/head/base/feedback readback
+совпал. Применимый CI pending; merge/удаление ветки разрешены только после
+полного успеха. Runtime/criteria/GAP-060/061/BUG-021 прежние. Ниже история.
+
 Текущий срез LOG-1097: разработчик поручил PR в nightly, затем merge и
 удаление ветки при успешном полном применимом CI/feedback. Scope только
 документы; исходные packaged evidence и GAP-060/061 прежние. Проверки
@@ -143,3 +157,13 @@ Device parser/ref-frame refusals. После исправления локаль
 actual archives/manifests и13 evidence hashes; подтверждение двух signing
 restores прочитано из сохранённого отчёта, новый decrypt не выполнялся.
 Полный diff не содержит новой продуктовой реализации.
+
+## Интеграция записей — LOG-1099
+
+PR158 с документацией интегрирован после полного применимого CI и пустого
+feedback на точном head. Проверены равное дерево merge/head, оба родителей,
+чистая исходная feature и побайтная сохранность двух последующих checkpoint
+файлов. По поручению разработчика текущая ветка удалена local/origin,
+рабочая ветка nightly совпадает с origin/nightly. Это завершение публикации
+записей; runtime/GAP-060/061/BUG-021/P08/P09 и прежние результаты не расширены.
+Итоговые checkpoints локальны после merge; новый PR для них не создаётся.

@@ -53,6 +53,16 @@ pub struct PendingAccess {
 }
 
 impl PendingAccess {
+    pub(crate) fn restore(subject: String, key: [u8; 32]) -> StorageResult<Self> {
+        if !crate::columns::valid_id(&subject) {
+            return Err(error(ErrorCode::InvalidRequest));
+        }
+        Ok(Self {
+            subject,
+            key: AccessKey(key),
+        })
+    }
+
     pub fn generate() -> StorageResult<Self> {
         let mut id = [0; 16];
         getrandom::fill(&mut id).map_err(|_| StorageError::Unavailable)?;

@@ -22,7 +22,7 @@ use zedone_core::{
 mod files;
 #[cfg(test)]
 mod tests;
-const GLOBAL: &[u8] = b"\0zedone/internal/daily-backups/global/v1";
+pub(crate) const GLOBAL: &[u8] = b"\0zedone/internal/daily-backups/global/v1";
 const PREFIX: &str = "\0zedone/internal/daily-backups/space/v1/";
 const REQUEST: &[u8] = b"daily-backups.v1";
 const LIMITS: SnapshotLimits = SnapshotLimits {

@@ -8,7 +8,7 @@ use zedone_core::{
     wire::CommandRequest,
 };
 
-const KEY: &[u8] = b"\0zedone/internal/update-checks/v1";
+pub(crate) const KEY: &[u8] = b"\0zedone/internal/update-checks/v1";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

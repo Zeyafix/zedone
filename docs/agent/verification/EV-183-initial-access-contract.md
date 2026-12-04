@@ -1,8 +1,21 @@
 # EV-183: контракт первоначальной настройки доступа
 
 Дата: 2026-12-04. Шаг P08.07.1; GAP-060, T11/A08.
-Статус: P08.07.1 verified локально; контракт и документация проверены.
+Статус: P08.07.1 done; контракт интегрирован в nightlye8814e6.
 Продуктовая реализация и runtime-проверки не выполнены.
+
+LOG-1104: PR159/head0c487bd интегрирован с equal tree4ea3ed78 после
+полного docs CI11:7 SUCCESS/4 expected skips/required4 SUCCESS и пустого
+feedback без pagination. Все3 workflows attempt1 SUCCESS, полные logs и
+metadata сохранены/проверены. Feature local/origin сохранена, watch выключен.
+Далее P08.07.2.1 в отдельной ветке от merge SHA; прежние ограничения ниже.
+
+Текущая точка LOG-1103: [PR159](https://github.com/Zeyafix/zedone/pull/159),
+head0c487bd100564557b6d945342d504aa6e51b36ef, base nightly. Семь docs,
+392 additions/10 deletions; staged privacy/scope/noreply/diff checks passed.
+Readback title/body/head/base совпал, behind0/mergeable, feedback пуст.
+Начальные3 routing checks pending; полный применимый CI/интеграция ещё
+не приняты. После успеха продолжить .2.1; feature сохранить. Checkpoint локален.
 
 Продолжение LOG-1102: разработчик поручил продолжить; подготовка commit/PR
 в nightly после проверки полного docs scope. Новый CI/feedback/интеграция

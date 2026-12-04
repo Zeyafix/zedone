@@ -17,7 +17,7 @@ use zedone_core::{
 };
 
 mod migration;
-const KEY: &[u8] = b"\0zedone/internal/backup-location/v1";
+pub(crate) const KEY: &[u8] = b"\0zedone/internal/backup-location/v1";
 const CAP: &str = "\0zedone/internal/backup-folder/v1/";
 const RECOVERY_HOLD: &[u8] = b"\0zedone/internal/backup-recovery-hold/v1";
 const LIMITS: SnapshotLimits = SnapshotLimits {

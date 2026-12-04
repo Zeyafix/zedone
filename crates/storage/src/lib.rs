@@ -9,6 +9,7 @@ mod columns;
 pub mod daily_backup;
 mod document;
 pub mod emergency;
+mod initial_access;
 pub mod installation_cleanup;
 mod invitations;
 pub mod migration_backup;

@@ -1,7 +1,46 @@
 # EV-185: доставка исходной локальной сессии
 
 Дата: 2026-12-04. Шаг P08.07.2.2.1; ADR-0095, T11/A08, GAP-060.
-Статус: verified локально на source9fe6e6a; FIX.17 принят, идёт обновление базы PR161 и новый полный CI. Приёмки порта пока нет.
+Статус: done в scope порта P08.07.2.2.1; PR161/head6f06de1 принят nightlyc7f883f/equal tree после полного CI39/required4 и пустого feedback. GAP-059/FIX.18 открыт отдельно; общий first-run setup не принят.
+
+LOG-1128: current CI38 SUCCESS/1 expected skip/4 required SUCCESS,
+один адресный shell recovery exact Markdown UI/API edit/reverse/cleanup
+passed;20 прочих Android execution timestamps/steps прежние. Metadata и
+полные3 ZIP/CRC/SHA сохранены, первый реальный failure не удалён. PR161
+merged в nightlyc7f883f85ee53c4fea8affd568c69d9a507ca0fd с tree08e88385,
+равным checked6f06de1; feature сохранена, watch off, final body/readback
+совпали. Windows450/native Android453 ниже остаются исходными локальными
+проверками тех же runtime/guide blobs; новая source acceptance дополнена
+полным CI. Controlled IME mechanism воспроизведён отдельно (EV-187),
+actual CI composition/safe fix ещё неизвестны; GAP-059/FIX.18 не закрыты.
+Поставка порта независима от helper и не выдаёт setup controller/API/UI.
+Далее приоритетный FIX.18, затем journal .2.2.2; GAP-060/T11/P08/P09 прежние.
+
+LOG-1127/EV-187: replacement Android47341641462/attempt1 завершился
+реальным shell failure exact-value wait Markdown: новый текст со старым
+хвостом после уже установленного selection guard, cleanup passed. Полные
+metadata22 jobs/annotations/ZIP470/CRC/SHA и feedback snapshot сохранены.
+GAP-059 вновь in_progress, отдельный FIX.18 начат для причинного разбора;
+один shell recovery accepted1/limit1 на том же6f06de1 pending. Успех повтора
+не закроет причину; merge161/journal .2.2.2 отложены. Source/body прежние,
+FIX.17/GAP-048 приняты, все3 tags SUCCESS; новый watch/link не создавался.
+
+LOG-1126: три aggregate failures относятся к ранним cancelled synchronize
+runs, их native logs подтвердили ROUTING/RESULT=cancelled. Replacement
+Android47341641462/host47341641742 queued, env47341641570 success; все на
+source6f06de1/attempt1. Нового runtime failure не доказано, retries/source/
+body не менялись. Ждём полный replacement CI39/required4 перед интеграцией.
+
+LOG-1125: PR161/head6f06de1b70f3583e5267c2099aaf1fd1dcf5d747,
+обычный merge9fe6e6a+nightlyea5d5e3/tree08e88385. Runtime/guide порта
+прежних blobs; CI source принятый. Полный audit10-file PR scope/98/92/
+историй/privacy/noreply passed; push обычный, body/readback совпал,
+behind0/mergeable, feedback пуст. Ранние synchronize runs cancelled после
+обновления body; их metadata/jobs/полные ZIP/CRC/SHA сохранены. Replacement
+Android47341641462/host47341641742/env47341641570 ещё выполняется;
+старые cancelled aggregate failures не выданы за успех. Full CI39/required4
+и интеграция порта ещё не приняты; ручных reruns нет. Исходные Windows450/
+native Android453 ниже — прежние source-specific проверки, не новый прогон.
 
 LOG-1124: в feature подготовлен обычный merge nightlyea5d5e3;
 все4 source files порта и guide совпадают с9fe6e6a blobs, CI source —

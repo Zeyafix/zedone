@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { nativeControls } from "./check-ui-android-scenarios.mjs";
 import { observeShellReads, observeShellReadLifecycle, withShellFailureDiagnostics } from "./check-ui-diagnostics.mjs";
+import { checkNativeInputDiagnostics } from "./check-ui-native-input.mjs";
 
 async function checkReadLifecycle(secret) {
   const listeners = new Map();
@@ -169,6 +170,7 @@ export async function checkNativeControls(browser) {
     assert.deepEqual(await page.evaluate(() => [window.clicks, window.clickedSettled]), [2, true]);
     assert.equal(touches, 2);
     await checkTextReplacement(context);
+    await checkNativeInputDiagnostics(context);
     console.log("Native touch: moving layout, pending refresh, stable hit target and exactly one touch per action passed.");
   } finally { await context.close(); }
 }
@@ -206,7 +208,8 @@ async function checkTextReplacement(context) {
       const value = target[name];
       return typeof value === "function" ? value.bind(target) : value;
     } });
-    const { fill } = await nativeControls(adapter);
+    const reports = [];
+    const { fill } = await nativeControls(adapter, (...args) => reports.push(args));
     await fill("#description", replacement);
     assert.equal(await page.locator("textarea").inputValue(), replacement,
       "Text replacement must wait for the whole selection, preserving no old suffix");
@@ -219,6 +222,10 @@ async function checkTextReplacement(context) {
     await assert.rejects(fill("#description", replacement), error => error.name === "TimeoutError");
     assert.equal(await page.locator("textarea").inputValue(), source, "Incomplete selection must fail before changing the text");
     assert.deepEqual([touches, selections, insertions], [4, 4, 3], "A rejected selection never inserts or retries");
+    assert.equal(reports.length, 1);
+    const state = JSON.parse(reports[0][1]);
+    assert.equal(state.phases.some(item => item.phase === "selected" || item.phase === "inserted"), false);
+    assert.equal(state.current.length, source.length);
     console.log("Native input: delayed selection, exact Unicode Markdown replacement, clear/reverse and incomplete-selection refusal passed.");
   } finally { await page.close(); }
 }

@@ -1,0 +1,196 @@
+# EV-187 — повтор Android Markdown fill после FIX.16
+
+Дата: 2026-12-04. Шаг FIX.18; GAP-059, T08/T16/A41.
+Статус: диагностический срез проверен локально; actual CI composition, безопасное исправление и новый native CI ещё не доказаны. GAP-059/FIX.18 остаются in_progress.
+
+## Новое свидетельство — LOG-1128
+
+Единственный адресный recovery Android47341641462/attempt2 прошёл:
+native Markdown exact UI/API text, обратная операция и cleanup подтверждены.
+Полный PR CI39:38 SUCCESS/1 expected environment skip,4 required SUCCESS;
+feedback пуст. В attempt2 GitHub переиздал все job IDs, но20 execution/step
+timestamps неизменны: реально повторены только shell и зависимый gate.
+Полные metadata/ZIP30+121+15 entries/CRC/SHA сохранены до интеграции.
+
+Chrome158.0.8127.107/Node24.22.1/Windows: plain helper exact green; активная
+CDP IME composition исходного диапазона0..10 перед Ctrl+A оставляет DOM
+selection0..63, однако единственный insertText коммитит только композицию.
+Получена точная строка replacement+source.slice(10), тот же `*важно**` хвост;
+старый10000ms assertion red. Native composition events сохранены, исходный
+текст в эксперименте синтетический. Это причинный эксперимент механизма
+helper; наличие композиции в исходном Linux WebView не было записано и
+не доказано совпадением симптома.
+
+ArrowRight/End/Escape/ArrowLeft/Tab не решили замену; отмена композиции
+пустым текстом или удаление дали итоговую exact строку ценой промежуточного
+изменения исходного текста. Такие варианты не приняты как безопасный fix.
+Продуктовый код/helper не менялись; автоматический повтор ввода и DOM
+value assignment не добавлены. Все traces/сравнительные assertions/SHA
+остались в ignored reports; нового Device/native UI прогона не было.
+
+После этого ограниченного разбора принят независимый port PR161/head6f06de1
+в nightlyc7f883f с равным checked tree08e88385, full CI/пустым feedback.
+Feature сохранена, watch161 off. Это не приёмка FIX.18/закрытие GAP-059.
+Следующая реализация FIX.18 — отдельной веткой от новой nightly после
+сохранения checkpoints; затем возврат к journal .2.2.2.
+
+## Рабочая карточка
+
+- Цель: установить причину повторного неполного замещения текста после
+  принятого FIX.16, проверить минимальное причинное исправление отдельно
+  от доставки исходной сессии P08.07.2.2.1.
+- Источник: PR161/head6f06de1b70f3583e5267c2099aaf1fd1dcf5d747,
+  Android47341641462/attempt1, shell145071076113/gate145084925817.
+  Принятая база nightlyea5d5e3; три helper/scenario файла имеют те же blobs
+  в базе и feature. Runtime порта сессии не изменял их.
+- Scope: диагностика native fill, воспроизводящий эксперимент, минимальный
+  подтверждённый fix и регрессия; самостоятельная ветка от nightly при
+  реализации. Продуктовый код меняется только при доказанном дефекте.
+- Проверки: полный исходный CI, один адресный recovery того же head,
+  причинный red→green, нужные host/native проверки, полный новый CI.
+  Локальный native UI — только Device/agent-device.
+- Обратимость/отказы: точная замена, очистка, обратная замена и отказ до
+  записи при неготовом поле; синтетические данные и окружение очищаются.
+  Assertions, общий10000ms и workflow15m не ослабляются; повторная вставка
+  для исправления уже неверного значения не считается решением.
+- Связь с поставкой: PR161 был отложен до разбора GAP-059. LOG-1128: после
+  независимого воспроизведения механизма/полного CI порт принят отдельно;
+  GAP-059/FIX.18 остаются открыты, source helper в PR161 не менялся.
+
+## Исходный результат — LOG-1127
+
+PR161 завершил39 checks:36 SUCCESS,1 expected environment skip,2 failure.
+Android20 SUCCESS, shell и строгий aggregate failure; host14 SUCCESS,
+environment2 SUCCESS/1 skip. Required Android gate отклонил реальный отказ
+shell; ранние cancelled synchronize runs относятся к другому событию.
+Полный feedback пуст, behind0/mergeable; merge не выполнялся.
+
+Shell прошёл startup/keystore/lifecycle, shell, cards/editor/domain/moves,
+tags/search/trash/history/cleanup/accessibility и дошёл до Markdown edit.
+Вызов check-ui-markdown.mjs:101 через fill в
+check-ui-android-scenarios.mjs:70 не получил точное значение; оставшиеся
+9051ms общего10000ms истекли. Состояние configured/complete/idle,
+card-description в фокусе, pageErrors/alerts пусты, статус «Сохранено».
+Новый Markdown появился перед старым хвостом начиная с `*важно**`;
+смешанная строка попала в сохранённое описание. Probe cleanup completed.
+Продуктовый дефект и точный timing этого ввода пока не доказаны.
+
+После Ctrl+A helper уже ждёт фокус, доступность и selection0..value.length
+перед единственным Input.insertText, затем точное итоговое значение.
+Host-регрессия FIX.16 моделирует partial selection, затем полное выделение;
+она не объясняет повторный native failure после принятого guard. Прежние
+red→green/успешные CI FIX.16 сохраняются как исторические доказательства
+своего scope, а GAP-059 вновь in_progress. FIX.16 done не переписан;
+дальнейшее расследование выделено в FIX.18.
+
+Metadata,22 jobs, annotations, полный ZIP470 entries/CRC и SHA-256 сохранены
+до повтора в ignored docs/reports/p08-07-session/pr161-6f06de1-shell-attempt1.
+Fresh PR snapshot также сохранён. Native ci_rerun принял ровно один
+адресный recovery android(shell) на том же6f06de1, accepted1/limit1;
+результат и штатный зависимый gate ещё не получены. Успешный повтор сам по
+себе не закрывает причину. Source/body/budgets/assertions не менялись.
+
+## Ограничения и передача
+
+Новых локальных host/native тестов, Device/установки APK, commit/push нет.
+Пять правил проекта проверены в доступном scope: cleanup подтверждён;
+общий API не обходился; журнал/очередь/EV актуализированы; новый Android
+Markdown отказ сохранён и паритет по нему не принят; точные assertions и
+единый источник данных сохранены. Завершение FIX.18/порта не заявляется.
+GAP-048/FIX.17 остаются принятыми: три split tags jobs SUCCESS;
+GAP-060/T11/P08.06.3/GAP-061/BUG-021/P08/P09 прежние.
+
+Далее продолжить причинное расследование FIX.18: сохранить actual native
+composition/commit состояние без текста/секретов, выбрать подтверждённый
+способ завершения композиции с сохранением исходного текста, проверить
+red→green/refusal/reverse/host/native CI. Перед отдельной веткой сохранить
+dirty checkpoints; новых same-head retries нет. Watch161 после merge off.
+
+## Продолжение FIX.18 — диагностический срез
+
+База nightlyc7f883f85ee53c4fea8affd568c69d9a507ca0fd; отдельная ветка
+fix/gap-059-native-input-evidence. Пять исходных dirty checkpoints и binary
+patch сохранены побайтно до переключения; дерево исходной feature равно
+базе, runtime сессии отдельно не переносится.
+
+Выбран ограниченный срез: bounded metadata фокуса/selection/IME событий
+вокруг одного native fill, воспроизводящая host-регрессия активной
+композиции и проверки отсутствия текста/секретов в диагностике. Диагностика
+не меняет ввод и не подменяет original error. Предыдущая неизвестная
+композиция помечается unknown, а не выдаётся за отсутствие IME.
+
+Продуктовый код, retry, DOM value assignment, принудительная отмена
+композиции, assertions/10000ms/15m вне scope. Причинное исправление и
+закрытие GAP-059 требуют actual native evidence, а не сходства симптома.
+Проверки: host delayed selection/exact/clear/reverse/refusal плюс real CDP
+composition red, bounded/secret-safe trace, original error и listener
+cleanup. Device используется для локального native ввода, read-only
+подключение разрешено только для метаданных. Новый CI пока не выполнен.
+
+## Результат диагностического среза — LOG-1129
+
+В nativeControls.fill подключён временный read-only observer. Он записывает
+фокус/подмену элемента, длину/selection, относительное время и события
+composition/beforeinput/input/select/focus; сохраняет последние40 событий,
+счётчик отброшенных и не более12 снимков фаз. Текст, ID/имена/selector,
+event.data, URL и ключи отсутствуют; названия фаз/inputType ограничены.
+Установка/снимки фаз делят1s протокольной работы, итоговый снимок/cleanup
+имеют ещё по1s. Поздний observer удаляется после установки; ошибка сбора
+или печати не подменяет исходную. На успешном вводе отчёт не печатается.
+
+Composition unknown означает отсутствие наблюдавшегося события, а не
+отсутствие native IME. Проверка реально начатой до подключения композиции
+подтверждает unknown. Последующие события сохраняют isTrusted отдельно:
+Chromium после CDP insertText отправляет compositionend с false. Первый
+локальный диагностический assertion ошибочно ожидал trusted завершение и
+отказал; итоговая модель хранит фактический признак и не объявляет события
+авторитетным состоянием ОС. Исходные logs сохранены privately.
+
+Локальные проверки:
+
+- Финальные Chrome158.0.8127.107 и Opera158.0.8127.37: delayed selection,
+  exact Unicode/Markdown replacement, clear/reverse, неполное выделение
+  с отказом до вставки; bounded/secret-free metadata, независимые поля,
+  подмена элемента, original error, reporter failure, unavailable/hung/late
+  observer и cleanup passed. Настоящая CDP IME composition0..10 дала ровно
+  одну вставку после selection0..63 и replacement+source.slice(10).
+  Прежний exact-value assertion корректно отказал за общий10000ms; тест
+  проверяет этот ожидаемый отказ и полную metadata. Это не green fix.
+- Полный закреплённый `bun run ui:check --main` exit0: TypeScript/Vite,
+  Bun suites, shell Rust/fmt/clippy, desktop lifecycle, все три browser
+  slices, maintenance и шесть cleanup combinations passed с итоговыми
+  исходниками диагностики. Целевые две installed browser проверки выше
+  не выдаются за полный UI-набор Opera. Source comments571/diff passed.
+- Android13/AOSP/Device: Unicode ввод в несохранённый диалог создания
+  пространства точен по read-only WebView101 проверке; metadata input/
+  selectionchange и неизвестная композиция записаны без текста. Native
+  fill helper через CDP локально не запускался. Очистка/обратный ввод не
+  приняты: Device отклонил empty stdin, затем устаревший ref без dispatch.
+  После свежего snapshot диалог отменён через Device, пространство не
+  создано; observer/forward удалены, собственный Device выключен. Это
+  частичная проверка метаданных, не полная Android Markdown приёмка.
+
+Наблюдение добавляет протокольные чтения и может менять timing. Отсутствие
+повтора не доказывает исправление. Продуктовые Rust/UI/API/SQLite и workflows
+не менялись, повторов вставки/CI нет; assertions/10000ms/15m прежние.
+Новый exact-head host/Linux/native Android CI, commit/push/PR/интеграция
+не выполнялись. FIX.18/GAP-059 остаются in_progress; P08.07.2.2.2 planned.
+
+Пять правил: обратные действия/refusal проверены host, несохранённый
+Android draft отменён; общий API человека/агента не менялся; docs обновлены;
+Android parity частична и явно ограничена выше; источник данных прежний.
+Все98 criterion definitions/states и92 issue IDs/states сохранены, evidence
+T08/T16/A41/GAP-059 дополнен; исходная история/пять checkpoints сохранены.
+Далее проверить диагностический срез новым native CI и при повторе связать
+фактические selection/composition/beforeinput с причиной; только затем
+выбирать безопасный fix. По успешному повтору GAP не закрывать.
+
+## Подготовка нового native CI — LOG-1130
+
+По поручению продолжить проверен состав10 файлов и происхождение связанных
+checkpoint записей. Свежая nightlyc7f883f равна базе ветки; PR этой ветки нет.
+Все4 source SHA совпали с финальными локальными проверками LOG-1129,
+дополнительных runtime/Device проверок не заявляется. Десять исходных файлов
+сохранены отдельно до публикации, noreply/ignored tracked guards passed.
+Готовится самостоятельный диагностический commit/PR в nightly; новый CI,
+feedback/интеграция ещё впереди. Safe fix не выбран, GAP-059 открыт.

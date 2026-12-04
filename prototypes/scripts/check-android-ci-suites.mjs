@@ -39,7 +39,7 @@ const full = [
   ["../../scripts/build-ui-android.mjs", "x86_64", "--pairing-acceptance"],
   ["../../scripts/check-pairing-app.mjs"],
 ];
-const pairedSelectors = [['agent','--agent'], ['tags','--tags'], ['fields','--fields-card'], ['fields-space','--fields-space'], ['fields-column','--fields-column'], ['history','--history'], ['placements','--placements'], ['container-deletion','--container-deletion'], ['positions','--positions'], ['positions-cross','--positions-cross'], ['positions-same','--positions-same']];
+const pairedSelectors = [['agent','--agent'], ['tags','--tags'], ['tags-convergence','--tags-convergence'], ['tags-names','--tags-names'], ['tags-deletion','--tags-deletion'], ['fields','--fields-card'], ['fields-space','--fields-space'], ['fields-column','--fields-column'], ['history','--history'], ['placements','--placements'], ['container-deletion','--container-deletion'], ['positions','--positions'], ['positions-cross','--positions-cross'], ['positions-same','--positions-same']];
 for (const [args, expected] of [
   [[], full],
   [["native"], [full[0], full[2]]],
@@ -54,14 +54,21 @@ for (const [args, expected] of [
 ]) {
   assert.deepEqual(dispatch(args), { calls: expected, exit: undefined });
 }
-for (const args of [["unknown"], ["product-native", "extra"], ["product-arm64", "extra"], ["shell", "extra"], ["pairing", "extra"]]) {
+for (const args of [["unknown"], ["pairing-tags-unknown"], ["product-native", "extra"], ["product-arm64", "extra"], ["shell", "extra"], ["pairing", "extra"]]) {
   assert.throws(() => dispatch(args), /Unknown Android suite/);
 }
 const workflow = Bun.YAML.parse(await Bun.file(`${import.meta.dir}/../../.github/workflows/android-environment.yml`).text());
 const jobs = workflow.jobs["android-checks"];
-const suites = ["product-native", "product-x86_64", "product-arm64", "prototype-native", "prototype-ui", "prototype-arm64", "shell", "pairing-agent", "pairing-tags", "pairing-fields", "pairing-fields-space", "pairing-fields-column", "pairing-history", "pairing-placements", "pairing-container-deletion", "pairing-positions-cross", "pairing-positions-same", "shell-arm64"];
-const pairedSuites = ["pairing-agent", "pairing-tags", "pairing-fields", "pairing-fields-space", "pairing-fields-column", "pairing-history", "pairing-placements", "pairing-container-deletion", "pairing-positions-cross", "pairing-positions-same"];
+const suites = ["product-native", "product-x86_64", "product-arm64", "prototype-native", "prototype-ui", "prototype-arm64", "shell", "pairing-agent", "pairing-tags-convergence", "pairing-tags-names", "pairing-tags-deletion", "pairing-fields", "pairing-fields-space", "pairing-fields-column", "pairing-history", "pairing-placements", "pairing-container-deletion", "pairing-positions-cross", "pairing-positions-same", "shell-arm64"];
+const pairedSuites = ["pairing-agent", "pairing-tags-convergence", "pairing-tags-names", "pairing-tags-deletion", "pairing-fields", "pairing-fields-space", "pairing-fields-column", "pairing-history", "pairing-placements", "pairing-container-deletion", "pairing-positions-cross", "pairing-positions-same"];
 assert.deepEqual(jobs.strategy.matrix.suite, suites);
+const tagSlices = [
+  ["pairing-tags-convergence", "--tags-convergence"],
+  ["pairing-tags-names", "--tags-names"],
+  ["pairing-tags-deletion", "--tags-deletion"],
+];
+assert.deepEqual(jobs.strategy.matrix.suite.filter(suite => suite.startsWith("pairing-tags")),
+  tagSlices.map(([suite]) => suite), "Each isolated tag fixture needs its own mandatory job budget");
 assert.equal(jobs.strategy["fail-fast"], false);
 assert.equal(jobs["timeout-minutes"], 15);
 const enabled = (step, suite) => runInNewContext(step.if || "true", { matrix: { suite }, startsWith: (value, prefix) => value.startsWith(prefix) });
@@ -243,6 +250,9 @@ for (const env of [{}, {CI:"true"}, {P06_EXCHANGE_UI:"0"}, {P06_EXCHANGE_UI:"1",
   }
 }
 const exchangeStart = pairingSource.indexOf("    if (suite === '--standard' || suite === '--fields' || fieldScope === 'card')");
+assert.deepEqual(tagSlices.map(([suite]) => dispatch([suite]).calls.at(-1).at(-1)),
+  (await pairingSuites({}, ["--tags"])).calls.map(call => call.command.at(-1)),
+  "The mandatory tag jobs must cover exactly the original isolated --tags fixtures");
 assert.ok(exchangeStart > 0);
 const splitExchanges = pairingSource.slice(exchangeStart, pairingSource.indexOf('    for (const [operation, parameters]', exchangeStart));
 function exchanges(suite) {

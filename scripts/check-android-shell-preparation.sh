@@ -31,7 +31,7 @@ done
 export CALLS="$fixture/calls.log" TEST_ROOT="$root" TEST_RUST=fixture-rust
 export PATH="$fixture/bin:$PATH"
 helper="$root/scripts/prepare-android-shell-ci.sh"
-for suite in shell pairing-agent pairing-tags pairing-fields pairing-fields-space pairing-fields-column pairing-history pairing-placements pairing-container-deletion pairing-positions-cross pairing-positions-same; do
+for suite in shell pairing-agent pairing-tags-convergence pairing-tags-names pairing-tags-deletion pairing-fields pairing-fields-space pairing-fields-column pairing-history pairing-placements pairing-container-deletion pairing-positions-cross pairing-positions-same pairing-tags; do
     : > "$CALLS"
     CI=true bash "$helper" "$suite"
     printf '%s\n' 'chmod <+x> <ui/src-tauri/gen/android/gradlew>' 'bun <scripts/build-ui-android.mjs> <x86_64>' > "$fixture/expected.log"
@@ -40,7 +40,7 @@ for suite in shell pairing-agent pairing-tags pairing-fields pairing-fields-spac
     fi
     cmp "$CALLS" "$fixture/expected.log"
 done
-for args in '' 'unknown' 'pairing' 'shell-arm64' 'shell extra'; do
+for args in '' 'unknown' 'pairing' 'pairing-tags-unknown' 'shell-arm64' 'shell extra'; do
     : > "$CALLS"
     read -ra invalid <<< "$args"
     result=0

@@ -40,7 +40,7 @@ Windows environment нужен для `.github/**`, своего проверо�
 
 - `check (ubuntu-24.04)` — все пять Linux suites;
 - `check (windows-2025)` — все шесть Windows suites;
-- `android` — все восемнадцать Android suites;
+- `android` — все двадцать Android suites, включая три отдельных tags-набора FIX.17;
 - `environment (windows-2025)` — отдельная проверка среды Windows.
 
 При отказе готовности Android pairing fixture сохраняется исходный предел

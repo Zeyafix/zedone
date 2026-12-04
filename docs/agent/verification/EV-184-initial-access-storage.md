@@ -1,8 +1,50 @@
 # EV-184: атомарное хранилище первоначального доступа
 
 Дата: 2026-12-04. Шаг P08.07.2.1; GAP-060, T11/A08.
-Статус: P08.07.2.1 verified локально на Windows/native Android;
-новый CI/интеграция не выполнялись.
+Статус: P08.07.2.1 done; PR160/head7d305e6 интегрирован nightlyc09cba6.
+
+LOG-1111: полный PR CI37:36 SUCCESS/1 expected skip/required4 SUCCESS,
+feedback пуст. Native merge с expected head → nightlyc09cba6, tree473da7ca
+равен checked head; ветка сохранена, watch off. Все3 workflows success,
+Android attempt2/остальные attempt1; полные metadata/jobs/ZIP/CRC/SHA сохранены.
+Tags/три SHA-restorations/OS-key/rule/outer cleanup passed.18 Android jobs
+сохранили исходные timestamps: повторились только tags+gate. Прежний вывод
+LOG-1109 о полном rerun по новым IDs ошибочен; initial15m/GAP-048 сохранён.
+Далее .2.2.1/EV-185 в отдельной ветке от merge; общий setup пока закрыт.
+
+LOG-1110: Linux/Windows/environment required gates3 SUCCESS; PR readback
+35 success/1 pending/0 failed. Pending Android tags recovery и итоговый
+android gate ещё не приняты. Host/environment attempt1 completed/success,
+jobs14 SUCCESS и2 SUCCESS/1 expected legacy skip; metadata/jobs/полные ZIP/
+CRC/SHA сохранены, native Linux gate RESULT=success подтверждён. Feedback
+пуст/behind0/mergeable; merge/.2.2 ожидают полного CI. Ниже история.
+
+LOG-1109: два required gates (environment/Windows aggregate) SUCCESS;
+native Windows gate подтвердил ROUTING/RESULT=success. Full PR readback
+32 success/3 pending/0 failed: Linux conflicts/prototype-ui и Android tags
+ещё pending, итоговые Linux/Android gates не приняты. Android attempt2,
+host attempt1 in_progress. Native recovery фактически переисполняет весь
+Android workflow с новыми job IDs; запрос единственный, новых повторов нет.
+Feedback пуст/behind0/mergeable, source head7d305e6 прежний; merge и .2.2
+ожидают полного применимого CI. Ниже история.
+
+LOG-1108: initial Android47300915444 attempt1 cancelled по tags15m0s;
+strict android aggregate failed на RESULT=cancelled. Два tag child suites
+завершили restoration/cleanup, третий отменён до финального восстановления;
+полный tags/Android CI не принят. Остальные18 Android jobs SUCCESS.
+Полные metadata/jobs/annotations/ZIP430 entries/CRC/SHA сохранены до повтора.
+Один native failed-jobs recovery tags+aggregate принят на том же7d305e6,
+accepted1/limit1; source/assertions/15m/матрица прежние. GAP-048 open,
+общая длительность не объяснена; BUG-021 не воспроизведён этим timeout.
+Host checks ещё выполнялись, полного CI/merge нет. Ждём recovery/feedback,
+затем интеграция и .2.2; следующего same-head повтора нет. Ниже история.
+
+Текущая точка LOG-1107: [PR160](https://github.com/Zeyafix/zedone/pull/160),
+head7d305e6feeb88a69307e4232630cbc77eeae2d85 → nightly. Состав11 файлов,
+694 additions/15 deletions; staged equality/privacy/audit/noreply/diff passed.
+Readback title/body/head/base совпал, behind0/mergeable, полный feedback пуст.
+Начальные3 routing checks pending, полный CI/required4 ещё не принят.
+После успеха интегрировать, затем .2.2; ветку сохранить. Ниже история.
 
 Продолжение LOG-1106: подготовка commit/PR в nightly по поручению
 разработчика. Повторно проверены полный scope11 файлов, исходная ревизия,

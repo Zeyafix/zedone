@@ -66,16 +66,19 @@ CI.14: один SDK writer prototype-native сохраняет bundle после
 Android tools выполните также Verify SDK identity and install pinned Rust
 targets из workflow. Размер/эффект caches — [EV-120](../agent/verification/EV-120-ci-tool-caches.md).
 
-Текущее распределение CI.13: двенадцать обязательных suites; product-native
+Текущее распределение с FIX.17: двадцать обязательных suites; product-native
 исполняет runtime, product-x86_64/product-arm64 — отдельные ABI release/unsafe
 builds, prototype-arm64 собирает прежние APK/instrumentation без AVD.
-Pairing разделён на pairing-fields, pairing-placements, pairing-positions-cross
-и pairing-positions-same,
-каждый со своим AVD/production bootstrap/acceptance APK/полной очисткой и
+Три теговых набора используют pairing-tags-convergence/pairing-tags-names/
+pairing-tags-deletion с существующими selectors вместо одного общего job.
+Остальные pairing slices сохраняются; каждый со своим AVD/production
+bootstrap/acceptance APK/полной очисткой и
 восстановлением исходного APK и app files. Prototype-native/prototype-ui/
 shell/shell-arm64 сохранены. `android` требует успеха всей матрицы; 15m на
 suite и 1m на aggregate прежние. Команды полных локальных запусков совместимы;
 матрица владельцев и ограничения измерений — в [проверках CI](ci-checks.md).
+Новый actual CI/время разделённых tags подтверждаются в
+[EV-186](../agent/verification/EV-186-android-tag-ci-slices.md).
 
 Workflow запускается при PR и push в `main`, затрагивающем его, скрипты Android/Tauri CI, JSON версий или `prototypes/`. Push feature-ветки отдельно не запускается. После интеграции в основную ветку доступен **Actions → Android environment and prototype → Run workflow**. Журнал запуска сохраняет версии инструментов, SDK и образ runner; результаты исходной приёмки среды — в [EV-009](../agent/verification/EV-009-android-environment-ci.md), оптимизации — в [EV-028](../agent/verification/EV-028-pr-checks.md). Состояние конкретной машины хранится только в `docs/reports/state.json`.
 

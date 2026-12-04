@@ -1,5 +1,17 @@
 # EV-181 — Android text input GAP-059 и приёмка P08.06
 
+Дополнение EV-182/LOG-1095–1096: отдельная packaged lifecycle приёмка
+подтвердила A11/A27/A37 на actual source9ad3683. FIX.16/GAP-059 прежние.
+T11 partial/P08.06.3 blocked на начальном доступе GAP-060, следующий
+P08.07.1; BUG-021 not_reproduced/открыт до повтора, GAP-061 локальные
+CI guard5s timeouts отдельно. Ниже история FIX.16.
+
+Текущая точка LOG-1093: PR157/head0003d71 → nightly7cb2ad2, checked tree
+равен. Исходный и replacement CI37/required4 SUCCESS, полный feedback пуст;
+FIX.16 done/GAP-059 resolved только в scope helper. Точный исходный WebView
+timing неизвестен. Full P08.06/P09 не принят, BUG-021 not_reproduced/открыт.
+Ветка сохранена, active_work null; ниже исторические локальные evidence.
+
 ## Рабочая карточка
 
 - Шаг: FIX.16, затем сведение P08.06.3/P08.06 по поручению разработчика.
@@ -124,3 +136,77 @@ Raw logs, snapshots и машинные manifests находятся в ignored 
 PR156 включены в scope по происхождению. Объём больше300 строк объясняется
 одним результатом FIX.16 и необходимыми evidence/передачей P08.06, независимой
 продуктовой реализации нет. Прежние границы приёмки сохраняются.
+
+## PR157 — LOG-1089
+
+[PR157](https://github.com/Zeyafix/zedone/pull/157),
+head0003d71fe6e56a15c3441439a5d6f67aca621b28,
+fix/gap-059-android-input → nightly. Коммит включает8 согласованных файлов,
+332 additions/23 deletions; staged review/privacy/noreply/audit98/90/diff passed.
+Native create связал PR; readback title/body/head/base совпал, behind0/mergeable,
+полный начальный feedback пуст. Full exact-head CI/required4 ещё pending.
+FIX.16 verified локально; GAP-059/P08.06.3/full P08/P09/BUG-021 и все98 states
+прежние. Merge/main/tag/Release не выполнялись. Итоговые checkpoints локальны
+после push, выполняющийся head не меняется.
+
+## Промежуточный CI — LOG-1090
+
+Exact head0003d71:34 зарегистрированных outcomes,10 SUCCESS/1 expected legacy
+skip/23 pending; environment required SUCCESS, будущие3 aggregates ещё
+не зарегистрированы. Full37/required4 pending, ошибок и замечаний нет.
+Behind0/mergeable, полный feedback пуст. Уведомление об одной успешной required
+проверке не означает полный CI. Source head прежний, существующее наблюдение
+продолжается; merge/изменения приёмки не выполнялись. Checkpoint локален.
+
+## Android CI принят, host pending — LOG-1091
+
+Exact head0003d71:29 SUCCESS/1 expected legacy skip/5 pending из35
+зарегистрированных outcomes. Required Android/environment SUCCESS; будущие2
+host aggregates ещё не зарегистрированы. Full37/required4 pending.
+Native [android(shell)](https://github.com/Zeyafix/zedone/actions/runs/47135577627/job/144356755294)
+SUCCESS: ci_logs tail подтверждает полный UI от workspace до Markdown, exact
+API source/UI edit/agent reverse и probe cleanup. Новый CDP helper проверен
+на настоящем Linux Android; первоначальный timing trigger не установлен.
+Ошибок/замечаний нет, behind0/mergeable, полный feedback пуст. Source head
+не меняется, merge/закрытие приёмки пока не выполнены; наблюдение продолжается.
+
+## Полный исходный CI и replacement — LOG-1092
+
+Исходный exact-head0003d71 принят:37 outcomes36 SUCCESS/1 expected legacy
+skip, required4 SUCCESS, полный feedback пуст, behind0/mergeable. Все3
+workflows47135577746/47135577627/47135577453 attempt1 success; полные
+metadata/jobs/ZIP logs с CRC/SHA-256 сохранены privately. Native Markdown/
+probe cleanup и новые guards Windows/Linux подтверждены полными logs.
+
+Уточнение Testing в PR body запустило3 новых workflows через pull_request
+edited на том же source. Body прочитан обратно и совпал, но latest CI
+снова pending (новые host47140310225/Android47140310580). Агент не учёл
+edited trigger заранее; исходный успех не заменяет новый результат.
+Merge не выполнялся, больше body до интеграции не редактируется. Source
+не меняется, отмен/обхода CI нет; существующее наблюдение продолжается.
+FIX.16/GAP-059/P08.06.3 и все98 states прежние, ветка сохраняется.
+
+## Интеграция — LOG-1093
+
+Replacement runs47140310225/47140310580/47140310432 attempt1 SUCCESS;
+37 outcomes36 SUCCESS/1 expected legacy skip, required4 SUCCESS, полный
+feedback пуст, behind0/mergeable. Metadata/jobs/full ZIP logs/CRC/SHA-256
+сохранены отдельно от исходного полного успешного CI. Combined Android log
+содержит точный Markdown/UI/API/reverse/cleanup result; локальный архивный
+индексатор поддерживает combined и per-step ZIP layouts. Source не менялся.
+
+Native merge checked head0003d71fe6e56a15c3441439a5d6f67aca621b28 →
+nightly7cb2ad2d23a607c86aa0932155519a9070cdbdbb; parents9eb1f7a+0003d71,
+tree1c2a4d52689289b1eb67172d9abce7b5c845feda равен checked head.
+Local nightly=origin/nightly, обе feature refs0003d71 сохранены;3 dirty docs
+SHA-preserved при CAS reference update. Main/tag/Release прежние, watch off.
+
+FIX.16 done, GAP-059 resolved в scope helper. Unknown original WebView timing
+не объявляется установленным, продуктовый Markdown fix не заявляется.
+Все98 definitions/states и89 других issue rows прежние; T08/T11/T16/A41
+дополнены ограниченными evidence. T11/A11/A27/A37/P08.06.3/full P08/P09
+не закрыты, BUG-021 not_reproduced/открыт. Пять правил AGENTS подтверждены
+в прежнем scope: reverse/refusal/API/docs/Windows-native Android/единые data,
+physical ARM64/user initial access/stable actual остаются отдельно.
+Active_work null; checkpoints локальны после merge, post-merge CI и новый
+Package artifacts не принимаются этой записью. Далее сведение P08.06.3.

@@ -1,5 +1,18 @@
 # EV-179 — Подготовка артефактов поставки P08.06
 
+Текущий дополнительный срез EV-182/LOG-1095–1096: actual source9ad3683
+Windows tray/CLI/Chrome/Opera и двусторонний release APK обмен/restart/reverse
+приняты, A11/A27/A37 passed. T11 partial/P08.06.3 blocked на GAP-060:
+первоначальная настройка доступа без fixture отсутствует на обеих платформах.
+Следующий P08.07.1; GAP-061 локальные guard5s timeouts отдельно. P08/P09,
+stable Actions/main/tag/Release не приняты; ниже исторические checkpoints.
+
+LOG-1093: FIX.16 принят PR157/nightly7cb2ad2 после двух полных CI37/required4
+и пустого feedback; GAP-059 resolved только в scope helper, [EV-181](EV-181-android-text-input.md).
+Точный исходный WebView timing неизвестен; BUG-021 not_reproduced/открыт,
+P08.06.3/full P08/P09 отдельно. Ветка сохранена, active_work null.
+Ниже исторические checkpoints.
+
 Текущая точка LOG-1087: продолжение приёмки в отдельной
 fix/gap-059-android-input от nightly9eb1f7a, [EV-181](EV-181-android-text-input.md).
 Три сохранённых actual kits/13 evidence hashes reverified; новый Device

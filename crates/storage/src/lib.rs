@@ -1,4 +1,5 @@
 pub mod access;
+pub mod access_session;
 pub mod backup_catalog;
 pub mod backup_io;
 mod card_history;

@@ -1,6 +1,28 @@
 # EV-186: отдельные Android jobs теговых сценариев
 
-Дата: 2026-12-04. FIX.17; GAP-048/T16. Статус: verified локально; новый actual CI39/интеграция ожидаются.
+Дата: 2026-12-04. FIX.17; GAP-048/T16. Статус: done; PR162/head581920e принят nightlyea5d5e3, actual CI39/required4 прошёл.
+
+LOG-1123: PR162/head581920e интегрирован nightlyea5d5e3 с equal tree
+2ba42cf8 после39 SUCCESS/required4 и пустого feedback. Все3 workflows
+attempt1 completed/success; metadata/jobs/полные ZIP/CRC/SHA сохранены.
+Три tags jobs завершили сценарии/SHA-restoration/OS-key/rule/outer cleanup
+в прежних15m, Android gate RESULT=success. FIX.17 done/GAP-048 resolved
+в scope перегрузки общего job; исходные отмены сохранены, гарантия любого
+будущего timing не заявляется. Feature сохранена, watch off. Далее merge
+принятой базы в PR161 и его новый полный CI; source порта прежний.
+
+LOG-1122: fresh PR162/head581920e readback8 SUCCESS/28 pending/0 failed.
+Required environment Windows SUCCESS; все3 split tags jobs присутствуют,
+но ещё pending. Feedback пуст/behind0/mergeable. Full actual CI39/required4/
+интеграция не приняты, source прежний; новых повторов нет. Ниже история.
+
+LOG-1121: [PR162](https://github.com/Zeyafix/zedone/pull/162),
+head581920eca1c6639a4eb4c77da3fcad3cc0785a87 → nightly;14 files,
+540 additions/35 deletions. Staged equality/privacy/audit/noreply/diff passed.
+Readback title/body/head/base совпал, behind0/mergeable, полный feedback пуст.
+Initial CI3 success/32 pending/failed0; новый actual39/required4 ещё не принят.
+После CI/feedback интегрировать fix, затем merge базы в PR161 и новый полный
+CI перед интеграцией порта. Watch161 off, новый watch162; feature сохранить.
 
 ```yaml
 step: FIX.17

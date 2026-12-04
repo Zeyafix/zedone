@@ -1,7 +1,27 @@
 # EV-185: доставка исходной локальной сессии
 
 Дата: 2026-12-04. Шаг P08.07.2.2.1; ADR-0095, T11/A08, GAP-060.
-Статус: verified локально на source PR161/head9fe6e6a; интеграция blocked на GAP-048/FIX.17. Runtime-порт в отдельную CI fix ветку не входит.
+Статус: verified локально на source9fe6e6a; FIX.17 принят, идёт обновление базы PR161 и новый полный CI. Приёмки порта пока нет.
+
+LOG-1124: в feature подготовлен обычный merge nightlyea5d5e3;
+все4 source files порта и guide совпадают с9fe6e6a blobs, CI source —
+с принятой базой. Три doc conflicts разрешены с сохранением полного result
+tail/истории и5 checkpoint bytes; Android guards/comments569/diff passed.
+Merge commit/push и новый полный CI39 ещё впереди; Rust/Device/package
+не повторялись, старый9fe6e6a не перезапускается. Приёмки порта пока нет.
+
+LOG-1123: CI prerequisite FIX.17 принят PR162/nightlyea5d5e3 после
+actual39 SUCCESS/required4/пустого feedback, GAP-048 resolved в scope
+общего job бюджета. PR161 должен получить эту базу обычным merge и пройти
+новый полный CI; исходный session source сохраняется без изменений.
+Прежние локальные Windows450/native Android453 — доказательства source9fe6e6a,
+не новый прогон объединённой ревизии. Интеграция порта пока не принята.
+
+LOG-1121: отдельный CI repair опубликован в
+[PR162](https://github.com/Zeyafix/zedone/pull/162)/head581920e → nightly.
+Его actual CI39/required4 ещё выполняется; source session-порта в него не
+входит. PR161/head9fe6e6a остаётся blocked, watch161 off, новых retry нет.
+После интеграции fix — merge базы в161 и новый полный CI.
 
 LOG-1119: единственный recovery tags144967875779 снова cancelled по15m,
 три suites/restorations/OS-key/rule cleanup passed; outer probe cleanup не

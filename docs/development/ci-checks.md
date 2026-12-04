@@ -33,6 +33,10 @@ TLS/права/replay/restart/reverse/SHA-restoration/OS-key/rule/outer cleanup.
 трёх jobs повторяется, поэтому уменьшение общих runner-минут не обещается.
 Фактическое время/новый полный CI и интеграция проверяются отдельно;
 [EV-186](../agent/verification/EV-186-android-tag-ci-slices.md).
+LOG-1123: FIX.17 принят PR162/head581920e → nightlyea5d5e3 после всех39
+SUCCESS/required4; три actual tags jobs со всей restoration/cleanup завершены
+в прежних15m. GAP-048 resolved в scope объединённого job; исходные отказы
+сохранены, будущая длительность и экономия runner-минут не гарантируются.
 
 ## Источник PR main — P08.00.2.1
 

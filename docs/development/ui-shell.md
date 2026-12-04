@@ -651,9 +651,11 @@ strict stale, неизменность текущих полей и чужой p
 
 `check-pairing-app.mjs --tags` выполняет настоящие Windows↔APK/TLS/Keystore
 создания, aliases, написание, S05 с одинаковыми/разными решениями, поздний
-мост и сохранность. CI-срез `pairing-tags` обязателен вместе с прежними
-fields/placements/positions; лимиты не увеличены. Полный запуск без аргумента
-выполняет standard/positions/tags в отдельных стендах. Для локальной UI-паузы
+мост и сохранность. Три CI-среза `pairing-tags-convergence`, `pairing-tags-names`
+и `pairing-tags-deletion` обязательны вместе с прежними fields/placements/
+positions; selectors и лимиты сохранены, [EV-186](../agent/verification/EV-186-android-tag-ci-slices.md).
+Полный запуск без аргумента выполняет standard/positions/tags/container-deletion/
+agent в отдельных стендах. Для локальной UI-паузы
 добавьте `P06_EXCHANGE_UI=1`, `P06_TAG_CONFLICTS_UI=1` и полученную от
 Device `AGENT_DEVICE_COMMAND`; ввод/снимки выполняются через Device.
 Матрица и ограничения — [EV-131](../agent/verification/EV-131-tag-conflicts-acceptance.md).

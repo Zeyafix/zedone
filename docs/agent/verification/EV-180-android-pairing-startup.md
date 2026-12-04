@@ -1,5 +1,11 @@
 # EV-180 — Расследование Android pairing startup BUG-021
 
+LOG-1093: FIX.16 принят PR157/nightly7cb2ad2 после двух полных CI37/required4
+и пустого feedback; GAP-059 resolved только в scope helper, [EV-181](EV-181-android-text-input.md).
+Точный исходный WebView timing неизвестен; BUG-021 not_reproduced/открыт,
+P08.06.3/full P08/P09 отдельно. Ветка сохранена, active_work null.
+Ниже исторические checkpoints.
+
 Продолжение GAP-059/FIX.16 и P08.06 — [EV-181](EV-181-android-text-input.md),
 LOG-1086–1087: helper verified локально, новый native CI/интеграция pending.
 BUG-021 остаётся not_reproduced/открыт; причинное расследование при повторе.

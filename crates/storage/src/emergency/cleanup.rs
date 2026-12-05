@@ -501,6 +501,7 @@ impl Emergency {
                 state.receipts.clear();
                 state.deleting.clear();
                 state.current_epoch = None;
+                state.setup = Some(super::setup::Journal::Available);
                 state.root = ownership::sibling(&self.path, ".backups")
                     .to_str()
                     .ok_or(StorageError::Unavailable)?

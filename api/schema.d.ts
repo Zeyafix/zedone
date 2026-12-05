@@ -767,6 +767,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/commands/installation.setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["installation_setup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/commands/invitation.cancel": {
         parameters: {
             query?: never;
@@ -4184,6 +4200,55 @@ export interface components {
                 tag: string;
             };
         };
+        CommandRequest_SetupCommand: {
+            id: [
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number
+            ];
+            operation: string;
+            parameters: {
+                action: "inspect";
+            } | {
+                action: "initialize";
+                confirmed: boolean;
+                expected: components["schemas"]["StateVersion"];
+            } | {
+                action: "cancel";
+                expected: components["schemas"]["StateVersion"];
+                initialization: [
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number
+                ];
+            };
+        };
         CommandRequest_TrashCard: {
             id: [
                 number,
@@ -4366,6 +4431,7 @@ export interface components {
         CommandResponse_RecoveryState: components["schemas"]["CommandSuccess_RecoveryState"] | components["schemas"]["CommandFailure"];
         CommandResponse_RestoredSnapshot: components["schemas"]["CommandSuccess_RestoredSnapshot"] | components["schemas"]["CommandFailure"];
         CommandResponse_SearchResults: components["schemas"]["CommandSuccess_SearchResults"] | components["schemas"]["CommandFailure"];
+        CommandResponse_SetupView: components["schemas"]["CommandSuccess_SetupView"] | components["schemas"]["CommandFailure"];
         CommandResponse_SpaceArchive: components["schemas"]["CommandSuccess_SpaceArchive"] | components["schemas"]["CommandFailure"];
         CommandResponse_SpaceList: components["schemas"]["CommandSuccess_SpaceList"] | components["schemas"]["CommandFailure"];
         CommandResponse_SpaceSnapshot: components["schemas"]["CommandSuccess_SpaceSnapshot"] | components["schemas"]["CommandFailure"];
@@ -4646,6 +4712,17 @@ export interface components {
             replayed: boolean;
             result: {
                 spaces: components["schemas"]["SearchSpace"][];
+            };
+            status: components["schemas"]["SuccessStatus"];
+        };
+        CommandSuccess_SetupView: {
+            replayed: boolean;
+            result: {
+                initialization?: components["schemas"]["SetupId"] | null;
+                pending_expected?: components["schemas"]["StateVersion"] | null;
+                phase: components["schemas"]["SetupPhase"];
+                subject?: string | null;
+                version: components["schemas"]["StateVersion"];
             };
             status: components["schemas"]["SuccessStatus"];
         };
@@ -5340,6 +5417,60 @@ export interface components {
             present: boolean;
             space: string;
             tag: string;
+        };
+        SetupCommand: {
+            action: "inspect";
+        } | {
+            action: "initialize";
+            confirmed: boolean;
+            expected: components["schemas"]["StateVersion"];
+        } | {
+            action: "cancel";
+            expected: components["schemas"]["StateVersion"];
+            initialization: [
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number
+            ];
+        };
+        SetupId: [
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number
+        ];
+        SetupPhase: "available" | "pending" | "initialized" | "blocked";
+        SetupView: {
+            initialization?: components["schemas"]["SetupId"] | null;
+            pending_expected?: components["schemas"]["StateVersion"] | null;
+            phase: components["schemas"]["SetupPhase"];
+            subject?: string | null;
+            version: components["schemas"]["StateVersion"];
         };
         SpaceArchive: {
             archive: string;
@@ -6599,6 +6730,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommandResponse_CleanupView"];
+                };
+            };
+        };
+    };
+    installation_setup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_SetupCommand"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_SetupView"];
                 };
             };
         };

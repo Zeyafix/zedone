@@ -9,6 +9,7 @@ import { checkRecovery } from "./check-ui-recovery.mjs";
 import { checkReinstallation } from "./check-ui-reinstallation.mjs";
 import { checkDailyBackups } from "./check-ui-backups.mjs";
 import { checkUpdates } from "./check-ui-updates.mjs";
+import { checkInitialSetup } from "./check-ui-setup.mjs";
 import { checkLicenses } from "./check-ui-licenses.mjs";
 import { checkBackupCatalog } from "./check-ui-backup-catalog.mjs";
 import { checkCards } from "./check-ui-cards.mjs";
@@ -96,6 +97,7 @@ async function checkBrowserSlice(slice) {
         continue;
       }
       if (lifecycle) {
+        await checkInitialSetup(browser, resolve(target, `debug/serve-shell${suffix}`));
         await checkUpdates(browser, resolve(target, `debug/examples/update-fixture${suffix}`));
         await checkSpaceTransfer(browser, resolve(target, `debug/examples/shell-fixture${suffix}`));
         await checkRecovery(browser, resolve(target, `debug/examples/shell-fixture${suffix}`));

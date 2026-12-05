@@ -20,6 +20,7 @@ use zedone_core::{
 mod cleanup;
 mod files;
 mod restore;
+mod setup;
 #[cfg(test)]
 mod tests;
 use files::{RAW_LIMIT, io, read, save};
@@ -81,6 +82,8 @@ struct State {
     deleting: BTreeMap<String, Deletion>,
     #[serde(default)]
     cleanup: cleanup::CleanupState,
+    #[serde(default)]
+    setup: Option<setup::Journal>,
 }
 pub struct Emergency {
     path: PathBuf,
@@ -240,6 +243,7 @@ impl Emergency {
                 grants: Vec::new(),
                 receipts: BTreeMap::new(),
                 deleting: BTreeMap::new(),
+                setup: Some(setup::Journal::Available),
                 cleanup: cleanup::CleanupState::bootstrap(!path.exists()),
             };
             save(&temporary.path().join("owner.json"), &owner)?;

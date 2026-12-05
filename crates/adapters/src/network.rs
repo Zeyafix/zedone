@@ -34,7 +34,10 @@ pub async fn local_command_for(
     key: &str,
     body: &[u8],
 ) -> Result<CommandResponse<serde_json::Value>, ErrorCode> {
-    if !matches!(operation, "maintenance.execute" | "installation.cleanup") {
+    if !matches!(
+        operation,
+        "maintenance.execute" | "installation.cleanup" | "installation.setup"
+    ) {
         return Err(ErrorCode::InvalidRequest);
     }
     let address: SocketAddr = endpoint

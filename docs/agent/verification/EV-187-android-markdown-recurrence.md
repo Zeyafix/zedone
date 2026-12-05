@@ -1,7 +1,7 @@
 # EV-187 — повтор Android Markdown fill после FIX.16
 
 Дата: 2026-12-04. Шаг FIX.18; GAP-059, T08/T16/A41.
-Статус: диагностический срез проверен локально; actual CI composition, безопасное исправление и новый native CI ещё не доказаны. GAP-059/FIX.18 остаются in_progress.
+Статус: диагностический срез принят PR163/head6c43c09 в nightly44c0325 после full CI39/required4/equal tree. GAP-059 in_progress; causal FIX.18 blocked до нового реального native failure evidence. Actual original composition и безопасное исправление неизвестны.
 
 ## Новое свидетельство — LOG-1128
 
@@ -330,3 +330,56 @@ blobs прежние7173, instance/host/cleanup — accepted7011285; обе deve
 runs нет; commit/push/new full CI39/required4/feedback ещё впереди.
 GAP-059 остаётся открытым; новый успех не восстанавливает actual native
 IME-состояние и не считается safe input fix. Original CI retries нет.
+
+## Новый head с принятой instance базой — LOG-1152
+
+PR163/head6c43c09bd9838417ece66a0752e875b299568b0b,
+parents0d6c118+7011285/tree7a15fada, ordinary push без force. Four diagnostic
+blobs прежние7173, instance/host/cleanup accepted7011285; final9 files/
+465 additions34 deletions. Source/stage/privacy/noreply/comments571/98/94/
+обе histories passed. Body один раз обновлён/readback совпал, behind0/
+mergeable/feedback пуст, source/body/retries дальше прежние.
+Replacement Android47494158541 pending/host47494158626/env47494158548 queued.
+Early sync host47494117024/env47494116999 cancelled, полные metadata/jobs/
+ZIP14/7 entries/CRC/SHA сохранены; early Android47494116994 ещё queued на
+single snapshot. Full current CI39/required4/интеграция pending, новых local
+runtime/Device runs нет. Watch163 возобновляется после blocked/unwatch,
+165 merged/watch off/закрытый body прежний. GAP-063 принят в test scope,
+original Linux причина неизвестна; GAP-059/actual native IME/safe fix открыты.
+
+## Уведомление о четырёх cancelled gates — LOG-1153
+
+Все4 failure URLs163/head6c43c09 принадлежат early sync Android47494116994/
+host47494117024/env47494116999. Native logs Android/environment/Ubuntu/
+Windows gates каждый подтвердил ROUTING/RESULT=cancelled, REQUIRED пуст
+после отмены route. Это корректный отказ aggregate, не runtime failure.
+Все3 workflows completed/cancelled, jobs3/5/3, полные metadata/jobs/ZIP7/14/7
+entries/CRC/SHA сохранены. Replacement Android47494158541/host47494158626/
+env47494158548 queued; полный actual39/required4/интеграция pending.
+PR readback0 passed/3 pending/4 old cancellation failures, feedback пуст/
+behind0/mergeable. Source/body/retries/watch прежние, новых runtime/Device
+прогонов нет; next — actual replacement CI/feedback, GAP-059 открыт.
+
+## Приёмка диагностического среза — LOG-1154
+
+PR163/head6c43c09 принят:38 SUCCESS/1 expected skip/required4 SUCCESS,
+полный feedback пуст. Все3 replacement workflows attempt1 SUCCESS,
+jobs14/22/3, полные metadata/jobs/ZIP121/478/15 entries/CRC/SHA сохранены.
+Полные Linux/Windows shell logs подтвердили диагностический guard и реальную
+CDP composition regression: исходный exact assertion остаётся ожидаемо red,
+одна вставка/полное выделение/active IME/suffix lengths без текста. Все6
+cleanup combinations и accepted instance passed; Android exact UI edit/
+agent reverse/cleanup passed. Ранние cancelled jobs сохранены отдельно.
+Native merge создал nightly44c0325e9e6bafdddfb17e33cd89950f5814015a,
+parents7011285+6c43c09, tree7a15fada02a6a814690cc8df44c56aa44ad393dd
+равен checked head. Три dirty checkpoints/patch сохранены до merge,
+feature local/origin сохранена, watch163 off. Закрытый body не меняется.
+Принята диагностика, а не causal safe replacement fix. GAP-059 in_progress,
+actual original native composition неизвестна; causal FIX.18 blocked до
+реального повторного отказа с новым metadata. Ни green CI, ни прежний
+controlled composition experiment не закрывают этот GAP.
+Пять правил: обратимость/refusal/observer cleanup и общий agent reverse
+проверены, API/права/SQLite authority прежние, docs актуальны, actual обеих
+платформ regression passed; локальные Device limitations сохраняются.
+Следующий готовый независимый шаг — planned P08.07.2.2.2 durable journal,
+сначала его карточка; реализации/controller/public endpoint пока нет.

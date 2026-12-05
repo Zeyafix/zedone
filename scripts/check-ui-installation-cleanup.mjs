@@ -21,7 +21,7 @@ const paths = process.env.UI_BROWSER_PATHS ? JSON.parse(process.env.UI_BROWSER_P
 for (const executablePath of paths) for (const touch of [false, true]) for (const [working, copies] of [[false, true], [true, false], [true, true]]) {
   const directory = await mkdtemp(resolve(tmpdir(), "zedone-cleanup-ui-"));
   const fixture = Bun.spawn([binary, "--serve", directory], { stdout: "pipe", stderr: "inherit" });
-  let browser;
+  let browser, releaseUpdates;
   try {
     const reader = fixture.stdout.getReader(); let address = "";
     while (!address.includes("\n")) { const next = await reader.read(); assert.ok(!next.done, "Fixture readiness"); address += new TextDecoder().decode(next.value); }
@@ -34,10 +34,14 @@ for (const executablePath of paths) for (const touch of [false, true]) for (cons
     const page = await browser.newPage({ viewport: touch ? { width: 412, height: 860 } : { width: 1280, height: 900 }, hasTouch: touch, isMobile: touch });
     page.setDefaultTimeout(30000);
     page.on("pageerror", error => console.error(error.message));
-    let credentialReady = false;
+    let credentialReady = false, holdUpdates = false;
+    const updatesGate = new Promise(resolve => { releaseUpdates = resolve; });
     await page.route("**/host/maintenance-session", route => credentialReady ? route.continue() : route.fulfill({ status: 503, body: "null" }));
     await page.route("**/v1/commands/updates.execute", async route => {
-      if (JSON.parse(route.request().postData()).parameters.action === "inspect") await new Promise(done => setTimeout(done, 1500));
+      if (JSON.parse(route.request().postData()).parameters.action === "inspect") {
+        if (holdUpdates) await updatesGate;
+        else await new Promise(done => setTimeout(done, 1500));
+      }
       await route.continue();
     });
     await page.goto(`${address}/#/settings`);
@@ -49,9 +53,13 @@ for (const executablePath of paths) for (const touch of [false, true]) for (cons
     const work = panel.getByRole("checkbox", { name: "Удалить рабочие данные этой установки", exact: true });
     const automatic = panel.getByRole("checkbox", { name: "Удалить автоматические копии этой установки", exact: true });
     const prepare = panel.getByRole("button", { name: "Подготовить очистку", exact: true });
-    async function selectionReady() {
+    async function updatesReady() {
       await page.locator('.connection-indicator[data-state="ready"]').waitFor({ state: "attached" });
+      await page.locator(".update-fields:enabled").waitFor();
       await page.locator('[aria-labelledby="updates-title"][aria-busy="false"]').waitFor();
+    }
+    async function selectionReady() {
+      await updatesReady();
       await panel.locator("fieldset:enabled").waitFor();
     }
     await selectionReady();
@@ -93,9 +101,28 @@ for (const executablePath of paths) for (const touch of [false, true]) for (cons
     assert.equal(await page.evaluate(() => localStorage.getItem("cleanup-preserved-setting")), "chosen", "Unknown outcome must not erase saved original request");
     const saved = await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("zedone.pending.v1.installation-cleanup.")).map(k => localStorage.getItem(k)));
     assert.equal(saved.length, 1);
+    let updateRequested;
+    if (!working) {
+      holdUpdates = true;
+      updateRequested = page.waitForRequest(request => request.url().endsWith("/v1/commands/updates.execute")
+        && JSON.parse(request.postData()).parameters.action === "inspect");
+    }
     await page.reload(); await repeat.waitFor();
     assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("zedone.pending.v1.installation-cleanup.")).map(k => localStorage.getItem(k))), saved);
     lose = false;
+    if (!working) {
+      await updateRequested;
+      await page.locator('.connection-indicator[data-state="ready"]').waitFor({ state: "attached" });
+      await page.locator('.installation-cleanup[aria-busy="false"]').waitFor();
+      assert.equal(await page.locator(".update-fields").count(), 0);
+      let ready = false;
+      const readiness = updatesReady().then(() => { ready = true; });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(ready, false, "Replay must wait for the pending updater layout before one click");
+      holdUpdates = false; releaseUpdates();
+      await readiness;
+    }
+    await page.locator('.installation-cleanup[aria-busy="false"]').waitFor();
     await repeat.click();
     await repeat.waitFor({ state: "hidden" });
     await panel.getByText("Подтверждённый состав очищен.", { exact: true }).waitFor();
@@ -142,6 +169,7 @@ for (const executablePath of paths) for (const touch of [false, true]) for (cons
     }
     throw error;
   } finally {
+    releaseUpdates?.();
     await browser?.close(); fixture.kill(); await fixture.exited;
     await rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }

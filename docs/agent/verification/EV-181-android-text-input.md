@@ -1,5 +1,15 @@
 # EV-181 — Android text input GAP-059 и приёмка P08.06
 
+Дополнение EV-187/LOG-1128: PR161 принят nightlyc7f883f после полного
+CI39/required4 и recovery native Markdown. GAP-059 остаётся in_progress:
+controlled IME composition воспроизводит suffix при полном выделении;
+состояние IME исходного CI/безопасный fix ещё не доказаны. FIX.18 отдельно.
+
+Дополнение EV-187/LOG-1127: на PR161/head6f06de1 повторилась неполная
+замена Markdown после установленного guard. GAP-059 снова in_progress,
+отдельный FIX.18; FIX.16 done и результаты ниже сохранены как история
+проверенного scope. Один адресный recovery pending, merge161 отложен.
+
 Дополнение EV-182/LOG-1095–1096: отдельная packaged lifecycle приёмка
 подтвердила A11/A27/A37 на actual source9ad3683. FIX.16/GAP-059 прежние.
 T11 partial/P08.06.3 blocked на начальном доступе GAP-060, следующий

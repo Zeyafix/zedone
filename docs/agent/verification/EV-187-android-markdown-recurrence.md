@@ -194,3 +194,79 @@ checkpoint записей. Свежая nightlyc7f883f равна базе ве�
 сохранены отдельно до публикации, noreply/ignored tracked guards passed.
 Готовится самостоятельный диагностический commit/PR в nightly; новый CI,
 feedback/интеграция ещё впереди. Safe fix не выбран, GAP-059 открыт.
+
+## Новый native CI — LOG-1131
+
+[PR163](https://github.com/Zeyafix/zedone/pull/163),
+head7173c70142a0a692495bcb891db3951f659cd2f4,
+fix/gap-059-native-input-evidence → nightly. Коммит включает10 согласованных
+файлов,633 additions/35 deletions; staged review/privacy/noreply/source
+SHA equality/98 criterion definitions-states/92 issue IDs/история passed.
+Native create связал PR; title/body/head/base прочитаны обратно и совпали,
+behind0/mergeable/autoMerge=false, полный feedback пуст без pagination.
+Начальные3 route checks pending, полный exact-head host/Linux/native
+Android CI/required4/интеграция ещё впереди. Source прежний, новых local
+runtime/Device/Package runs нет, body до результата не редактируется.
+GAP-059/FIX.18 in_progress; safe fix/actual native cause неизвестны,
+успешный run не закрывает GAP. Следующий шаг — полный CI/feedback; при
+отказе сохранить native input trace и полный оригинал до recovery.
+Пять правил/ограничения LOG-1129 прежние, publication checkpoint локален.
+
+## Частичный CI — LOG-1132
+
+Exact head7173c70:6 SUCCESS/1 expected environment skip/29 pending,
+failed0; environment Windows required SUCCESS. Пока зарегистрированы36
+outcomes, три будущих platform aggregates ещё отсутствуют. Android shell
+и host suites не приняты, полный ожидаемый39/required4 pending. Feedback
+пуст без pagination, behind0/mergeable/autoMerge=false. Source/body прежние,
+повторов нет, наблюдение163 уже активно и не менялось; полного native CI,
+интеграции или safe fix эта одна успешная required не доказывает.
+GAP-059/FIX.18 in_progress, checkpoints локальны; далее полный CI/feedback.
+
+## Native CI принят, host pending — LOG-1133
+
+Exact head7173c70:27 SUCCESS/1 expected environment skip/9 pending,
+failed0; required Android/environment SUCCESS, два host aggregates ещё
+не зарегистрированы. Все22 outcomes Android47395894612/attempt1 SUCCESS,
+environment47395894570/attempt1 success; metadata/jobs22/3 и полные ZIP478/
+15 entries/testzip CRC/SHA сохранены отдельно от прежних PR161 доказательств.
+Native shell145261302664 подтвердил Markdown exact API source/UI edit/agent
+reverse/reload/completion и probe cleanup; gate145270323698 подтвердил
+ROUTING/REQUIRED/RESULT=success/true/success. Это новый native helper run,
+не recovery и не доказательство состояния IME исходного отказа. Native
+совместимость диагностики подтверждена успешным вводом; failure trace в
+этом прогоне не требовался и за причинный fix не выдаётся.
+Host suites ещё pending, full CI39/required4/интеграция не приняты.
+Feedback пуст без pagination, behind0/mergeable/autoMerge=false. Source/body
+прежние, повторов нет, watch уже активен и не менялся. T08/T16/A41 получили
+только evidence; состояния98 критериев/92 issues прежние. GAP-059/FIX.18
+in_progress, safe fix неизвестен; далее полный host CI/feedback163.
+
+## Windows cleanup отказ и пауза — LOG-1134
+
+PR163/head7173c70: Windows shell отказал уже после успешных новых native
+input regressions/Markdown/lifecycle/maintenance, на ожидании скрытия
+«Проверить результат очистки» после исходного replay за30000ms. Итоговый
+Windows gate корректно failed. Original metadata/jobs/annotations/full job
+logs/SHA сохранены; host workflow на снимке ещё in_progress, artifacts0.
+Шесть cleanup/client/fixture blobs равны nightly. Один локальный original
+cleanup probe прошёл все6 combinations/exit0, причина исходного CI пока
+не доказана. Recovery/source changes/timeout increases/merge не было.
+По прямому указанию разработчика работа остановлена, watch163 выключен;
+локальная проверка к моменту остановки уже завершилась. Source/body и
+состояния критериев/GAP прежние. Продолжить разбор только после явного
+возобновления, не закрывать исходную причину локальным успехом.
+
+## Обновление принятой базы — LOG-1141
+
+FIX.19/GAP-062 принят отдельно PR164/head0d06a9c → nightlyc242f06,
+equal tree7c4d05a8, actual39/required4/empty feedback и полные3 workflows
+archives/CRC/SHA сохранены. В feature163/head7173c70 выполнен обычный
+merge --no-ff --no-commit этой базы. Три conflicts только docs согласованы
+по происхождению: original EV-187 полностью содержится в incoming history,
+полная journal/queue история сохранена, latest acceptance checkpoints
+перенесены. Все4 diagnostic source blobs прежних7173c70; cleanup runner/
+guide — acceptedc242f06, product/API/workflows прежние. Comments571 passed,
+новых local runtime/Device runs нет; commit/push/new full CI ещё впереди.
+После нового head требуется одно обновление body и обязательный full CI39/
+feedback, old-head retry не выполняется. GAP-059 остаётся открытым.

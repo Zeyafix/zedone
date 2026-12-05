@@ -39,8 +39,33 @@ impl Host {
         self.output.recv_timeout(Duration::from_secs(15)).unwrap()
     }
 
-    fn ready(&self) {
+    fn ready(&mut self) {
         let line = self.line();
+        if !line.trim().starts_with("http://") {
+            let exited = self.child.try_wait().unwrap().is_some();
+            if !exited {
+                let _ = self.child.kill();
+            }
+            let status = self.child.wait().unwrap();
+            let mut error = Vec::new();
+            self.child
+                .stderr
+                .take()
+                .unwrap()
+                .take(4096)
+                .read_to_end(&mut error)
+                .unwrap();
+            let reason = match error.trim_ascii() {
+                b"ZeDone is already running for this data directory" => "already_running",
+                b"ZeDone shell could not start" => "startup_unavailable",
+                _ => "other",
+            };
+            panic!(
+                "host must publish a loopback endpoint: stdout_empty={}, exited_before_cleanup={exited}, success={}, stderr_class={reason}",
+                line.is_empty(),
+                status.success()
+            );
+        }
         let address: std::net::SocketAddr = line
             .trim()
             .strip_prefix("http://")
@@ -83,19 +108,22 @@ fn occupied_directory_is_refused_before_database_or_http_and_unlock_allows_start
         .open(directory.path().join("zedone.instance.lock"))
         .unwrap();
     lock.try_lock().unwrap();
+    let retained = lock.try_clone().unwrap();
     let mut refused = Host::start(directory.path());
     refused.refused("ZeDone is already running for this data directory");
     assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    lock.unlock().unwrap();
     drop(lock);
-    let host = Host::start(directory.path());
+    let mut host = Host::start(directory.path());
     host.ready();
     assert!(directory.path().join("zedone.sqlite").is_file());
+    drop(retained);
 }
 
 #[test]
 fn second_process_and_path_alias_are_refused_until_owner_crashes() {
     let directory = tempfile::tempdir().unwrap();
-    let host = Host::start(directory.path());
+    let mut host = Host::start(directory.path());
     host.ready();
     let database = directory.path().join("zedone.sqlite");
     let before = std::fs::read(&database).unwrap();
@@ -104,7 +132,7 @@ fn second_process_and_path_alias_are_refused_until_owner_crashes() {
     assert_eq!(std::fs::read(&database).unwrap(), before);
     drop(host);
     assert!(directory.path().join("zedone.instance.lock").is_file());
-    let restarted = Host::start(directory.path());
+    let mut restarted = Host::start(directory.path());
     restarted.ready();
 }
 
@@ -112,8 +140,8 @@ fn second_process_and_path_alias_are_refused_until_owner_crashes() {
 fn independent_directories_have_independent_owners() {
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();
-    let first_host = Host::start(first.path());
-    let second_host = Host::start(second.path());
+    let mut first_host = Host::start(first.path());
+    let mut second_host = Host::start(second.path());
     first_host.ready();
     second_host.ready();
     assert!(first.path().join("zedone.sqlite").is_file());

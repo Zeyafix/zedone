@@ -1,27 +1,64 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onMounted, onUnmounted, ref } from "vue";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import { CommandClient, httpTransport, ipcTransport, prepare, webIntentionStore } from "../../client/commands";
 import type { components } from "../../api/schema";
 import { maintenanceCredential } from "./maintenance-api";
+import validateResponse from "../../api/validate-response.js";
 
 type SetupCommand = components["schemas"]["SetupCommand"];
 type SetupView = components["schemas"]["SetupView"];
 const emit = defineEmits<{ initialized: [] }>();
-const store = webIntentionStore(localStorage, "installation-setup");
+const store = () => webIntentionStore(localStorage, "installation-setup");
 const transport = isTauri() ? ipcTransport(invoke, maintenanceCredential) : httpTransport(location.origin + "/", maintenanceCredential);
 const view = ref<SetupView>();
 const busy = ref(false);
 const message = ref("");
 const confirmed = ref(false);
+let active = true;
+let inspection: AbortController | undefined;
+
+function accept(value: SetupView) {
+  if (!active) return;
+  view.value = value;
+  confirmed.value = false;
+  if (value.phase === "initialized") emit("initialized");
+}
+
+async function inspect(): Promise<SetupView> {
+  const controller = new AbortController();
+  inspection = controller;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const read = (async () => {
+      const owner = await maintenanceCredential(controller.signal);
+      const operation = "installation.setup";
+      const body = JSON.stringify({ id: Array.from(crypto.getRandomValues(new Uint8Array(16))), operation, parameters: { action: "inspect" } });
+      const response = await transport({ subject: owner.subject, operation, body }, controller.signal);
+      if (!validateResponse(response, operation) || response.status !== "ok") throw new Error("setup_unconfirmed");
+      return response.result as SetupView;
+    })();
+    return await Promise.race([read, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => { controller.abort(); reject(new Error("unavailable")); }, 10_000);
+    })]);
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+    if (inspection === controller) inspection = undefined;
+  }
+}
 
 async function run(command: SetupCommand) {
   if (busy.value) return;
   busy.value = true;
   message.value = "";
   try {
+    if (command.action === "inspect") {
+      accept(await inspect());
+      return;
+    }
     const owner = await maintenanceCredential();
-    const id = await prepare(owner.subject, "installation.setup", command, store);
+    const id = await prepare(owner.subject, "installation.setup", command, store());
     await deliver(id);
   } catch {
     message.value = "Результат не подтверждён. Проверьте состояние настройки.";
@@ -31,16 +68,14 @@ async function run(command: SetupCommand) {
 }
 
 async function deliver(id: string) {
-  const delivery = await new CommandClient(store, transport).deliver(id);
+  const delivery = await new CommandClient(store(), transport).deliver(id);
   if (delivery.status !== "completed" || delivery.response.status !== "ok") {
     if (delivery.response?.status === "error" && !["unavailable", "outcome_unknown"].includes(delivery.response.error.code)) {
-      await store.remove(id);
+      await store().remove(id);
     }
     throw new Error("setup_unconfirmed");
   }
-  view.value = delivery.response.result as SetupView;
-  confirmed.value = false;
-  if (view.value.phase === "initialized") emit("initialized");
+  accept(delivery.response.result as SetupView);
 }
 
 async function retry() {
@@ -53,7 +88,7 @@ async function retry() {
     const id = pending.initialization.map(byte => byte.toString(16).padStart(2, "0")).join("");
     const parameters: SetupCommand = { action: "initialize", confirmed: true, expected: pending.pending_expected };
     const operation = "installation.setup";
-    await store.save(id, { subject: owner.subject, operation, body: JSON.stringify({ id: pending.initialization, operation, parameters }) });
+    await store().save(id, { subject: owner.subject, operation, body: JSON.stringify({ id: pending.initialization, operation, parameters }) });
     await deliver(id);
   } catch {
     message.value = "Повтор не подтверждён. Проверьте состояние настройки.";
@@ -62,6 +97,7 @@ async function retry() {
   }
 }
 onMounted(() => run({ action: "inspect" }));
+onUnmounted(() => { active = false; inspection?.abort(); });
 </script>
 
 <template>

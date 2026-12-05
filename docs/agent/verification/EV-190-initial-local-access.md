@@ -137,3 +137,49 @@ Clippy, native setup3 и финальным Device/packaged73. Старые fail
 комбинированный CI и интеграция впереди. Поэтому GAP-060 остаётся open,
 T11 partial, A08 и остальные98 definitions/states неизменны; full P08/P09,
 main/tag/Release и physical ARM64 не объявлены принятыми.
+
+PR [#166](https://github.com/Zeyafix/zedone/pull/166), head `026fa8602a466582a6ee57c887eb427231ab42b4`, опубликован в nightly. Initial routes3 pending/failed0, feedback пуст. Actual combined CI и интеграция ещё не приняты; source/body frozen до нового evidence. Hosted before/after readback совпал побайтно. LOG-1158.
+
+## Первый CI166: незавершённый просмотр не должен сохраняться
+
+Head026fa86, Android workflow47530133296/job145705322708 отказал в workspace:
+`check-ui-android-scenarios.mjs:151`, `localStorage.length` **1 вместо 0**.
+Build/host-secrets/unconfigured-shell до этого прошли. Полный native job log,
+metadata/jobs и контрольные суммы сохранены. Имя/содержимое ключа original CI
+не записал, точный timing не восстановлен. Это не Markdown/IME failure GAP-059.
+Снимок PR:27 SUCCESS/1 expected skip/7 pending/1 shell failure, feedback пуст;
+Android/host workflows ещё in_progress, полный CI/required4 не принят.
+Environment workflow completed SUCCESS/полный ZIP15/CRC/SHA сохранён.
+
+Воспроизведён механизм нового UI: setup inspect проходил через prepare/store,
+поэтому неизвестный ответ оставлял бессмысленное сохранённое чтение. Со старым
+UI bundle и прерванным запросом после ухода в settings — **1 вместо 0**;
+отказ unavailable отдельно оставлял несколько записей при новых монтированиях.
+Original logs сохранены отдельно. Это причинное воспроизведение механизма;
+имя единственной original CI записи не объявляется установленным.
+
+Исправление ограничено формой: inspect идёт через тот же авторизованный
+HTTP/IPC transport без intention store, с 10-секундной границей и общей
+проверкой ответа; при unmount чтение отменяется, поздний view не применяется.
+Store создаётся лениво только для изменяющих команд. Initialize/cancel/retry,
+server ACL, SQLite/journal, API и budgets/assertions native runner прежние.
+
+На обновлённом host прошли **6** сценариев: interrupted inspect/unmount,
+обычная выдача/reload, потеря initialize reply + inspect recovery, unavailable
+inspect, malformed inspect и quota denial. Все проверки пустоты storage для
+чтений сохранены; при quota изменяющая команда не отправляется, после
+восстановления storage исходный общий путь работает. Vue typecheck, UI build,
+check-types/11 invalid shapes и comments578 passed. Нового полного Rust/
+browser matrix не повторяли: Rust/общий client source не менялись; original
+полные проверки выше остаются привязаны к прежним source.
+
+Packaged test-signed nightly **0.1.0.74/x86_64**: штатные package signature,
+manifest/notices/alignment проверки passed. Собственная пустая test73
+установка заменена чистой74, stable сохранён. Через Device: unchecked/disabled
+до согласия, уход в settings/возврат, явная выдача, relaunch и доступ confirmed
+passed. Device не измеряет localStorage напрямую; exact native CI assertion
+обязан пройти в новом полном CI, который ещё не принят.
+
+Пять правил/98 критериев/94 issues прежние; документация developer/EV/queue/
+журнал обновлена. Отказ исходного CI не перезапускался и не подменялся.
+GAP-060 остаётся open, P08.07 verified локально, CI/интеграция pending.

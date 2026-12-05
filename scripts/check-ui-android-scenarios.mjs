@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { withNativeInputDiagnostics } from "./check-ui-input-diagnostics.mjs";
 
-export async function nativeControls(page) {
+export async function nativeControls(page, report = console.error) {
   page.setDefaultTimeout(10000);
   const cdp = await page.context().newCDPSession(page);
   async function visible(selector, text) {
@@ -50,24 +51,29 @@ export async function nativeControls(page) {
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   }
   async function fill(selector, value) {
-    await tap(selector);
-    const deadline = Date.now() + 10000;
-    const remaining = () => ({ timeout: Math.max(1, deadline - Date.now()) });
-    await page.waitForFunction(selector => {
-      const element = document.querySelector(selector);
-      return element && document.activeElement === element && !element.disabled && !element.readOnly;
-    }, selector, remaining());
-    await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17, modifiers: 2 });
-    await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
-    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
-    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17 });
-    await page.waitForFunction(selector => {
-      const element = document.querySelector(selector);
-      return element && document.activeElement === element && !element.disabled && !element.readOnly
-        && element.selectionStart === 0 && element.selectionEnd === element.value.length;
-    }, selector, remaining());
-    await cdp.send("Input.insertText", { text: value });
-    await page.waitForFunction(({ selector, value }) => document.querySelector(selector)?.value === value, { selector, value }, remaining());
+    return withNativeInputDiagnostics(page, selector, value.length, async mark => {
+      await tap(selector);
+      const deadline = Date.now() + 10000;
+      const remaining = () => ({ timeout: Math.max(1, deadline - Date.now()) });
+      await page.waitForFunction(selector => {
+        const element = document.querySelector(selector);
+        return element && document.activeElement === element && !element.disabled && !element.readOnly;
+      }, selector, remaining());
+      await mark("focused");
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17, modifiers: 2 });
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17 });
+      await page.waitForFunction(selector => {
+        const element = document.querySelector(selector);
+        return element && document.activeElement === element && !element.disabled && !element.readOnly
+          && element.selectionStart === 0 && element.selectionEnd === element.value.length;
+      }, selector, remaining());
+      await mark("selected");
+      await cdp.send("Input.insertText", { text: value });
+      await mark("inserted");
+      await page.waitForFunction(({ selector, value }) => document.querySelector(selector)?.value === value, { selector, value }, remaining());
+    }, report);
   }
   return { visible, tap, fill };
 }

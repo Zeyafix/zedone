@@ -1,7 +1,7 @@
 # EV-189 — Linux host instance startup после освобождения lock
 
 Дата: 2026-12-05. FIX.20/GAP-063; T16/T11.
-Статус: verified локально; actual Linux/full CI и интеграция впереди.
+Статус: done в scope test-release; PR165/head4dde2ea принят в nightly7011285 после full CI39/required4/equal tree. Исходная Linux причина неизвестна.
 
 ## Карточка
 
@@ -118,3 +118,69 @@ Android runtime не меняется, отдельной UI-приёмки зд
 Следующий шаг: отдельный PR от nightly и полный actual CI/feedback до
 решения об интеграции. GAP-063 in_progress, исходная CI причина неизвестна;
 GAP-059/P08/P09 не закрыты.
+
+## Публикация — LOG-1146
+
+[PR165](https://github.com/Zeyafix/zedone/pull/165),
+head4dde2ea7ed720669589f78e77dc384cf051a9417,
+fix/gap-063-instance-test-release → nightlyc242f06.7 files/439 additions21
+deletions, только один executable test source. Stage/source-tested equality/
+privacy/noreply/98 definitions-states/94 IDs/обе истории passed; local/origin
+head равны. Native create auto-linked, title/body/head/base readback совпал,
+behind0/mergeable/autoMerge=false, feedback пуст без pagination/threads.
+Начальные3 route checks pending, failed0; full actual CI/интеграция впереди.
+Source/body после публикации прежние. PR163 blocked/watch off/source0d6c118
+сохранён, retries нет. FIX.20 verified локально/GAP-063 in_progress; далее
+CI165/feedback перед отдельной интеграцией, затем обычная новая база163.
+GAP-059/исходная Linux причина остаются неизвестными.
+
+## Первая required — LOG-1147
+
+PR165/head4dde2ea:6 SUCCESS/1 expected skip/29 pending, failed0;
+environment (windows-2025) required SUCCESS. Полные workflow47491298837/
+attempt1 metadata/jobs3/ZIP15 entries/CRC/SHA и native log tail сохранены.
+Linux/Windows shell, native Android и три platform aggregates ещё не
+приняты; full39/required4/интеграция pending. Feedback пуст без pagination,
+behind0/mergeable/autoMerge=false. Source/body/retries прежние, watch уже
+активен и не менялся. FIX.20 verified локально/GAP-063 in_progress;
+исходная Linux причина неизвестна, далее полный CI165/feedback.
+
+## Android CI принят, host pending — LOG-1148
+
+PR165/head4dde2ea:26 SUCCESS/1 expected skip/10 pending, failed0;
+required Android/environment SUCCESS. Android47491298806/attempt1 completed
+SUCCESS, все22 jobs SUCCESS, native edit/agent reverse/cleanup подтверждены
+полным shell log. Metadata/jobs/ZIP478 entries/CRC/SHA и native gate tail
+сохранены. Linux shell с изменённым instance test и остальные Windows/Linux
+checks ещё pending; full39/required4/интеграция не приняты. Feedback пуст,
+behind0/mergeable. Source/body/retries/watch прежние; next — полный CI165.
+GAP-063 in_progress; actual original Linux причина неизвестна.
+
+## Actual Linux/Windows instance прошла — LOG-1149
+
+Head4dde2ea:36 SUCCESS/1 expected skip/1 pending, failed0;
+required Windows/Android/environment SUCCESS. Linux shell145584496970 и
+Windows shell145584496950 SUCCESS, native logs подтвердили exact occupied
+test и instance5/5 (0.05s/0.96s). Windows gate145590161709 подтвердил
+ROUTING/REQUIRED/RESULT=success/true/success. Tails bounded/truncated и
+readback сохранены, полный host ZIP ожидает terminal workflow. Linux
+prototype-ui и будущий Linux gate ещё не приняты, full39/required4/
+интеграция pending. Feedback пуст/behind0/mergeable/source/body/retries/watch
+прежние. Это actual regression evidence, не причина исходного CI: startup
+stderr неизвестен. GAP-063 остаётся in_progress до full CI/интеграции.
+
+## Интеграция — LOG-1150
+
+PR165/head4dde2ea принят:38 SUCCESS/1 expected skip/required4 SUCCESS,
+полный feedback пуст. Host/Android/environment workflows attempt1 SUCCESS,
+jobs14/22/3, полные metadata/jobs/ZIP121/478/15 entries/CRC/SHA сохранены.
+Actual Linux/Windows instance5/5 и все6 cleanup combinations, прежняя native
+Android edit/reverse/cleanup матрица passed. Native merge создал nightly
+7011285e97286038650d053b50d85a1eead520bb, parentsc242f06+4dde2ea,
+tree14d03e8937acc78c3bc4aa19a777eb034b7cc9b0 равен checked head.
+Три dirty checkpoints/patch сохранены до merge, feature local/origin
+сохранена, watch165 off. Body закрытого PR не редактируется.
+FIX.20 done/GAP-063 resolved только для доказанной test-release предпосылки;
+original startup stderr/точная причина исходного Linux CI неизвестны.
+Далее обычный merge новой базы в163 и новый полный CI, input diagnostics
+source остаётся прежним. GAP-059/полный P08 не закрываются.

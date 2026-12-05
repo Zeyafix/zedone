@@ -312,3 +312,21 @@ FIX.18 blocked на независимом GAP-063/FIX.20/EV-189; input source/b
 локально Windows отдельно от diagnostics; actual Linux/full CI/интеграция
 впереди, причина исходного CI не восстановлена. После приёмки FIX.20 —
 ordinary merge базы в163 и новый полный CI. GAP-059 остаётся открытым.
+
+## Принятая instance test база — LOG-1150/1151
+
+FIX.20/GAP-063 принят отдельно PR165/head4dde2ea → nightly7011285,
+equal tree14d03e89, full39 (38 SUCCESS/1 expected skip)/required4/empty
+feedback; все3 workflows attempt1 SUCCESS/полные ZIP121/478/15/CRC/SHA.
+Actual Windows/Linux instance5/5/все6 cleanup combinations и прежняя native
+Android матрица passed. Resolved только доказанная test-release предпосылка,
+исходный Linux startup stderr/точная причина неизвестны. Feature165
+сохранена/watch off/закрытый body не редактируется.
+В PR163/head0d6c118 подготовлен ordinary merge accepted7011285. Три doc
+conflicts согласованы по полным histories/доказанному EV-187 superset и
+latest acceptance checkpoints, safety stash сохранён. Four diagnostics
+blobs прежние7173, instance/host/cleanup — accepted7011285; обе developer
+главы сохранены автоматически. Comments571 passed, новых runtime/Device
+runs нет; commit/push/new full CI39/required4/feedback ещё впереди.
+GAP-059 остаётся открытым; новый успех не восстанавливает actual native
+IME-состояние и не считается safe input fix. Original CI retries нет.

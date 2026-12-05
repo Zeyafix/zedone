@@ -2,16 +2,18 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+import { shellDiagnosticState } from "./check-ui-diagnostics.mjs";
 
 export async function checkInitialSetup(browser, binary) {
   for (const mode of ["interrupted-inspect", "normal", "lost-initialize", "failed-inspect", "malformed-inspect", "storage-denied"]) {
     const loseReply = mode === "lost-initialize";
-    let failInspect = ["failed-inspect", "malformed-inspect"].includes(mode);
+    const failInspect = ["failed-inspect", "malformed-inspect"].includes(mode);
     const directory = await mkdtemp(resolve(tmpdir(), "zedone-setup-ui-"));
     const host = Bun.spawn([binary, "--data-directory", directory], { stdout: "pipe", stderr: "inherit" });
     const context = await browser.newContext({ viewport: { width: 360, height: 760 } });
     let releaseInspection;
     const inspectionGate = new Promise(resolve => { releaseInspection = resolve; });
+    let page;
     try {
       const reader = host.stdout.getReader();
       let address = "";
@@ -23,7 +25,16 @@ export async function checkInitialSetup(browser, binary) {
       reader.releaseLock();
       const url = address.trim();
       assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
-      const page = await context.newPage();
+      page = await context.newPage();
+      if (failInspect) await page.addInitScript(() => {
+        window.setupInspectRetried = false;
+        document.addEventListener("click", event => {
+          const button = event.target instanceof Element ? event.target.closest("button") : null;
+          if (event.isTrusted && button?.textContent.trim() === "Проверить состояние настройки") {
+            window.setupInspectRetried = true;
+          }
+        }, true);
+      });
       if (mode === "storage-denied") await page.addInitScript(() => {
         window.setupSetItem = Storage.prototype.setItem;
         Storage.prototype.setItem = () => { throw new DOMException("quota", "QuotaExceededError"); };
@@ -37,7 +48,7 @@ export async function checkInitialSetup(browser, binary) {
           await inspectionGate;
           return route.abort("failed");
         }
-        if (request.parameters.action === "inspect" && failInspect) {
+        if (request.parameters.action === "inspect" && failInspect && !await page.evaluate(() => window.setupInspectRetried)) {
           return route.fulfill({ json: mode === "malformed-inspect" ? { malformed: true } : { status: "error", error: { code: "unavailable" } } });
         }
         if (request.parameters.action !== "initialize") return route.continue();
@@ -64,8 +75,14 @@ export async function checkInitialSetup(browser, binary) {
       if (failInspect) {
         await page.getByText("Результат не подтверждён. Проверьте состояние настройки.", { exact: true }).waitFor();
         assert.equal(await page.evaluate(() => localStorage.length), 0, "An unsuccessful setup inspection must not persist an intention");
-        failInspect = false;
+        const refreshed = page.waitForResponse(response => response.url().endsWith("/v1/commands/installation.setup") && response.request().postDataJSON()?.parameters.action === "inspect");
+        await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+        await refreshed;
+        await page.locator('[aria-labelledby="setup-title"][aria-busy="false"]').waitFor();
+        assert.equal(await page.evaluate(() => localStorage.length), 0);
+        assert.equal(initializations.length, 0);
         await page.getByRole("button", { name: "Проверить состояние настройки", exact: true }).click();
+        assert.equal(await page.evaluate(() => window.setupInspectRetried), true, "Only a trusted user retry releases the inspection fault");
       }
       const create = page.getByRole("button", { name: "Создать администратора", exact: true });
       await create.waitFor();
@@ -95,6 +112,9 @@ export async function checkInitialSetup(browser, binary) {
       assert.equal(await page.getByRole("heading", { name: "Первоначальная настройка доступа", exact: true }).count(), 0);
       assert.deepEqual(errors, []);
       console.log(`Clean installation UI ${mode}: inspection/storage/confirmation/reload passed.`);
+    } catch (error) {
+      console.error("Initial setup UI failure:", JSON.stringify({ mode, ...await shellDiagnosticState(page) }));
+      throw error;
     } finally {
       releaseInspection();
       await context.close();

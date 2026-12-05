@@ -183,3 +183,46 @@ passed. Device не измеряет localStorage напрямую; exact native
 Пять правил/98 критериев/94 issues прежние; документация developer/EV/queue/
 журнал обновлена. Отказ исходного CI не перезапускался и не подменялся.
 GAP-060 остаётся open, P08.07 verified локально, CI/интеграция pending.
+
+LOG-1160: fix `9bafacbb7f274eb59ccfaa25e6446acf0ef1313e` опубликован в PR166, exact head/body readback прошёл. Новый CI4 passed/32 pending/failed0, полный actual CI/интеграция pending. Original026 terminal39:36 SUCCESS/1 expected skip/2 shell+aggregate failures, full Android/host/env ZIP476/121/15/CRC/SHA сохранены. Watch прежний, ручных retries нет.
+
+LOG-1161: fresh9baf CI7 passed (6 SUCCESS/1 expected skip)/29 pending/failed0. Required environment Windows SUCCESS; workflow47532317544/attempt1/full ZIP15/CRC/SHA сохранён. Native shell и3 будущих platform aggregates ещё pending, полный новый CI39/required4/интеграция не приняты. Source/body/retries/watch прежние, feedback пуст.
+
+
+LOG-1162: actual9baf Android47532317550/attempt1/jobs22 **SUCCESS**.
+Shell145712136368 прошёл неизменённый workspace `localStorage.length===0`
+и все последующие editor/reverse/history/Markdown UI edit/agent reverse
+сценарии. Strict Android gate: success/true/success. Полные metadata/jobs/
+ZIP478/CRC/SHA9291575a сохранены; original026 failed ZIP476 остаётся отдельно.
+Имя original ключа этим не восстанавливается. Новый PR snapshot29 passed
+(28 SUCCESS/expected skip)/8 host pending/failed0; required Android/environment
+passed, два будущих host aggregates/full CI39/required4/интеграция pending.
+GAP-060 open; source/body/retries/watch прежние, feedback пуст.
+
+## LOG-1163: Windows retry fixture
+
+Полный CI `9bafacb` завершился39 outcomes:36 SUCCESS/1 expected skip/2 failures.
+Required Android/environment/Linux прошли. Windows shell145712154659 после
+failed-inspect упал в malformed-inspect на retry click30s: button detached.
+Итоговый Windows gate закономерно failed. Host47532317530/attempt1/jobs14,
+полный ZIP121/CRC/SHA8c295571 и metadata/jobs/full failing log сохранены
+privately; Android ZIP478/environment ZIP15 прежние, original026 отдельно.
+
+Old fixture снимал synthetic fault до input. При visibility resume форма
+может смонтироваться вновь, успешно inspect и убрать кнопку retry. Controlled
+visibility refresh после старого release воспроизвёл тот же30s click timeout.
+Original точное событие/тайминг не записаны; это причинный counterfactual,
+а не утверждение об измеренном lifecycle событии Windows runner.
+
+Исправлен только `scripts/check-ui-setup.mjs`: unavailable/malformed fault
+сохраняется до trusted retry click, проверяется refresh во время ошибки,
+storage0 и отсутствие initialization до действия. Обычный Playwright click,
+30s budget и все прежние assertions сохранены. Diagnostic получает живую
+страницу до cleanup. Все6 случаев прошли в Chromium156.0.8078.4,
+Chrome158.0.8127.107 и Opera Chromium158.0.8127.89 (18). Comments578 и diff
+прошли; отрицательный и успешные логи/counterfactual source/hashes сохранены
+в ignored reports. Product Rust/UI/API/общие clients/Android input helpers
+относительно9baf прежние, поэтому full Rust/Device/APK не повторялись.
+Android22 на9baf подтверждает неизменённый product source, а новый полный
+CI с исправленным test fixture ещё pending. GAP-060 open/P08.07 verified;
+пять правил и все прежние ограничения приёмки сохраняются.

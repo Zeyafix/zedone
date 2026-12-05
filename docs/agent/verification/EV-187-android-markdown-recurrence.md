@@ -256,3 +256,59 @@ cleanup probe прошёл все6 combinations/exit0, причина исход
 локальная проверка к моменту остановки уже завершилась. Source/body и
 состояния критериев/GAP прежние. Продолжить разбор только после явного
 возобновления, не закрывать исходную причину локальным успехом.
+
+## Обновление принятой базы — LOG-1141
+
+FIX.19/GAP-062 принят отдельно PR164/head0d06a9c → nightlyc242f06,
+equal tree7c4d05a8, actual39/required4/empty feedback и полные3 workflows
+archives/CRC/SHA сохранены. В feature163/head7173c70 выполнен обычный
+merge --no-ff --no-commit этой базы. Три conflicts только docs согласованы
+по происхождению: original EV-187 полностью содержится в incoming history,
+полная journal/queue история сохранена, latest acceptance checkpoints
+перенесены. Все4 diagnostic source blobs прежних7173c70; cleanup runner/
+guide — acceptedc242f06, product/API/workflows прежние. Comments571 passed,
+новых local runtime/Device runs нет; commit/push/new full CI ещё впереди.
+После нового head требуется одно обновление body и обязательный full CI39/
+feedback, old-head retry не выполняется. GAP-059 остаётся открытым.
+
+## Новый head и replacement CI — LOG-1142
+
+PR163/head0d6c11843c5280e8509edcfddc02f69d8698f51e,
+parents7173c70+c242f06/tree812d3afe, ordinary push без force. Все4 diagnostics
+blobs прежние7173; cleanup/guide acceptedc242. Final PR9 files/458 additions
+33 deletions; source/stage/privacy/noreply/обе истории/98/93/comments571
+passed. Body один раз обновлён после head/readback совпал, behind0/mergeable,
+полный feedback пуст. Новых local runtime/Device прогонов нет; новый CI/
+интеграция163 ещё не приняты. Edited заменил synchronize: ранние Android
+47488356386/host47488356394 cancelled, env47488356408 success; полные metadata/
+jobs/ZIP113/36/15/CRC/SHA сохранены. Три old aggregate failures native logs
+подтвердили RESULT=cancelled, это не runtime failure replacement. Replacement
+Android47488415634/host47488415576 queued, env47488415506 success/ZIP15
+сохранён. Fresh summary4 SUCCESS/1 expected skip/31 pending/3 old cancellation
+failures; нужны новые actual CI39/required4/feedback. Source/body прежние,
+retries нет. Watch163 возобновляется после паузы,164 off. GAP-059 открыт,
+actual native IME/safe fix неизвестны, успешный CI сам по себе GAP не закрывает.
+
+## Уведомление о cancellation failures — LOG-1143
+
+Три уведомлённых failure jobs145575773272/145575339432/145575347316
+точно совпадают с сохранёнными native gate logs RESULT=cancelled для ранних
+sync Android47488356386/host47488356394. Replacement Android47488415634/
+host47488415576 metadata queued, environment47488415506 success; все на
+0d6c118. Fresh summary6 SUCCESS/1 expected skip/29 pending/3 старых gate
+failures, feedback пуст/behind0/mergeable. Runtime failure replacement не
+доказан, повторов/source/body изменений нет; watch уже активен и не менялся.
+Полный новый CI/интеграция pending, GAP-059 открыт; далее replacement/feedback.
+
+## Независимый Linux instance failure — LOG-1144/1145
+
+Terminal PR163/head0d6c118:36 SUCCESS/1 expected skip/2 failures — только
+Linux shell и его aggregate. Отказ до browser UI: occupied-directory
+instance test не получил endpoint после drop тестового lock; startup stderr
+не сохранился. Windows/Android SUCCESS, полный feedback пуст; replacement
+metadata/jobs/ZIP121/478/15 entries/CRC/SHA сохранены, original retries нет.
+FIX.18 blocked на независимом GAP-063/FIX.20/EV-189; input source/body/ref
+прежние, watch163 off. Explicit unlock/retained-clone regression проверена
+локально Windows отдельно от diagnostics; actual Linux/full CI/интеграция
+впереди, причина исходного CI не восстановлена. После приёмки FIX.20 —
+ordinary merge базы в163 и новый полный CI. GAP-059 остаётся открытым.

@@ -34,7 +34,14 @@ Shutdown дренирует HTTP/control/maintenance, останавливает
 Сам lock-файл не удаляется. Ошибка browser opener сохраняет работающий host.
 
 `cargo +1.99.1 test --manifest-path ui/src-tauri/Cargo.toml --locked --offline`
-включает process/application/shutdown проверки. `scripts/check-ui.mjs`
+включает process/application/shutdown проверки. В `tests/instance.rs`
+тестовая блокировка снимается явным `File::unlock` перед следующим стартом:
+закрытие одного handle недостаточно при живом дубликате. Регрессия удерживает
+клон до успешного readiness, проверяя отказ без БД/HTTP до unlock и один запуск
+после него с прежним бюджетом 15 секунд. При раннем отказе helper выводит
+только класс stderr и признаки завершения, без сырых строк или путей.
+Основание и ограничения расследования Linux CI — EV-189.
+`scripts/check-ui.mjs`
 включает `scripts/check-desktop-lifecycle.mjs`: настоящие браузеры,
 закрытие вкладок, агентский HTTP, отказ прикладному ключу, CLI stop/restart
 и сохранённые данные. При необходимости задайте прежний `UI_BROWSER_PATHS`.

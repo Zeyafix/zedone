@@ -1,7 +1,7 @@
 # EV-188 — Windows cleanup replay
 
 Дата: 2026-12-05. Шаг FIX.19; GAP-062, T16/A63.
-Статус: verified локально в scope host readiness guard; новый CI/интеграция ещё впереди. Точный timing исходного CI неизвестен.
+Статус: done в scope host readiness guard; PR164/head0d06a9c принят nightlyc242f06 с equal tree после actual CI39/required4. Точный timing исходного CI неизвестен.
 
 ## Карточка
 
@@ -93,3 +93,76 @@ FIX.19 verified локально, GAP-062 in_progress до actual CI/интег�
 самостоятельный PR в nightly, его полный CI и feedback; после приёмки
 обычный merge новой базы в PR163 и полный новый CI без old-head retry.
 GAP-059 и его actual native причина остаются отдельно открыты.
+
+## Публикация — LOG-1137
+
+[PR164](https://github.com/Zeyafix/zedone/pull/164),
+head0d06a9c1d5ab179717f91bc604560eb6c7a1c264, отдельная fix-ветка → nightly.
+Восемь файлов/647 additions21 deletions, только один source host runner;
+source-tested SHA/staged equality/privacy/noreply/98 definitions-states/
+92 прежних IDs+GAP-062/история passed. Title/body/head/base readback совпал,
+behind0/mergeable/autoMerge=false, полный feedback пуст без pagination.
+Начальный CI4 passed (3 SUCCESS/1 expected skip), остальные pending;
+полный actual Windows/Linux/native CI/required4/интеграция ещё не приняты.
+Source/body после push прежние, новых local/Device/Package runs нет.
+PR163/head7173c70/source сохранён blocked/watch off, old-head retries нет.
+FIX.19 verified локально/GAP-062 in_progress; далее CI164/feedback/отдельная
+интеграция, затем обычное обновление базы163 и новый полный CI. GAP-059
+отдельно открыт; новый успех не доказывает exact timing исходного CI.
+
+## Частичный CI — LOG-1138
+
+Exact head0d06a9c:5 SUCCESS/1 expected environment skip/30 pending,
+failed0; required environment Windows SUCCESS. Пока36 outcomes, три
+будущих platform aggregates ещё отсутствуют; host cleanup/native Android
+и полный CI39/required4/интеграция не приняты. Feedback пуст без pagination,
+behind0/mergeable; source/body/retries прежние, watch уже активен и не менялся.
+FIX.19 verified локально/GAP-062 in_progress; далее полный CI/feedback164.
+
+## Windows CI принят, полный набор pending — LOG-1139
+
+Exact head0d06a9c:31 SUCCESS/1 expected skip/5 pending, failed0;
+required Windows/environment SUCCESS. Native ci_logs Windows shell145566148297
+подтвердил все6 desktop/touch cleanup combinations с новым guard/regression:
+original replay/body/scope/foreign data/reopen passed. Строгий Windows gate
+145570121035 ROUTING/REQUIRED/RESULT=success/true/success. Это actual run,
+не recovery и не запись exact timing первоначального CI-сбоя.
+Linux prototype-ui и4 Android suites ещё pending; два будущих aggregates
+не приняты, full CI39/required4/интеграция впереди. Log tails/снимок сохранены;
+полные workflow archives ожидают завершения host/Android run.
+Feedback пуст без pagination, behind0/mergeable, source/body прежние,
+новых retries нет, watch уже активен и не менялся. GAP-062 in_progress,
+FIX.19 verified локально; далее полный CI/feedback164 перед приёмкой.
+
+## Интеграция — LOG-1140
+
+PR164/head0d06a9c принят: все39 outcomes (38 SUCCESS/1 expected skip),
+required4 SUCCESS, полный feedback пуст. Все3 workflows attempt1 SUCCESS,
+jobs14/22/3, полные ZIP121/478/15 entries/metadata/CRC/SHA сохранены.
+Actual Windows/Linux shell подтвердил6 исходных cleanup combinations с
+новым guard/regression/replay/scope/reopen; native Android passed.
+Nightlyc242f06c7358a3db3bfa973562a8f293b0838d15, parentsc7f883f+0d06a9c,
+tree7c4d05a89b4e5b5a91fbffe5d4d572b538cd2dfd равен checked head.
+Три dirty checkpoints сохранены побайтно до merge. Feature local/origin
+0d06a9c сохранена, watch164 off; body после merge уточняется full CI result,
+source не менялся. FIX.19 done/GAP-062 resolved в scope доказанного readiness
+механизма, exact original CI timing неизвестен.98 criterion states/93 IDs
+прежние, кроме GAP-062 resolved. Далее обычный merge принятой базы в PR163,
+без изменения input diagnostics, и новый полный CI/feedback перед приёмкой.
+
+## Postmerge edited workflows — LOG-1141
+
+Уточнение Testing body уже merged PR164 запустило3 дополнительных edited
+runs47487608511/47487608570/47487608584 на0d06a9c. Исходные успешные full
+CI39/required4 до merge сохранены отдельно, tree equality принят. Эти дубли
+закрытого PR не нужны для исходного source: metadata/jobs сохранены,
+cancel requests приняты; snapshot ещё queued, затем force-cancel requests
+для всех3 приняты. Terminal состояние/logs фиксируются по факту отдельно;
+никакие исходные failures не скрываются. Body164 больше не меняется.
+Следующий активный source163 после ordinary base merge проходит новый
+полный собственный CI, не использует отменённые дубли как успех.
+
+Terminal readback всех3 redundant edited runs — completed/cancelled;
+jobs3/3/5, metadata/jobs/пустые ZIP0 entries/testzip CRC/SHA сохранены.
+Они не исполняли полезные suites и не выданы за success; исходные successful
+full CI164 archives сохраняются отдельно от этих отменённых дублей.

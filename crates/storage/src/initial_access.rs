@@ -16,6 +16,20 @@ fn rejected(code: ErrorCode) -> StorageError {
 }
 
 impl ReadContext<'_> {
+    pub(crate) fn initial_access_committed(
+        &self,
+        owner: &str,
+        id: CommandId,
+        subject: &str,
+        verifier: [u8; 32],
+    ) -> StorageResult<bool> {
+        let Some(saved) = self.recorded(KEY)? else {
+            return Ok(false);
+        };
+        let request = canonical_json(&("zedone.initial-access.v1", owner, id, subject, verifier))?;
+        Ok(saved.request == request && saved.result == canonical_json(&subject)?)
+    }
+
     pub fn initial_access_available(&self) -> StorageResult<bool> {
         for table in [
             "documents",

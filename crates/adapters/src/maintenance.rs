@@ -18,6 +18,7 @@ use zedone_storage::{
 };
 
 mod cleanup;
+mod setup;
 pub use cleanup::{CleanupSecrets, SecretCleaner};
 
 pub struct Maintenance {
@@ -169,6 +170,15 @@ impl Maintenance {
             hooks.push(Arc::downgrade(&device));
         }
     }
+    pub fn setup_delivery_pending(&self) -> Result<bool, CommandError> {
+        self.engine
+            .lock()
+            .map_err(|_| CommandError {
+                code: ErrorCode::Unavailable,
+            })?
+            .setup_delivery_pending()
+            .map_err(CommandError::from)
+    }
     pub fn local_session(&self) -> Result<LocalSession, CommandError> {
         self.engine
             .lock()
@@ -189,6 +199,9 @@ impl Maintenance {
         body: &[u8],
         key: &str,
     ) -> CommandResponse<serde_json::Value> {
+        if operation == "installation.setup" {
+            return self.dispatch_setup(body, key).await;
+        }
         if operation == "installation.cleanup" {
             return self.dispatch_cleanup(body, key).await;
         }

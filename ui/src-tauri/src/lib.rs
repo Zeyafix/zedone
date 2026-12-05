@@ -166,8 +166,10 @@ impl Shell {
         body: &[u8],
         key: &str,
     ) -> zedone_core::wire::CommandResponse<serde_json::Value> {
-        if matches!(operation, "maintenance.execute" | "installation.cleanup")
-            && let Some(value) = &self.maintenance
+        if matches!(
+            operation,
+            "maintenance.execute" | "installation.cleanup" | "installation.setup"
+        ) && let Some(value) = &self.maintenance
         {
             return value.dispatch(operation, body, key).await;
         }
@@ -183,6 +185,13 @@ impl Shell {
     pub fn session(&self) -> Session {
         if self.current_service().is_none() {
             return Session::Unavailable;
+        }
+        if let Some(maintenance) = &self.maintenance {
+            match maintenance.setup_delivery_pending() {
+                Ok(true) => return Session::Unconfigured,
+                Ok(false) => {}
+                Err(_) => return Session::Unavailable,
+            }
         }
         let mut text = String::new();
         let mut file = match std::fs::File::open(&self.credential_path) {

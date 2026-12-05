@@ -11,7 +11,7 @@ export interface IntentionStore {
   remove(id: string): Promise<void>;
   list(): Promise<string[]>;
 }
-export type Transport = (intention: Intention, signal: AbortSignal) => Promise<Response>;
+export type Transport = (intention: Intention, signal: AbortSignal) => Promise<unknown>;
 export type Delivery = { status: "completed"; response: Response } | { status: "pending"; response?: Response; reason?: "identity_changed" };
 export interface CredentialMaterial { readonly subject: string; readonly key: string }
 
@@ -131,7 +131,7 @@ export function ipcTransport(invoke: Invoke, credential: () => Promise<Credentia
     const { subject, key } = await credential();
     if (subject !== intention.subject) throw new IdentityChanged();
     const invocation: Schemas["IpcInvocation"] = { operation: intention.operation, request: intention.body };
-    return JSON.parse(await invoke("zedone_command", { invocation, credential: key })) as Response;
+    return JSON.parse(await invoke("zedone_command", { invocation, credential: key })) as unknown;
   };
 }
 

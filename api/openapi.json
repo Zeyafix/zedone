@@ -1642,6 +1642,40 @@
         ]
       }
     },
+    "/v1/commands/installation.setup": {
+      "post": {
+        "tags": [
+          "installation_setup"
+        ],
+        "operationId": "installation_setup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandRequest_SetupCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse_SetupView"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access_key": []
+          }
+        ]
+      }
+    },
     "/v1/commands/invitation.cancel": {
       "post": {
         "tags": [
@@ -8790,6 +8824,100 @@
         },
         "additionalProperties": false
       },
+      "CommandRequest_SetupCommand": {
+        "type": "object",
+        "description": "Preserve this entire request, including the ID, for every delivery of an\nintention. New intentions require new client-generated cryptographic IDs.\nConcrete command types define all targets, parameters and original versions.\nThe Value specialization in OpenAPI describes only this envelope, not an\nimplemented operation or a substitute for concrete command validation.",
+        "required": [
+          "id",
+          "operation",
+          "parameters"
+        ],
+        "properties": {
+          "id": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "maxItems": 16,
+            "minItems": 16
+          },
+          "operation": {
+            "type": "string"
+          },
+          "parameters": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "inspect"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "expected",
+                  "confirmed",
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "initialize"
+                    ]
+                  },
+                  "confirmed": {
+                    "type": "boolean"
+                  },
+                  "expected": {
+                    "$ref": "#/components/schemas/StateVersion"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "expected",
+                  "initialization",
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "cancel"
+                    ]
+                  },
+                  "expected": {
+                    "$ref": "#/components/schemas/StateVersion"
+                  },
+                  "initialization": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "maximum": 255,
+                      "minimum": 0
+                    },
+                    "maxItems": 16,
+                    "minItems": 16
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "CommandRequest_TrashCard": {
         "type": "object",
         "description": "Preserve this entire request, including the ID, for every delivery of an\nintention. New intentions require new client-generated cryptographic IDs.\nConcrete command types define all targets, parameters and original versions.\nThe Value specialization in OpenAPI describes only this envelope, not an\nimplemented operation or a substitute for concrete command validation.",
@@ -9361,6 +9489,17 @@
         "oneOf": [
           {
             "$ref": "#/components/schemas/CommandSuccess_SearchResults"
+          },
+          {
+            "$ref": "#/components/schemas/CommandFailure"
+          }
+        ],
+        "description": "Transport JSON is explicitly tagged, never Rust Result's Ok/Err encoding.\nA success confirms the original completion, not the current object state.\nConstruct success only AFTER the storage transaction commits. Cancellation,\na lost response or uncertain commit must never be converted to success."
+      },
+      "CommandResponse_SetupView": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/CommandSuccess_SetupView"
           },
           {
             "$ref": "#/components/schemas/CommandFailure"
@@ -10768,6 +10907,65 @@
                   "$ref": "#/components/schemas/SearchSpace"
                 },
                 "description": "Only spaces containing matches, in the same order as space.list."
+              }
+            },
+            "additionalProperties": false
+          },
+          "status": {
+            "$ref": "#/components/schemas/SuccessStatus"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CommandSuccess_SetupView": {
+        "type": "object",
+        "required": [
+          "status",
+          "result",
+          "replayed"
+        ],
+        "properties": {
+          "replayed": {
+            "type": "boolean"
+          },
+          "result": {
+            "type": "object",
+            "required": [
+              "phase",
+              "version"
+            ],
+            "properties": {
+              "initialization": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SetupId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "pending_expected": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/StateVersion"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "phase": {
+                "$ref": "#/components/schemas/SetupPhase"
+              },
+              "subject": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "version": {
+                "$ref": "#/components/schemas/StateVersion"
               }
             },
             "additionalProperties": false
@@ -14001,6 +14199,136 @@
           },
           "tag": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetupCommand": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "inspect"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "expected",
+              "confirmed",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "initialize"
+                ]
+              },
+              "confirmed": {
+                "type": "boolean"
+              },
+              "expected": {
+                "$ref": "#/components/schemas/StateVersion"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "expected",
+              "initialization",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "cancel"
+                ]
+              },
+              "expected": {
+                "$ref": "#/components/schemas/StateVersion"
+              },
+              "initialization": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "maximum": 255,
+                  "minimum": 0
+                },
+                "maxItems": 16,
+                "minItems": 16
+              }
+            }
+          }
+        ]
+      },
+      "SetupId": {
+        "type": "array",
+        "items": {
+          "type": "integer",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "maxItems": 16,
+        "minItems": 16
+      },
+      "SetupPhase": {
+        "type": "string",
+        "enum": [
+          "available",
+          "pending",
+          "initialized",
+          "blocked"
+        ]
+      },
+      "SetupView": {
+        "type": "object",
+        "required": [
+          "phase",
+          "version"
+        ],
+        "properties": {
+          "initialization": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SetupId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pending_expected": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StateVersion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "phase": {
+            "$ref": "#/components/schemas/SetupPhase"
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "$ref": "#/components/schemas/StateVersion"
           }
         },
         "additionalProperties": false

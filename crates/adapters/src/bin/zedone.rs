@@ -40,7 +40,11 @@ async fn run() -> Result<CommandResponse<serde_json::Value>, ErrorCode> {
     if args.first().is_some_and(|a| {
         matches!(
             a.as_str(),
-            "--maintenance" | "--maintenance-endpoint" | "--cleanup" | "--cleanup-endpoint"
+            "--maintenance"
+                | "--maintenance-endpoint"
+                | "--cleanup"
+                | "--cleanup-endpoint"
+                | "--setup-endpoint"
         )
     }) {
         return maintenance(&args).await;
@@ -97,7 +101,9 @@ async fn run() -> Result<CommandResponse<serde_json::Value>, ErrorCode> {
 
 async fn maintenance(args: &[String]) -> Result<CommandResponse<serde_json::Value>, ErrorCode> {
     let cleanup = args.first().is_some_and(|a| a.starts_with("--cleanup"));
-    let operation = if cleanup {
+    let operation = if args.first().is_some_and(|a| a == "--setup-endpoint") {
+        "installation.setup"
+    } else if cleanup {
         "installation.cleanup"
     } else {
         "maintenance.execute"
@@ -105,7 +111,7 @@ async fn maintenance(args: &[String]) -> Result<CommandResponse<serde_json::Valu
     let (key_path, endpoint, database) = if args.len() == 5
         && matches!(
             args[0].as_str(),
-            "--maintenance-endpoint" | "--cleanup-endpoint"
+            "--maintenance-endpoint" | "--cleanup-endpoint" | "--setup-endpoint"
         )
         && args[2] == "--key-file"
         && args[4] == "--stdin"

@@ -8,6 +8,7 @@ import SpacesView from "./SpacesView.vue";
 import DevicesPanel from "./DevicesPanel.vue";
 import ExchangePanel from "./ExchangePanel.vue";
 import AccessPanel from "./AccessPanel.vue";
+import InstallationSetup from "./InstallationSetup.vue";
 import MaintenancePanel from "./MaintenancePanel.vue";
 import UpdatesPanel from "./UpdatesPanel.vue";
 import InstallationCleanup from "./InstallationCleanup.vue";
@@ -153,7 +154,8 @@ onUnmounted(() => {
               <button v-if="connection !== 'checking'" class="text-button" @click="probe">Проверить снова</button>
             </div>
           </section>
-          <section v-if="connection !== 'ready'" class="shell-note" aria-labelledby="shell-title">
+          <InstallationSetup v-if="connection === 'unconfigured'" @initialized="probe" />
+          <section v-else-if="connection !== 'ready'" class="shell-note" aria-labelledby="shell-title">
             <div class="space-symbol" aria-hidden="true"><span></span><span></span><span></span></div>
             <h2 id="shell-title">Ваши пространства на этом устройстве</h2>
             <p>Для просмотра и изменения пространств нужен действующий локальный доступ. Оформление доступно сейчас.</p>

@@ -1,5 +1,12 @@
 # EV-179 — Подготовка артефактов поставки P08.06
 
+Принятый итог LOG-1178 — [EV-192](EV-192-delivery-summary.md):
+P08.06/P08 done, T11 passed, DEC-008 resolved по полной матрице,
+интегрированной PR168/nightly1f3ed99/equal checked tree после исходного
+и edited docs CI11/required4/empty feedback. Runtime evidence прежний;
+BUG-021/GAP-059/061, P09/physical ARM64/main/tag/Release не расширяются.
+Ниже исторические checkpoints подготовки и приёмки.
+
 Итоговое сведение LOG-1176 — [EV-192](EV-192-delivery-summary.md):
 полная матрица P08.06/T11 и применимость прежних исходников проверены,
 P08.06 verified локально. T11 partial/DEC-008 open/P08 in_progress до

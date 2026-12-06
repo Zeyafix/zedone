@@ -1,5 +1,39 @@
 # EV-192 — Итоговое сведение P08.06 и T11
 
+## Принятый итог — LOG-1178
+
+**P08 done; P08.06 done; T11 passed; DEC-008 resolved.**
+[PR168](https://github.com/Zeyafix/zedone/pull/168), checked head `a51203b`,
+принят в `nightly/1f3ed99256b0cd2ca6f397f942580fd1c22acc62` обычным merge.
+Tree `dfd37a0001f82dbc9d4e95609e3619b3daf1535a` равен checked head.
+Исходный и edited docs CI: каждый11 terminal outcomes (7 SUCCESS/4 expected
+skips), required4 SUCCESS, все три workflows completed/success, feedback пуст.
+Оба комплекта metadata/jobs/full ZIP22/15/15/CRC/SHA-256 сохранены ignored.
+
+Body update запустил новый CI на том же head; первый merge правильно отказал
+на новых expected checks. Повтор выполнен после live проверки latest required4
+и полного нового CI, без изменения защиты/прав/источника и без rerun/cancel.
+После merge publication checkpoints восстановлены побайтно, stash сохранён.
+В docs/p08-acceptance-record публикуются только подтверждённые статусы;
+основание приёмки — интегрированный отчёт PR168, не успех будущего PR записей.
+
+Все остальные97 criterion states и93 problem states прежние; BUG-021,
+GAP-059/061 открыты. Source-specific runtime/Package75/signing/backup evidence
+остаётся прежним. Новых Device/VM/пакетов/восстановления ключей/Release нет.
+Следующий готовый шаг P09.01; его карточка и измерения не начаты.
+Пять правил AGENTS подтверждены в принятом охвате ниже.
+Предыдущие verified/pending checkpoints сохранены как история.
+
+## Публикация — LOG-1177
+
+[PR168](https://github.com/Zeyafix/zedone/pull/168), head `a51203b`,
+docs/p08-06-final-acceptance → nightly. Пять документов/250 additions17 deletions,
+product/API/CI source прежний. Exact title/body/head/base и local/origin
+equality проверены; behind0/mergeable/feedback пуст. Исходный CI0 passed/
+3 routes pending/failed0, полный docs CI/required4/интеграция ещё впереди.
+P08.06 verified/T11 partial/DEC-008 open/P08 in_progress сохраняются.
+Ниже сохранены исходная карточка и локальные результаты.
+
 ## Рабочая карточка
 
 ```yaml

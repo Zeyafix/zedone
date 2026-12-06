@@ -1,5 +1,7 @@
 # EV-190 — Первоначальный доступ на новой установке
 
+Текущий результат — **P08.07 done / GAP-060 resolved**, PR [#166](https://github.com/Zeyafix/zedone/pull/166), checked head `7a89340`, integrated `2e970aa` с тем же tree. Full CI39/required4 и приёмка описаны в LOG-1167 ниже. Предыдущие pending/open записи — исторические checkpoints.
+
 Ветка `feat/p08-07-initial-local-access` от `44c0325`. Проверяемый контракт — [ADR-0095](../../architecture/decisions/0095-initial-local-access.md). Предыдущие проверки отдельных портов сохранены в EV-184 и EV-185.
 
 | Сценарий | Наблюдение |
@@ -226,3 +228,40 @@ Chrome158.0.8127.107 и Opera Chromium158.0.8127.89 (18). Comments578 и diff
 Android22 на9baf подтверждает неизменённый product source, а новый полный
 CI с исправленным test fixture ещё pending. GAP-060 open/P08.07 verified;
 пять правил и все прежние ограничения приёмки сохраняются.
+
+LOG-1164: test-only correction опубликована commit
+`7a893409d3ef57a46858a6747c969cd55a1c2f75`, PR166 → nightly. Local/origin equal,
+exact head/body/media readback passed; behind0/mergeable/feedback пуст.
+Новый CI0 passed/3 workflows pending/failed0: Android47535166440,
+host47535166389, environment47535166425. Full new CI39/required4/интеграция
+pending/GAP-060 open. Existing watch прежний, ручных retries/body churn нет;
+production неизменён относительно9baf, исходные failures/архивы сохраняются.
+
+LOG-1165: fresh7a89340 CI7 passed (6 SUCCESS/1 expected skip)/29 pending/failed0.
+Первый required environment gate SUCCESS; native ROUTING/REQUIRED/RESULT =
+success/false/skipped, реальная environment suite по route не требовалась.
+Workflow47535166425/attempt1/jobs3/full ZIP15/CRC/SHAb48982a1 сохранён.
+Windows retry shell145720966351 и Android shell145720955909 ещё pending;
+full CI39/required4/интеграция не приняты. Source/body/retries/watch прежние,
+полный feedback пуст, GAP-060 open; остальные приёмочные ограничения прежние.
+
+LOG-1166: actual7a89340 Android47535166440/attempt1/jobs22 **SUCCESS**.
+Shell145720955909 прошёл неизменённый `localStorage.length===0`, domain/card/
+editor/history/reverse и exact Markdown source/reload/UI edit/agent reverse.
+Strict gate145724615575: success/true/success. Полные metadata/jobs/shell/gate
+logs/ZIP478/CRC/SHAfab9e892 сохранены; original026/9baf отдельно.
+Fresh PR snapshot28 passed (27 SUCCESS/1 expected skip)/9 host pending/failed0;
+required Android/environment SUCCESS. Windows retry shell145720966351,
+остальная host матрица/два будущих aggregates/full CI39/required4/интеграция
+pending. Feedback пуст/source/body/retries/watch прежние/GAP-060 open.
+Это новый actual CI, не новый Device/физический ARM64 run; прежние limits
+EV-190/пять правил/GAP-059/BUG-021 сохраняются.
+
+## LOG-1167: итоговая приёмка
+
+- Fresh native PR166/head7a893409d3ef57a46858a6747c969cd55a1c2f75 до merge: все39 outcomes terminal (38 SUCCESS/1 expected environment skip), required4 SUCCESS, behind0/mergeable/autoMerge=false и полный feedback пуст без pagination/threads. Host47535166389/attempt1/jobs14 SUCCESS; Android47535166440/attempt1/jobs22 SUCCESS; environment47535166425/attempt1/jobs3: два SUCCESS/штатный skip. Environment gate подтверждает route success/required=false/result=skipped, а не новую полную environment suite.
+- Полные host metadata/jobs/ZIP28 entries/CRC/SHA24c77c966ecc929938a0124fca2786d91636502aac48097f218d5f019b377937 сохранены; архив содержит все14 полных combined job logs. Android ZIP478/SHAfab9e892bb69ef77ec28a83ebd8d8d2f8aca8c2cdc6a7e0a0b779d440b2db95d и environment ZIP15/SHAb48982a1692653fdadb6ab820adc4e9a180688adbaea6a2e505ba6d10d541a6d перепроверены. Windows/Linux shell подтвердили clean setup/lost initialize/failed inspect/malformed inspect/storage refusal и все6 cleanup combinations; прежний native storage0/exact Markdown/edit/agent reverse прошёл на текущем head. Original026/9baf failed runs сохранены отдельно, ручных rerun/ослабления assertions нет.
+- Три dirty latest checkpoints LOG-1166 и binary patch сохранены побайтно до приёмки. Native merge с expectedHead7a89340 принят: nightly2e970aad88eac2778bb8232acb1f024d2996b7cc, parents44c0325e9e6bafdddfb17e33cd89950f5814015a+7a89340, treeef11f0929568ae0353199a5d0300448243fbb022 равен checked head. Local/origin feature7a89340 сохранены, watch166 выключен здесь и в прежнем треде. Closed body не редактировался, лишние edited workflows не запускаются. Root worktree/его dirty checkpoints не затронуты.
+- Весь P08.07 и ещё verified .2/.2.2/.2.2.2/.2.2.3/.2.3/.3 переведены в done; ранее done .1/.2.1/.2.2.1 сохранены. GAP-060 resolved по полной EV-190 локальной Windows/Android/поставляемой матрице плюс current full CI/интеграция. Все98 определения/состояния критериев и94 ID проблем сохранены; единственное изменение состояния проблемы — GAP-060. T11 partial/A08 passed прежние, GAP-059 in_progress/BUG-021 not_reproduced остаются открыты, точные исходные CI circumstances не восстанавливаются новым green run.
+- Пять правил: cancellation до commit и refusal после commit, original replay, revoke/cleanup/retry и card trash/restore проверены; человек/агент используют одну installation.setup и обычный прикладной API; user/agent/developer/ADR docs входят в merged scope, EV/queue/journal актуализированы; Windows/Linux/current native Android CI и source-specific EXE/APK Device evidence различены; SQLite остаётся authoritative для прав/данных, owner journal отвечает только за доставку исходной сессии. Новых локальных Device/package runs в этой приёмке нет; physical ARM64/full P08/P09 не приняты.
+- Active_work null, last_completed_step P08.07. GAP-060 больше не блокирует P08.06.3: строка planned для новой карточки сверки EV-179/181/182/190 и оставшегося scope на accepted2e970aa. P08.06/T11 ещё in_progress/partial, новых actual Package artifacts/релизов/main/tag нет. Поручение на P08.07 завершено; следующий source/run не начат. Итоговые приёмочные checkpoints локальны без нового commit/push.

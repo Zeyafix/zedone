@@ -1,5 +1,19 @@
 # EV-179 — Подготовка артефактов поставки P08.06
 
+Текущий итог LOG-1171 — [EV-191](EV-191-current-delivery-acceptance.md):
+actual nightly75/source2e970aa, source CI39/required4 и Package4/три kits,
+Windows clean VM757 hashes/22 events/runner0/stderr0 и Android13 actual75
+manual update/legacy-journal refusal/confirmed cleanup/retry/setup/card reverse/
+restart/pure fresh install verified локально. Стенд Off/очищен; P08.06.3
+verified, итоговая интеграция docs впереди, T11 partial/полный P08 не принят.
+Ниже исторические checkpoints; прежние artifacts не выдаются за текущие.
+
+Текущий срез LOG-1168: P08.07/PR166 принят в nightly2e970aa, GAP-060
+resolved. P08.06.3 возобновлён; рабочая карточка и оставшаяся матрица —
+[EV-191](EV-191-current-delivery-acceptance.md). Нужен актуальный actual Actions
+комплект с setup; прежний nightly15/source9ad3683 не содержит этой функции.
+T11 partial, полный P08/P09/Release не приняты. Ниже исторические checkpoints.
+
 Текущий дополнительный срез EV-182/LOG-1095–1096: actual source9ad3683
 Windows tray/CLI/Chrome/Opera и двусторонний release APK обмен/restart/reverse
 приняты, A11/A27/A37 passed. T11 partial/P08.06.3 blocked на GAP-060:

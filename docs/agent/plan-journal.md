@@ -11,7 +11,7 @@ current_step: P09.01
 last_completed_stage: P08
 last_completed_step: P08.06
 active_work: "FIX.27 / Codex / CI entrypoints, PR FIX.21–27, merge after success / 035ac55"
-next_action: "FIX.27/EV-200: по поручению разработчика PR всех связанных FIX.21–27, после успешных CI/feedback merge в nightly и удаление ветки. Новые suites проверены, host large import переведён на явно пересобранную release fixture. Ветка fix/p09-performance-blockers; публикация/CI пока ожидаются. P09/ОЗУ не принимаются."
+next_action: "PR170 → nightly опубликован, source5c99ce0; docs publication record следующим commit, код прежний. Принять CI финального head/full39/required4 и markers новых tests, проверить feedback, затем merge/delete по прямому поручению. Initial3 passed/32 pending/failed0, полный CI/интеграция ожидаются; P09/ОЗУ не принимаются."
 passed_acceptance: [T03, T05, T06, T07, T09, T11, T13, T14, T15, T16, T17, A03, A04, A05, A06, A08, A09, A11, A12, A13, A14, A15, A16, A17, A19, A20, A22, A23, A24, A26, A27, A29, A31, A32, A35, A37, A38, A39, A40, A42, A43, A46, A48, A49, A51, A52, A53, A57, A58, A59, A60, A63, M05, M06, S01, S02, S03, S04, S05, S06, S07, S08, S09, S10]
 open_bugs: [BUG-021, BUG-022, BUG-023, BUG-024, BUG-025, BUG-026]
 open_gaps: [GAP-007, GAP-012, GAP-013, GAP-020, GAP-028, GAP-032, GAP-034, GAP-035, GAP-036, GAP-038, GAP-039, GAP-042, GAP-043, GAP-046, GAP-047, GAP-049, GAP-050, GAP-053, GAP-054, GAP-055, GAP-056, GAP-059, GAP-061]
@@ -20,8 +20,10 @@ open_decisions: [DEC-001, DEC-002, DEC-003, DEC-004, DEC-005, DEC-006, DEC-007, 
 blocking_current_stage: [BUG-022, BUG-023, BUG-024, BUG-025, BUG-026]
 blocking_current_step: [BUG-022, BUG-024, BUG-025, BUG-026]
 visual_exploration: "Графит, Шов и Минерал интегрированы PR #48 как примеры; в P05.01 применены как ориентиры структуры с утверждёнными цветами. Windows/Android UI проверен локально; EV-064/LOG-308."
-last_event: LOG-1186
+last_event: LOG-1187
 ```
+
+Текущая точка LOG-1187: опубликован PR170/fix/p09-performance-blockers → nightly, source5c99ce0 от035ac55,89 files/2814 additions274 deletions. Readback title/body/attachments/credit и privacy passed; behind0/mergeable/feedback пуст. Initial routing3 passed/32 pending/failed0; полные39/required4 ещё не приняты. Следующий docs commit фиксирует публикацию, код прежний. Далее принять финальный CI с фактическими markers новых tests, затем merge/delete; A25 failed/P09 blocked/полная память прежние.
 
 Текущая точка LOG-1186: прямое поручение PR/при успехе merge/delete и проверка новых CI tests. FIX.27/EV-200 начат; локальная ветка переименована в fix/p09-performance-blockers от035ac55. Проверка dispatcher требует новые main suites, release build большой fixture и native Android stream marker. CI-routing/client/File38 tests/666 assertions и Android routing passed; текущий standalone release сценарий18 МиБ/replay passed перед публикацией. Исторические EV-193–199 и полный P09/память не принимаются.
 
@@ -13243,3 +13245,10 @@ Merge/delete не поручены. Пять правил в scope прежни�
 - FIX.27/EV-200: маршрутизация включает полные source matrices; Cargo/Gradle пересобирают текущий checkout после cache restore. Host main вызывает IDB/File/large import; Android shell — IDB restart/replay и обязательный native128 МиБ marker. Rust suites включают15511 changes/SAF IO/TLS9 МиБ. Новая dispatcher-регрессия защищает эти entrypoints и порядок release build → large import.
 - Обнаружен неверный профиль standalone large runner: debug путь не соответствовал успешной release-проверке и после reload оставлял кнопку disabled по10s connection probe. Большой18 МиБ сценарий теперь явно собирает/использует release fixture, прочие debug проверки сохраняются. Продуктовые таймауты/объём/assertions не ослаблены. Неуспешные диагностические debug логи сохранены отдельно.
 - CI-routing/client/File38 tests/666 assertions, Android dispatch/cache/preparation checks passed. Настоящие before/after frontend PNG получены на одинаковой fixture/viewport/theme,970×182, проверены визуально и сохраняются вне Git. Локальные product/Device evidence EV-194–199 применимы; runtime продукта после LOG-1185 не менялся. Текущий release large runner18875391 bytes/replay passed. Публикация/CI/интеграция ожидаются, A25 failed/T12/A36/A61 not_run/P09 blocked сохраняются.
+
+
+### LOG-1187 — 2026-12-06 — PR170 опубликован; ожидаются новые CI и интеграция
+
+- По прямому поручению создан PR170 (https://github.com/Zeyafix/zedone/pull/170): fix/p09-performance-blockers → nightly, source5c99ce0 от035ac55,89 файлов/2814 additions274 deletions. Полный состав связан с FIX.21–27/EV-193–200; аргумент большого PR зафиксирован в EV-200. Staged diff/privacy/noreply/source scope проверены; private reports/медиа/секреты не опубликованы в Git.
+- GH CLI attach загрузил две реальные before/after PNG вне Git; title/body/head/base/sections/credit прочитаны обратно, T3 link зарегистрирован. Локальные38 checks/666 assertions, текущий release18 МиБ UI/lost replies/reload/replay/reverse и Android routing passed. Код после source5c99ce0 не меняется; отдельный docs commit фиксирует публикацию.
+- Initial PR readback3 passed/32 pending/failed0, behind0/mergeable, comments/threads пусты без pagination. Полные39/required4, фактические новые test markers и merge не приняты. Не использовать отменённый/старый run как успех. Далее watch финального head, исправления по фактическим CI/feedback, merge/delete только после успеха. A25 failed/T12/A36/A61 not_run и P09 blocked прежние.

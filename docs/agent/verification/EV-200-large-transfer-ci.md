@@ -66,3 +66,20 @@ EV-193 сохранены; публикация не принимает полн
 standalone large runner после явной release build прошёл18875391-byte import,
 quota refusal before send, lost replies/reload/exact replay, одну копию,
 точный текст и trash/restore. CI удалённого PR ещё ожидается.
+
+
+## Публикация
+
+[PR170](https://github.com/Zeyafix/zedone/pull/170),
+`fix/p09-performance-blockers` → `nightly`, исходный head
+`5c99ce0a78b5e5116bafaa2d4a4f029955a7de2f` от035ac55.
+Включены89 связанных файлов,2814 additions/274 deletions; публикация
+сырого source/evidence inventory и private reports исключена. Noreply
+обеих Git identity и staged/privacy/scope проверены. Медиа загружены как
+GitHub attachments; title/body/sections/два изображения/credit прочитаны обратно.
+
+Первый readback: mergeable/behind0, feedback пуст,3 routing checks passed,
+32 jobs pending, failed0; четыре итоговых gate ещё не приняты. Это не
+успешный полный CI. Следующий docs commit фиксирует публикацию; код после
+5c99ce0 не меняется. Принимать нужно финальный head и реальные markers новых
+host/Android тестов, затем merge и удаление ветки по поручению разработчика.

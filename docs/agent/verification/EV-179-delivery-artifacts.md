@@ -1,5 +1,19 @@
 # EV-179 — Подготовка артефактов поставки P08.06
 
+Итоговое сведение LOG-1176 — [EV-192](EV-192-delivery-summary.md):
+полная матрица P08.06/T11 и применимость прежних исходников проверены,
+P08.06 verified локально. T11 partial/DEC-008 open/P08 in_progress до
+CI/ревью/интеграции отчёта. Три actual75 комплекта и сохранённые Windows/
+Android доказательства повторно проверены; новых runtime/Package runs нет.
+Ниже сохранена полная история подготовки и приёмки.
+
+Текущий итог LOG-1174: отчёт [EV-191](EV-191-current-delivery-acceptance.md)
+принят PR167/nightly96b41e6 с равным checked tree после docs CI11/required4
+и пустого feedback. P08.06.3 done, ветка удалена. Source-specific packaged
+результаты LOG-1171/1172 прежние; новых runtime нет.
+Полное сведение T11/P08.06 ещё отдельно, T11 partial/P08 in_progress.
+Ниже предыдущие checkpoints.
+
 Текущий итог LOG-1171 — [EV-191](EV-191-current-delivery-acceptance.md):
 actual nightly75/source2e970aa, source CI39/required4 и Package4/три kits,
 Windows clean VM757 hashes/22 events/runner0/stderr0 и Android13 actual75

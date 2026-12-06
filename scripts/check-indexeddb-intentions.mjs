@@ -21,6 +21,7 @@ for (const executablePath of process.env.UI_BROWSER_PATHS ? JSON.parse(process.e
   }
   try {
     let page = await open();
+    await page.evaluate(() => localStorage.setItem("unrelated-setting", "preserved"));
     const cases = await page.evaluate(async () => (await import("/check.js")).checkStore());
     for (const name of cases) console.log(`PASS ${name}`);
     const legacy = await page.evaluate(async () => (await import("/check.js")).prepareConcurrentLegacy());
@@ -44,6 +45,7 @@ for (const executablePath of process.env.UI_BROWSER_PATHS ? JSON.parse(process.e
       console.log(`PASS 128 MiB archive intention: ${await page.evaluate(async saved => (await import("/check.js")).finishRestart(saved), saved)}`);
     }
     await page.evaluate(async () => (await import("/check.js")).dispose());
+    assert.deepEqual(await page.evaluate(() => Object.fromEntries(Object.entries(localStorage))), { "unrelated-setting": "preserved" }, "Store checks must remove only their own legacy data");
   } finally {
     await context?.close();
     assert.ok(resolve(directory).startsWith(prefix));

@@ -18,6 +18,19 @@ export async function shellDiagnosticState(page) {
           statuses: [...document.querySelectorAll('[role="status"]')].map(el => el.textContent).slice(0, 5),
           regions: [...document.querySelectorAll('[role="region"]')].map(el => el.getAttribute("aria-label")).slice(0, 10),
           scripts: [...document.scripts].map(el => ({ src: el.src, type: el.type })).slice(0, 10),
+          storage: (() => {
+            try {
+              return Object.keys(localStorage).map(key => {
+                if (key.startsWith("zedone.store-checks.")) return "store-check";
+                if (key.startsWith("zedone.pending.v1.")) return "legacy-intention";
+                if (key.startsWith("zedone.draft.")) return "editor-draft";
+                if (key === "zedone.appearance.v1") return "appearance";
+                if (key === "zedone-cleanup-epoch") return "cleanup-epoch";
+                if (key === "zedone:device-change:v1") return "device-change";
+                return "other";
+              }).sort();
+            } catch { return "unavailable"; }
+          })(),
         };
         let sessionTimer;
         try {

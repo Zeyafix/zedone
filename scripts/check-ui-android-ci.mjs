@@ -109,7 +109,6 @@ try {
     page.on("pageerror", error => errors.push(error.message));
     console.log(`Android ${operation}: ${await runIndexedDbChecks(page, "finishRestart", saved)}`);
   }
-  await runIndexedDbChecks(page, "dispose");
   await disconnect();
   stage = "prepare-fixture";
   device("shell", "am", "force-stop", app);
@@ -120,6 +119,8 @@ try {
   device("shell", "run-as", app, "cp", "-r", remote, "product");
   page = await openWebView();
   page.on("pageerror", error => errors.push(error.message));
+  await runIndexedDbChecks(page, "dispose");
+  assert.equal(await page.evaluate(() => localStorage.length), 0, "Store checks must leave no legacy data in the workspace session");
   stage = "workspace";
   await checkWorkspaceTouch(page, () => device("shell", "input", "keyevent", "4"), dismissKeyboard);
   const { tap, fill, visible } = await nativeControls(page);

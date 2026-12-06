@@ -12,7 +12,7 @@ scope: ["аудит CI routing/build/cache", "профиль большой fixt
 checks: ["полные host/Android matrices", "новые IDB/File/large-import/Rust tests", "текущие исходники после cache restore", "CI exact head/feedback/merge/delete"]
 reverse_and_failure: "Права/replay и критерии не ослабляются; пропуски/старый успешный run не принимаются. Публикуются только исходники/общие EV, локальные данные и медиа остаются вне Git."
 result: verified_local
-next: "Проверить локальный CI runner, опубликовать PR; после успешных CI/feedback merge в nightly и удаление ветки."
+next: "Отправить CI-исправления; принять полный CI нового head и markers новых tests, feedback, затем merge/delete."
 ```
 
 Прямое поручение разработчика: PR, при успехе merge и удаление ветки;
@@ -83,3 +83,63 @@ GitHub attachments; title/body/sections/два изображения/credit п�
 успешный полный CI. Следующий docs commit фиксирует публикацию; код после
 5c99ce0 не меняется. Принимать нужно финальный head и реальные markers новых
 host/Android тестов, затем merge и удаление ветки по поручению разработчика.
+
+## Отказ Windows CI
+
+На head `b9e74ef54958d7face46e7ce01e1b6e6d3e35ed0` job
+`windows-checks (product)` run47643360931/job146062745421 отказал в
+`updates::tests::shutdown_cancels_stalled_network_without_waiting_for_next_tick`:
+`tests.rs:33`, `Elapsed(())`. Существующий секундный deadline охватывает
+не только отмену pending fetch, но и сохранение результата в SQLite.
+Исходники обновлений в PR не менялись; весь job не принимается как passed.
+
+В рамках FIX.27 проверка переводится на остановленное время Tokio с явным
+сигналом первого poll сетевого запроса. Ожидается shutdown без продвижения
+виртуального времени; ожидание network timeout15s или tick30s должно
+по-прежнему отклоняться. Реальные операции SQLite и финальная очистка
+in-progress сохраняются. Dev-only test-util не меняет runtime/production
+deadlines. Отрицательный контроль с удалённой отменой fetch отказал:
+виртуальное время продвинулось ровно15s, real test duration0.02s.
+Временная мутация удалена, `updates.rs` совпадает с опубликованным продуктом.
+Полный `check-product.mjs --host-tests` после восстановления прошёл:
+608 обычных Rust tests + один search probe, client28/309 assertions,
+fmt/Clippy/OpenAPI/types/11 invalid shapes passed. Игнорируемые не приняты.
+
+## Android CI и изоляция тестовых данных
+
+На том же b9e74ef `android (shell)` run47643360972/job146062947474
+прошёл native128 МиБ stream и новые IndexedDB migration/restart/replay,
+затем отказал в старом `checkWorkspaceTouch:151`: localStorage.length1
+вместо0. Тип записи не попал в старую диагностику. Такой исход уже описан
+в GAP-032; причина этого GAP остаётся неизвестной и не объявляется исправленной.
+
+Очистка namespace новых store-checks перенесена после последнего restart
+WebView, в ту же сессию, в которой начинается workspace-проверка. Это убирает
+зависимость границы сценариев от сохранения localStorage перед force-stop.
+Проверки пустого localStorage сохранены; после подтверждения/forget операций
+Android отдельно проверяет отсутствие shell intentions в IndexedDB.
+Диагностика возвращает только категории оставшихся записей, без ключей/значений.
+Standalone browser checks подтвердили cleanup собственного namespace и
+сохранность чужой настройки через restart; CDP helper cleanup также passed.
+Настоящий CDP failure diagnostic с подставленными private key/value вернул
+только категорию `other`, без исходных строки ключа и значения.
+Новый Android CI ещё ожидается; локальный Device повторно не запускался,
+исходный APK/данные остаются восстановленными по EV-196.
+
+## Точные пути и повторная проверка
+
+Локальный `bun test tests/...` оказался фильтром: в запуск попали также
+ignored baseline-копии из reports. Этот диагностический запуск не используется
+как доказательство текущего набора. Routing action теперь передаёт `./tests/...`;
+host runners уже передавали абсолютные пути. Checkout CI не содержит ignored
+reports, cache не восстанавливает их; новые guards и suites исполняются явно.
+Точный routing/File запуск дал10 tests/357 assertions из двух текущих файлов;
+точный action routing/release/delivery/notices плюс readiness дал32/640.
+
+Dev-only test-util изменил manifest fingerprint: первая локальная полная
+проверка action корректно отказала в четырёх notices assertions. Штатный
+generator после свежих locked/offline Windows/Android Cargo metadata и
+Gradle arm64 POM export обновил только hash `crates/adapters/Cargo.toml`.
+Все521 компонента, версии, лицензии и notices text прежние. Финальные32/640,
+comment policy589, JS syntax и diff checks passed. Полные логи двух исходных
+CI failures, mutation и локальных проверок сохранены в ignored fix-23.

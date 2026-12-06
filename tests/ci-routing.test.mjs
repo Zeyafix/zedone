@@ -135,7 +135,7 @@ test("all workflows route both branches without event path filters and retain st
   }
   expect(gateNames).toEqual(["check (ubuntu-24.04)", "check (windows-2025)", "android", "environment (windows-2025)"]);
   const action = await load(".github/actions/route-checks/action.yml");
-  expect(action.runs.steps.at(-1).run).toContain("bun test tests/ci-routing.test.mjs");
+  expect(action.runs.steps.at(-1).run).toContain("bun test ./tests/ci-routing.test.mjs");
 });
 
 test("Rust, Gradle and Tauri writers recognize both integration branches and reject other refs", async () => {

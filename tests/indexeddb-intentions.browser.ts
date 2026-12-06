@@ -165,4 +165,5 @@ export async function dispose() {
     request.onerror = () => reject(request.error);
     request.onblocked = () => reject(new Error("test cleanup blocked"));
   });
+  check(keys().length === 0, "Test cleanup must remove its legacy namespace");
 }

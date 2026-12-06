@@ -1,5 +1,10 @@
 # EV-191 — Итоговая приёмка актуальных комплектов P08.06.3
 
+Полный итог родителя принят LOG-1178 — [EV-192](EV-192-delivery-summary.md):
+PR168/nightly1f3ed99/equal checked tree, исходный и edited docs CI11/required4,
+feedback пуст. P08.06/P08 done, T11 passed, DEC-008 resolved. Сам P08.06.3
+по-прежнему done; source-specific runtime и ограничения ниже прежние.
+
 Итоговое сведение родителя — [EV-192](EV-192-delivery-summary.md), LOG-1176:
 P08.06 verified локально, T11 partial/DEC-008 open/P08 in_progress до
 CI/ревью/интеграции нового отчёта. Этот P08.06.3 уже done. Source-specific

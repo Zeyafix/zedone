@@ -10,8 +10,8 @@ current_stage_state: blocked
 current_step: P09.01
 last_completed_stage: P08
 last_completed_step: P08.06
-active_work: "FIX.27 / Codex / PR170 prototype host guard verified locally / 36d7afc"
-next_action: "Отправить исправленный host guard: полный штатный prototype --host-native passed, все budget assertions сверены. Затем новый полный CI39/required4/markers/feedback и merge/delete; runtime/budgets прежние, GAP-032/P09/ОЗУ не принимаются."
+active_work: "FIX.27 / Codex / PR170 Linux release budget verified locally / a6f8ac7"
+next_action: "Отправить Linux product-build15m и все guards: полный --host-build/release/12 unsafe controls passed, serial action/readiness32/671 и host/Android guards passed. Затем новый CI39/required4/markers/feedback и merge/delete; runtime/P09/ОЗУ прежние."
 passed_acceptance: [T03, T05, T06, T07, T09, T11, T13, T14, T15, T16, T17, A03, A04, A05, A06, A08, A09, A11, A12, A13, A14, A15, A16, A17, A19, A20, A22, A23, A24, A26, A27, A29, A31, A32, A35, A37, A38, A39, A40, A42, A43, A46, A48, A49, A51, A52, A53, A57, A58, A59, A60, A63, M05, M06, S01, S02, S03, S04, S05, S06, S07, S08, S09, S10]
 open_bugs: [BUG-021, BUG-022, BUG-023, BUG-024, BUG-025, BUG-026]
 open_gaps: [GAP-007, GAP-012, GAP-013, GAP-020, GAP-028, GAP-032, GAP-034, GAP-035, GAP-036, GAP-038, GAP-039, GAP-042, GAP-043, GAP-046, GAP-047, GAP-049, GAP-050, GAP-053, GAP-054, GAP-055, GAP-056, GAP-059, GAP-061]
@@ -20,10 +20,10 @@ open_decisions: [DEC-001, DEC-002, DEC-003, DEC-004, DEC-005, DEC-006, DEC-007, 
 blocking_current_stage: [BUG-022, BUG-023, BUG-024, BUG-025, BUG-026]
 blocking_current_step: [BUG-022, BUG-024, BUG-025, BUG-026]
 visual_exploration: "Графит, Шов и Минерал интегрированы PR #48 как примеры; в P05.01 применены как ориентиры структуры с утверждёнными цветами. Windows/Android UI проверен локально; EV-064/LOG-308."
-last_event: LOG-1193
+last_event: LOG-1195
 ```
 
-Текущая точка LOG-1193: оставшийся prototype host guard FIX.27/EV-200 verified локально. Полный штатный --host-native прошёл guards/матрицы/budgets/cache/failures, fmt/Clippy/Rust, Automerge/restart/lifecycle и contracts/invalid-shape12. Общий поиск всех типов файлов подтвердил три per-suite budget guards и прежние fixed scalar jobs. Runtime/CI budgets неизменны относительно36d7afc. Далее новый полный CI/markers/feedback и merge/delete; A25/P09/память прежние.
+Текущая точка LOG-1195: Linux release budget FIX.27/EV-200 verified локально. Только Linux product-build получает15m, guard policy согласован по всем suites. Полный --host-build/release/12 unsafe targets/source-comment controls passed; serial action/readiness32/671 и host/Android guards passed. Initial concurrent local29/3 по прежним5s сохранён, тот же serial run после build прошёл без изменения сроков. Новый полный CI/интеграция ещё нужны; runtime/A25/P09/память прежние.
 
 Текущая точка LOG-1186: прямое поручение PR/при успехе merge/delete и проверка новых CI tests. FIX.27/EV-200 начат; локальная ветка переименована в fix/p09-performance-blockers от035ac55. Проверка dispatcher требует новые main suites, release build большой fixture и native Android stream marker. CI-routing/client/File38 tests/666 assertions и Android routing passed; текущий standalone release сценарий18 МиБ/replay passed перед публикацией. Исторические EV-193–199 и полный P09/память не принимаются.
 
@@ -13288,3 +13288,15 @@ Merge/delete не поручены. Пять правил в scope прежни�
 - FIX.27/EV-200 verified_local: независимый host guard исполняет выражение budget для каждого элемента Linux/Windows matrices, требует shell15/25 и остальные10/20; strict gates/cache/failure checks сохранены. Поиск timeout-minutes по всем типам source/workflow файлов подтвердил три per-suite guards; остальные scalar относятся к неизменённым gate/environment/release jobs.
 - Полный штатный bun run check --host-native passed: host/Android guards, tool caches/Rust controls,20 main UI slices, fmt/Clippy/workspace Rust, Automerge/restart/purge/history/compaction/lifecycle smoke, OpenAPI/types/invalid-shape12. Smoke не становится результатом P09; product610+probe1 относится к неизменённому runtime LOG-1191. Comment policy589/diff passed. Исходный36d7afc failure сохранён.
 - Scope текущей правки: один CI guard и developer/agent docs; runtime/CI budgets/данные/APK прежние, Device повторно не запускался. Далее commit/push, полный текущий CI39/required4 с markers/feedback, merge/delete после успеха. A25/P09/память и неизвестная причина GAP-032 не принимаются.
+
+### LOG-1194 — 2026-12-06 — Linux cold release и полные negative controls
+
+- PR170/a6f8ac7 Linux product-build run47673556980/job146158225610 завершил release all-target build за7m46s, source-comment refusal/recovery и часть unsafe rejection, затем отменён во время следующего test target. GitHub annotation: превышение10m0s. Исходный log сохранён; отмена не принимается как passed, нового assertion/compile failure до неё нет.
+- FIX.27/EV-200: дать только Linux product-build15m, согласовать routing/prototype host budgets по всем suites, сохранить Android/Windows policy и все39 исходов/4 strict gates. Локально пройти полный check-product --host-build без сокращения release/unsafe controls. Предыдущий host guard подтверждён Windows prototype-native наa6f8ac7; остальные текущие CI ещё выполняются. Runtime/P09/память не принимаются.
+
+### LOG-1195 — 2026-12-06 — полный release/negative runner проверен
+
+- FIX.27/EV-200 verified_local: Linux product-build15m, как Linux shell; прочие Windows/Android budgets прежние, все39 исходов/4 strict gate и полный набор проверок сохранены. Routing и independent host guard проверяют все suites, Android guard прошёл с прежней policy.
+- Полный Windows check-product --host-build exit0: all-target release build4m22s, source-comment refusal/recovery и12 unsafe rejection targets core/storage/adapters lib/bin/test/build-script. Isolated workspace очищен штатно. Новый15m Linux job ещё должен пройти в GitHub; локальный Windows result не заменяет его.
+- Initial parallel exact action/readiness run29 passed/3 failed: три прежних real Git/aggregate/source fixtures превысили5s во время release build, Bun завершил дочерние процессы/status null. После build/negative controls один serial run того же набора с прежними5s/assertions дал32/0,671 assertions,6.43s. Оба лога сохранены, первый не принимается как passed; тестовые сроки не изменены. Host/Android guards, comment policy589/diff passed.
+- Scope текущей правки — CI workflow/guards/developer-agent docs; runtime/API/UI/данные/APK прежние. Device повторно не запускался. Далее commit/push, полный текущий CI/actual markers/feedback, merge/delete после успеха. A25/P09/память и причина GAP-032 прежние.

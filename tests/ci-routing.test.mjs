@@ -126,11 +126,11 @@ test("all workflows route both branches without event path filters and retain st
       expect(matrix.needs).toBe("routing");
       expect(matrix.if).toBe("needs.routing.outputs.required == 'true'");
       if (file !== "windows-environment") {
-        const [extended, cold, normal] = file === "android-environment" ? ["product-native", 25, 15]
-          : matrices[index] === "linux-checks" ? ["shell", 15, 10] : ["shell", 25, 20];
+        const [extended, cold, normal] = file === "android-environment" ? [["product-native"], 25, 15]
+          : matrices[index] === "linux-checks" ? [["shell", "product-build"], 15, 10] : [["shell"], 25, 20];
         for (const suite of matrix.strategy.matrix.suite) {
           const budget = runInNewContext(matrix["timeout-minutes"].replace(/^\$\{\{\s*|\s*\}\}$/g, ""), { matrix: { suite } });
-          expect(budget).toBe(suite === extended ? cold : normal);
+          expect(budget).toBe(extended.includes(suite) ? cold : normal);
         }
       }
       expect(gate.needs).toEqual(["routing", matrices[index]]);

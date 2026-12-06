@@ -41,7 +41,7 @@ jobs:
       matrix:
         suite: [product, product-build, shell, shell-conflicts, prototype-ui]
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.suite == 'shell' && 15 || 10 }}
+    timeout-minutes: ${{ (matrix.suite == 'shell' || matrix.suite == 'product-build') && 15 || 10 }}
     defaults:
       run:
         shell: pwsh

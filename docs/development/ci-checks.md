@@ -939,8 +939,9 @@ in-progress проверяются; скорость её записи не ст
 
 На PR170/88bb5ad три полных job исчерпали холодные бюджеты после добавления
 release fixture и пересборки native tests. Для `shell` теперь выделено15m
-на Linux и25m на Windows, для Android `product-native` —25m. Остальные
-host/Android jobs сохраняют10/20/15m, aggregates —1m, warm target —10m.
+на Linux и25m на Windows, для Android `product-native` —25m. Linux
+`product-build` получает15m для release и полного isolated unsafe контроля.
+Остальные host/Android jobs сохраняют10/20/15m, aggregates —1m, warm target —10m.
 Это переопределяет прежнее общее описание budgets выше. Порядок и состав
 проверок, runtime deadlines и критерии P09 не меняются; увеличение времени
 не принимает прежние cancelled jobs как passed. Guards исполняют выражения

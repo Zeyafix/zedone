@@ -12,7 +12,7 @@ scope: ["аудит CI routing/build/cache", "профиль большой fixt
 checks: ["полные host/Android matrices", "новые IDB/File/large-import/Rust tests", "текущие исходники после cache restore", "CI exact head/feedback/merge/delete"]
 reverse_and_failure: "Права/replay и критерии не ослабляются; пропуски/старый успешный run не принимаются. Публикуются только исходники/общие EV, локальные данные и медиа остаются вне Git."
 result: verified_local
-next: "Отправить prototype host guard, затем принять полный новый CI/markers/feedback и merge/delete."
+next: "Отправить Linux product-build15m и guards, затем принять новый полный CI/markers/feedback и merge/delete."
 ```
 
 Прямое поручение разработчика: PR, при успехе merge и удаление ветки;
@@ -222,3 +222,39 @@ OpenAPI/TypeScript и12 invalid-shape controls. Этот smoke не приним
 release jobs. Comment policy589 и diff checks passed. Product610+probe1
 по LOG-1191 относятся к неизменённому runtime; нового Device не требовалось.
 Новый общий CI/интеграция ещё ожидаются; старый failure сохранён.
+
+## Linux product-build наa6f8ac7
+
+Run47673556980/job146158225610: release all-targets build completed за7m46s,
+после чего job продолжал isolated source-comment/unsafe negative controls.
+GitHub annotation подтверждает превышение10m0s; ошибки сборки/assertion до
+отмены нет. В логе прошли source-comment refusal/recovery и unsafe rejection
+core lib/bin/test/build-script, storage lib, adapters lib/bin; отмена во время
+следующего test target не принимается за полный успех.
+
+FIX.27 продолжен: Linux `product-build` получает15m, как Linux shell;
+Windows budgets и все другие jobs прежние. Routing и prototype host guard
+сверяются для каждой suite; Android guard сохраняет свой прежний policy.
+Все39 исходов/4 strict gates и полный набор release/negative checks прежние.
+Нужны локальный полный `check-product.mjs --host-build`, CI guards и новый CI.
+
+Host/Android standalone guards passed с новой Linux policy. Первый
+параллельный exact action/readiness запуск во время cold release дал29 passed/
+3 failed: существующие real Git/aggregate/source Git fixtures превысили5s,
+Bun завершил дочерние процессы (status null). Budget assertions прошли.
+Этот запуск не принимается как полный успех. После полного release/unsafe
+runner требуется один последовательный повтор того же набора с прежними
+5s/assertions; исходный failed log сохраняется. Runtime/test deadlines прежние.
+
+Полный локальный Windows `check-product.mjs --host-build` passed: release
+all-targets build4m22s, source-comment refusal/recovery, все12 unsafe target
+rejections core/storage/adapters (lib/bin/test/build-script). Полный command
+завершился exit0 с обычной очисткой isolated workspace. Это проверка состава
+сценария; исполнение нового15m Linux job должен подтвердить GitHub CI.
+
+После завершения build/negative controls один последовательный exact
+action/readiness run прошёл32/0,671 assertions за6.43s, с прежними5s на test.
+Initial29/3 сохраняется как failed under concurrent local release; причина
+не объявляется отдельной регрессией продукта, таймауты не менялись. Host и
+Android guards, comment policy589 и diff checks passed. Runtime/API/UI/данные
+не меняются; Device повторно не запускался, прежнее восстановление сохранено.

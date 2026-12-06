@@ -137,11 +137,14 @@ pub async fn command(
             if response.status() != hyper::StatusCode::OK {
                 return Err(ErrorCode::OutcomeUnknown);
             }
-            let bytes = Limited::new(response.into_body(), 8 * 1024 * 1024)
-                .collect()
-                .await
-                .map_err(|_| ErrorCode::OutcomeUnknown)?
-                .to_bytes();
+            let bytes = Limited::new(
+                response.into_body(),
+                crate::response_limit(path.strip_prefix("/v1/commands/").unwrap_or("")),
+            )
+            .collect()
+            .await
+            .map_err(|_| ErrorCode::OutcomeUnknown)?
+            .to_bytes();
             serde_json::from_slice(&bytes).map_err(|_| ErrorCode::OutcomeUnknown)
         };
         let (result, _) = tokio::join!(send, connection);

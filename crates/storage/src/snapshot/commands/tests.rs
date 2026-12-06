@@ -11,7 +11,7 @@ use zedone_core::{
     access::{Clock, GrantScope, SpacePermission},
     command::Command,
     snapshots::{self, ExportSpace, ImportSpace},
-    spaces::{CreateSpace, SpaceStore},
+    spaces::CreateSpace,
     wire::CommandRequest,
 };
 
@@ -259,11 +259,19 @@ async fn expiry_during_capture_or_publication_rolls_back_results_and_access() {
 }
 
 #[tokio::test]
-async fn export_budget_refuses_full_archive_without_a_partial_receipt_or_source_changes() {
+async fn export_change_budget_refuses_before_reading_payloads_without_a_partial_receipt_or_source_changes()
+ {
     let (_dir, storage, admin, _archive) = fixture().await;
     storage
         .transact(|ctx| {
-            ctx.rename_space(SOURCE, &"x".repeat(MAX_ARCHIVE_BYTES))?;
+            let mut insert = ctx
+                .connection()
+                .prepare("INSERT INTO changes(space, hash, bytes) VALUES (?1, ?2, x'01')")?;
+            for i in 0..MAX_ARCHIVE_CHANGES {
+                let mut hash = [0u8; 32];
+                hash[..8].copy_from_slice(&(i as u64).to_le_bytes());
+                insert.execute((SOURCE, hash.as_slice()))?;
+            }
             Ok(())
         })
         .await

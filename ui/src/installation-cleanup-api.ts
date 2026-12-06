@@ -1,12 +1,13 @@
 import { isTauri, invoke } from "@tauri-apps/api/core";
-import { CommandClient, prepare, webIntentionStore, httpTransport, ipcTransport, type Intention } from "../../client/commands";
+import { CommandClient, prepare, httpTransport, ipcTransport, type Intention } from "../../client/commands";
+import { intentionStore } from "./intention-store";
 import type { components } from "../../api/schema";
 import validateResponse from "../../api/validate-response.js";
 import { maintenanceCredential } from "./maintenance-api";
 
 export type CleanupView = components["schemas"]["CleanupView"];
 export type CleanupCommand = components["schemas"]["CleanupCommand"];
-const store = () => webIntentionStore(localStorage, "installation-cleanup");
+const store = () => intentionStore("installation-cleanup");
 const transport = () => isTauri() ? ipcTransport(invoke, maintenanceCredential) : httpTransport(`${location.origin}/`, maintenanceCredential);
 export async function inspectCleanup(): Promise<CleanupView> {
   const controller = new AbortController();

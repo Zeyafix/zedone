@@ -1,11 +1,12 @@
 import { isTauri, invoke } from "@tauri-apps/api/core";
-import { CommandClient, prepare, webIntentionStore, httpTransport, ipcTransport, type CredentialMaterial, type Intention } from "../../client/commands";
+import { CommandClient, prepare, httpTransport, ipcTransport, type CredentialMaterial, type Intention } from "../../client/commands";
+import { intentionStore } from "./intention-store";
 import type { components } from "../../api/schema";
 import validateResponse from "../../api/validate-response.js";
 
 export type MaintenanceView = components["schemas"]["MaintenanceView"];
 export type MaintenanceCommand = components["schemas"]["MaintenanceCommand"];
-const store = () => webIntentionStore(localStorage, "maintenance");
+const store = () => intentionStore("maintenance");
 export async function maintenanceCredential(signal?: AbortSignal): Promise<CredentialMaterial> {
   const value = isTauri() ? await invoke<CredentialMaterial | null>("maintenance_session")
     : await fetch("/host/maintenance-session", { signal, credentials: "omit", cache: "no-store", redirect: "error" }).then(r => r.ok ? r.json() : null) as CredentialMaterial | null;

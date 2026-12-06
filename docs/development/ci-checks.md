@@ -905,3 +905,20 @@ host_start/listener_shutdown/load_identity/listener_start/publish. PID оста�
 поздняя готовность не отменяют первоначальный failure. Stage-файл удаляется
 вместе с fixture; обычные debug/release сборки его не создают. Успешные повторы
 не доказывают исправление исходного startup failure; [EV-180](../agent/verification/EV-180-android-pairing-startup.md).
+
+
+## Регрессии большого переноса
+
+Host main (`bun run ui:check --main`) выполняет текущие IndexedDB browser
+checks и File tests, явно собирает release `shell-fixture` и запускает
+`check-ui-large-import.mjs` на архиве больше18 МиБ. Этот отдельный сценарий
+использует release для большого графа; обычные debug Rust/UI suites сохраняются.
+Runner выбирает release binary в текущем `CARGO_TARGET_DIR`, без fallback
+на старую debug fixture. CI-routing regression проверяет вызовы и порядок build.
+
+Android shell пересобирает APK/test APK, выполняет IndexedDB
+migration/отказы/restart/replay и native128 МиБ stream/hash/отказы с обязательным
+marker. Product Rust suites host/Android включают15511-change roundtrip,
+большие SAF IO requests и TLS9 МиБ positive/negative controls. Восстановленный
+cache не заменяет сборку и запуск текущих исходников. Подробности —
+[EV-200](../agent/verification/EV-200-large-transfer-ci.md).

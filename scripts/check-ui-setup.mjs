@@ -1,3 +1,4 @@
+import { denyPendingWrites, allowPendingWrites } from "./ui-pending.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -35,10 +36,7 @@ export async function checkInitialSetup(browser, binary) {
           }
         }, true);
       });
-      if (mode === "storage-denied") await page.addInitScript(() => {
-        window.setupSetItem = Storage.prototype.setItem;
-        Storage.prototype.setItem = () => { throw new DOMException("quota", "QuotaExceededError"); };
-      });
+      if (mode === "storage-denied") await denyPendingWrites(page, true);
       const errors = [];
       page.on("pageerror", error => errors.push(error.message));
       const initializations = [];
@@ -94,7 +92,7 @@ export async function checkInitialSetup(browser, binary) {
       if (mode === "storage-denied") {
         await page.getByText("Результат не подтверждён. Проверьте состояние настройки.", { exact: true }).waitFor();
         assert.equal(initializations.length, 0, "Mutation requires a saved intention even when inspection works");
-        await page.evaluate(() => { Storage.prototype.setItem = window.setupSetItem; delete window.setupSetItem; });
+        await allowPendingWrites(page);
         await create.click();
       }
       if (loseReply) {

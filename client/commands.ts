@@ -1,6 +1,6 @@
 import createClient from "openapi-fetch";
 import type { components, paths } from "../api/schema";
-import validateResponse, { operations, type Operation, type Parameters, type Response } from "../api/validate-response.js";
+import validateResponse, { archiveByteLimit, operations, type Operation, type Parameters, type Response } from "../api/validate-response.js";
 export type { Operation, Response } from "../api/validate-response.js";
 type Schemas = components["schemas"];
 
@@ -49,7 +49,7 @@ export async function prepare<O extends Operation>(subject: string, operation: O
   const { bytes, id } = randomId();
   if (await store.load(id)) throw new Error("unavailable");
   const body = JSON.stringify({ id: Array.from(bytes), operation, parameters });
-  if (new TextEncoder().encode(body).byteLength > (["space.import", "space.recovery.restore", "space.recovery.inspect_missing", "space.recovery.restore_missing"].includes(operation) ? 3 * 1024 * 1024 : 65536)) throw new Error("invalid_request");
+  if (new TextEncoder().encode(body).byteLength > (["space.import", "space.recovery.restore", "space.recovery.inspect_missing", "space.recovery.restore_missing"].includes(operation) ? archiveByteLimit * 2 + 65536 : 65536)) throw new Error("invalid_request");
   await store.save(id, Object.freeze({ subject, operation, body }));
   return id;
 }
@@ -142,15 +142,7 @@ export function webIntentionStore(storage: Pick<Storage, "getItem" | "setItem" |
     async load(id) {
       const text = storage.getItem(prefix + id);
       if (text === null) return undefined;
-      const value: unknown = JSON.parse(text);
-      if (!value || typeof value !== "object" || !("operation" in value) || !("body" in value) || !("subject" in value)
-          || Object.keys(value).sort().join(",") !== "body,operation,subject" || typeof value.subject !== "string" || !/^[a-f0-9]{32}$/.test(value.subject)
-          || typeof value.operation !== "string" || !operations.includes(value.operation as Operation) || typeof value.body !== "string") throw new Error("invalid_intention");
-      const request = JSON.parse(value.body);
-      if (!/^[a-f0-9]{32}$/.test(id) || request.operation !== value.operation || !Array.isArray(request.id)
-          || request.id.length !== 16 || request.id.some((byte: unknown) => typeof byte !== "number" || !Number.isInteger(byte) || byte < 0 || byte > 255)
-          || request.id.map((byte: number) => byte.toString(16).padStart(2, "0")).join("") !== id) throw new Error("invalid_intention");
-      return value as Intention;
+      return parseIntention(id, JSON.parse(text));
     },
     async remove(id) { storage.removeItem(prefix + id); },
     async list() {
@@ -162,4 +154,15 @@ export function webIntentionStore(storage: Pick<Storage, "getItem" | "setItem" |
       return ids.sort();
     },
   };
+}
+
+export function parseIntention(id: string, value: unknown): Intention {
+  if (!value || typeof value !== "object" || !("operation" in value) || !("body" in value) || !("subject" in value)
+      || Object.keys(value).sort().join(",") !== "body,operation,subject" || typeof value.subject !== "string" || !/^[a-f0-9]{32}$/.test(value.subject)
+      || typeof value.operation !== "string" || !operations.includes(value.operation as Operation) || typeof value.body !== "string") throw new Error("invalid_intention");
+  const request = JSON.parse(value.body);
+  if (!/^[a-f0-9]{32}$/.test(id) || !request || typeof request !== "object" || request.operation !== value.operation || !Array.isArray(request.id)
+      || request.id.length !== 16 || request.id.some((byte: unknown) => typeof byte !== "number" || !Number.isInteger(byte) || byte < 0 || byte > 255)
+      || request.id.map((byte: number) => byte.toString(16).padStart(2, "0")).join("") !== id) throw new Error("invalid_intention");
+  return value as Intention;
 }

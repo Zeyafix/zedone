@@ -1,3 +1,4 @@
+import { denyPendingWrites, allowPendingWrites, readPending } from "./ui-pending.mjs";
 import assert from "node:assert/strict";
 
 export async function checkWorkspace(page, url, session) {
@@ -62,6 +63,7 @@ export async function checkWorkspace(page, url, session) {
   await column.waitFor();
   assert.equal(page.url(), boardUrl, "board navigation survives reload");
   assert.equal(await page.evaluate(() => localStorage.length), 0, "confirmed commands leave no pending state");
+  assert.deepEqual(await readPending(page, "shell"), [], "confirmed commands leave no IndexedDB pending state");
   await button("Создать колонку").click();
   await page.keyboard.press("Escape");
   assert.equal(await button("Создать колонку").evaluate(el => el === document.activeElement), true, "cancel restores focus");
@@ -97,12 +99,12 @@ export async function checkWorkspace(page, url, session) {
   await dialog.getByRole("alert").filter({ hasText: "Результат неизвестен" }).waitFor();
   assert.equal(bodies.length, 3);
   assert.equal(new Set(bodies).size, 1);
-  const savedBefore = await page.evaluate(() => Object.fromEntries(Object.entries(localStorage)));
+  const savedBefore = await readPending(page, "shell");
   assert.equal(Object.keys(savedBefore).length, 1);
   assert.ok(!JSON.stringify(savedBefore).includes(session.key), "credential is never persisted");
   await page.reload();
   await button("Проверить результат").waitFor();
-  assert.deepEqual(await page.evaluate(() => Object.fromEntries(Object.entries(localStorage))), savedBefore);
+  assert.deepEqual(await readPending(page, "shell"), savedBefore);
   await page.unroute("**/v1/commands/space.create");
   await button("Проверить результат").click();
   await page.getByRole("heading", { name: "Незавершённые действия", exact: true }).waitFor({ state: "hidden" });
@@ -130,17 +132,14 @@ export async function checkWorkspace(page, url, session) {
 
   let deliveries = 0;
   await page.route("**/v1/commands/space.create", route => { deliveries++; return route.continue(); });
-  await page.evaluate(() => {
-    window.__saveItem = Storage.prototype.setItem;
-    Storage.prototype.setItem = () => { throw new DOMException("quota", "QuotaExceededError"); };
-  });
+  await denyPendingWrites(page);
   await button("Создать пространство").click();
   await dialog.getByRole("textbox").fill("Не отправлять");
   await dialog.getByRole("button", { name: "Создать пространство", exact: true }).click();
   await dialog.getByRole("alert").filter({ hasText: "Запрос не отправлен" }).waitFor();
   assert.equal(deliveries, 0);
   assert.equal(await dialog.getByRole("textbox").inputValue(), "Не отправлять");
-  await page.evaluate(() => { Storage.prototype.setItem = window.__saveItem; delete window.__saveItem; });
+  await allowPendingWrites(page);
   await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
   await page.unroute("**/v1/commands/space.create");
   await page.goto(`${url}/#/spaces`);

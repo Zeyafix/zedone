@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { chromium } from "playwright";
+import { readPending } from "./ui-pending.mjs";
 
 const root = resolve(import.meta.dir, "..");
 const reports = resolve(root, "docs/reports/ui-installation-cleanup");
@@ -65,6 +66,17 @@ for (const executablePath of paths) for (const touch of [false, true]) for (cons
     await selectionReady();
     assert.equal(await work.isChecked(), false); assert.equal(await automatic.isChecked(), false); assert.equal(await prepare.isDisabled(), true);
     await page.evaluate(() => { localStorage.setItem("cleanup-preserved-setting", "chosen"); localStorage.setItem("zedone.pending.v1.cleanup-test.normal", "normal pending action"); });
+    await page.evaluate(() => new Promise((resolve, reject) => {
+      const request = indexedDB.open("zedone.pending.v2", 1);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const database = request.result;
+        const transaction = database.transaction("intentions", "readwrite");
+        transaction.objectStore("intentions").put("normal IndexedDB action", "cleanup-test.normal");
+        transaction.oncomplete = () => { database.close(); resolve(); };
+        transaction.onabort = () => { database.close(); reject(transaction.error); };
+      };
+    }));
     await work.setChecked(working); await automatic.setChecked(copies); await prepare.click();
     await panel.getByRole("heading", { name: "Состав очистки подготовлен", exact: true }).waitFor();
     assert.deepEqual(await tree(backups), originalCopies);
@@ -99,7 +111,7 @@ for (const executablePath of paths) for (const touch of [false, true]) for (cons
     await repeat.waitFor();
     await page.waitForFunction(() => [...document.querySelectorAll("button")].some(b => b.textContent === "Проверить результат очистки" && !b.disabled));
     assert.equal(await page.evaluate(() => localStorage.getItem("cleanup-preserved-setting")), "chosen", "Unknown outcome must not erase saved original request");
-    const saved = await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("zedone.pending.v1.installation-cleanup.")).map(k => localStorage.getItem(k)));
+    const saved = await readPending(page, "installation-cleanup");
     assert.equal(saved.length, 1);
     let updateRequested;
     if (!working) {
@@ -108,7 +120,7 @@ for (const executablePath of paths) for (const touch of [false, true]) for (cons
         && JSON.parse(request.postData()).parameters.action === "inspect");
     }
     await page.reload(); await repeat.waitFor();
-    assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("zedone.pending.v1.installation-cleanup.")).map(k => localStorage.getItem(k))), saved);
+    assert.deepEqual(await readPending(page, "installation-cleanup"), saved);
     lose = false;
     if (!working) {
       await updateRequested;
@@ -133,6 +145,7 @@ for (const executablePath of paths) for (const touch of [false, true]) for (cons
     assert.ok(requests.length >= 2); assert.ok(requests.every(body => body === requests[0]), "Replay must retain id, expected, plan and confirmation");
     assert.equal(await page.evaluate(() => localStorage.getItem("cleanup-preserved-setting")), working ? null : "chosen");
     assert.equal(await page.evaluate(() => localStorage.getItem("zedone.pending.v1.cleanup-test.normal")), working ? null : "normal pending action");
+    assert.deepEqual(await readPending(page, "cleanup-test"), working ? [] : ["normal IndexedDB action"]);
     assert.deepEqual(await readFile(resolve(directory, "manual-export.zedone")), exported);
     assert.deepEqual(await tree(resolve(directory, "other-device")), otherDevice);
     if (!copies) assert.deepEqual(await tree(backups), originalCopies);
@@ -159,7 +172,7 @@ for (const executablePath of paths) for (const touch of [false, true]) for (cons
       await page.getByText("До очистки", { exact: true }).first().waitFor();
     }
     await page.reload();
-    assert.equal(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("zedone.pending.v1.installation-cleanup.")).length), 0);
+    assert.equal((await readPending(page, "installation-cleanup")).length, 0);
     console.log(`Installation cleanup ${working}/${copies}/${touch ? "touch" : "desktop"}: default off, cancel, warning, lost outcome/reload/original replay, independent scope, foreign data and reopen passed.`);
   } catch (error) {
     const page = browser?.contexts()[0]?.pages()[0];

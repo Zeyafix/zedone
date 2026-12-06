@@ -1,3 +1,4 @@
+import { denyPendingWrites, allowPendingWrites, readPending } from "./ui-pending.mjs";
 import assert from "node:assert/strict";
 
 export async function checkHistory(page, { tap, fill, back: platformBack = () => page.keyboard.press("Escape"), dismissKeyboard = async () => {} } = {}) {
@@ -185,15 +186,12 @@ export async function checkHistory(page, { tap, fill, back: platformBack = () =>
     await choose(original[0].id);
     let sent = 0;
     await page.route("**/v1/commands/card.restore_text", route => { sent++; return route.continue(); });
-    await page.evaluate(() => {
-      window.historySavedSetItem = Storage.prototype.setItem;
-      Storage.prototype.setItem = function(key, value) { if (key.includes("pending")) throw new DOMException("blocked", "QuotaExceededError"); window.historySavedSetItem.call(this, key, value); };
-    });
+    await denyPendingWrites(page);
     const preserved = await current(), preservedHistory = (await history()).versions;
     await click("[data-history-restore]");
     await page.waitForFunction(() => document.querySelector('.card-editor > [role="alert"]')?.textContent.includes("Запрос не отправлен"));
     assert.equal(sent, 0); assert.deepEqual(await current(), preserved);
-    await page.evaluate(() => { Storage.prototype.setItem = window.historySavedSetItem; delete window.historySavedSetItem; });
+    await allowPendingWrites(page);
     await page.unroute("**/v1/commands/card.restore_text"); await click("[data-history-refresh]"); await loaded(); await choose(original[0].id);
     sent = 0;
     await page.route("**/v1/commands/card.restore_text", route => { sent++; return route.fulfill({ json: { status: "error", error: { code: "access_denied" } } }); });
@@ -208,11 +206,11 @@ export async function checkHistory(page, { tap, fill, back: platformBack = () =>
     await choose(original[0].id); await click("[data-history-restore]");
     await page.waitForFunction(() => document.querySelector('.card-editor > [role="alert"]')?.textContent.includes("Результат неизвестен"));
     assert.equal(bodies.length, 3); assert.equal(new Set(bodies).size, 1);
-    const pending = await page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.includes("pending"))));
+    const pending = await readPending(page, "shell");
     await edit("После восстановления", "Не отменять повтором");
     const latest = await current(), latestHistory = (await history()).versions;
     await page.reload(); await page.locator(".pending-list li button:first-child").waitFor();
-    assert.deepEqual(await page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.includes("pending")))), pending);
+    assert.deepEqual(await readPending(page, "shell"), pending);
     await page.unroute("**/v1/commands/card.restore_text");
     let replay;
     await page.route("**/v1/commands/card.restore_text", route => { replay = route.request().postData(); return route.continue(); });

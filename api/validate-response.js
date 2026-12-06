@@ -1822,8 +1822,7 @@ validate49.evaluated = {"dynamicProps":true,"dynamicItems":false};
 
 export const CommandResponse_SpaceArchive = validate53;
 const schema62 = {"oneOf":[{"$ref":"#/$defs/CommandSuccess_SpaceArchive"},{"$ref":"#/$defs/CommandFailure"}],"description":"Transport JSON is explicitly tagged, never Rust Result's Ok/Err encoding.\nA success confirms the original completion, not the current object state.\nConstruct success only AFTER the storage transaction commits. Cancellation,\na lost response or uncertain commit must never be converted to success."};
-const schema63 = {"type":"object","required":["status","result","replayed"],"properties":{"replayed":{"type":"boolean"},"result":{"type":"object","required":["archive"],"properties":{"archive":{"type":"string","pattern":"^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"}},"additionalProperties":false},"status":{"$ref":"#/$defs/SuccessStatus"}},"additionalProperties":false};
-const pattern4 = new RegExp("^([0-9a-f]{2}){1,1048576}(?![\\s\\S])", "u");
+const schema63 = {"type":"object","required":["status","result","replayed"],"properties":{"replayed":{"type":"boolean"},"result":{"type":"object","required":["archive"],"properties":{"archive":{"type":"string","archiveBytes":134217728}},"additionalProperties":false},"status":{"$ref":"#/$defs/SuccessStatus"}},"additionalProperties":false};
 
 function validate54(data, {instancePath="", parentData, parentDataProperty, rootData=data, dynamicAnchors={}}={}){
 let vErrors = null;
@@ -1889,8 +1888,8 @@ let data2 = data1.archive;
 const _errs7 = errors;
 if(errors === _errs7){
 if(typeof data2 === "string"){
-if(!pattern4.test(data2)){
-validate54.errors = [{instancePath:instancePath+"/result/archive",schemaPath:"#/properties/result/properties/archive/pattern",keyword:"pattern",params:{pattern: "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"},message:"must match pattern \""+"^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"+"\""}];
+if(data2.length < 2 || data2.length > 134217728 * 2 || data2.length % 2 !== 0 || /[^0-9a-f]/.test(data2)){
+validate54.errors = [{instancePath:instancePath+"/result/archive",schemaPath:"#/properties/result/properties/archive/archiveBytes",keyword:"archiveBytes",params:{},message:"must pass \"archiveBytes\" keyword validation"}];
 return false;
 }
 }
@@ -16556,6 +16555,7 @@ return errors === 0;
 }
 validate237.evaluated = {"dynamicProps":true,"dynamicItems":false};
 
+export const archiveByteLimit = 134217728;
 const responseValidators = Object.freeze({
 "access.inspect": CommandResponse_AccessSnapshot,
 "access.issue": CommandResponse_AccessSnapshot,

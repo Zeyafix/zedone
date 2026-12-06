@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { createMutation, deliverMutation, errorMessage } from "./workspace-api";
-import { nativeFiles, openNativeArchive, readArchive, saveArchive } from "./snapshot-files";
+import { fileLimitLabel, nativeFiles, openNativeArchive, readArchive, saveArchive } from "./snapshot-files";
 
 const props = defineProps<{ blocked: boolean; space?: string }>();
 const emit = defineEmits<{ busy: [value: boolean]; changed: [] }>();
@@ -22,7 +22,7 @@ function fileError(cause: unknown) {
   if (cause instanceof Error && cause.message === "file_read") return "Не удалось прочитать выбранный файл. Пространство не создано; выберите доступный файл снова.";
   if (cause instanceof Error && cause.message === "file_save") return "Не удалось подтвердить сохранение файла. Архив остался подготовленным; повторите сохранение. Проверьте папку назначения и удалите незавершённый файл, если он появился.";
   return cause instanceof Error && cause.message === "invalid_file"
-    ? "Файл пуст, повреждён, не поддерживается или превышает 1 MiB. Пространство не создано."
+    ? `Файл пуст, повреждён, не поддерживается или превышает ${fileLimitLabel}. Пространство не создано.`
     : errorMessage(cause);
 }
 async function run(action: () => Promise<void>) {
@@ -80,7 +80,7 @@ async function save() {
   <section class="space-transfer" aria-label="Перенос пространства" :aria-busy="working">
     <details ref="details">
     <summary>Перенос пространства</summary>
-    <p>Полный архив включает историю и корзину. Импорт создаёт независимую копию без подключений и чужих прав. Текущая передача — до 1 MiB.</p>
+    <p>Полный архив включает историю и корзину. Импорт создаёт независимую копию без подключений и чужих прав. Текущая передача — до {{ fileLimitLabel }}.</p>
     <div class="view-actions">
       <button v-if="space" :disabled="blocked || working" @click="transfer('space.export')">Подготовить экспорт</button>
       <button :disabled="blocked || working" @click="choose">Выбрать файл для импорта</button>

@@ -1,3 +1,4 @@
+import { denyPendingWrites, allowPendingWrites, readPending } from "./ui-pending.mjs";
 import assert from "node:assert/strict";
 
 export async function checkTrash(page, { tap, back = () => page.keyboard.press("Escape") } = {}) {
@@ -183,10 +184,10 @@ export async function checkTrash(page, { tap, back = () => page.keyboard.press("
     let deliveries = 0;
     await page.route("**/v1/commands/trash.purge", route => { deliveries++; return route.continue(); });
     await click(".purge-all"); await click(".purge-confirmation input");
-    await page.evaluate(() => { window.__trashSetItem = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new DOMException("quota", "QuotaExceededError"); }; });
+    await denyPendingWrites(page);
     await click(submit); await page.locator(`${dialog} [role="alert"]`).waitFor();
     assert.equal(deliveries, 0);
-    await page.evaluate(() => { Storage.prototype.setItem = window.__trashSetItem; delete window.__trashSetItem; });
+    await allowPendingWrites(page);
     await back(); await closed(); await page.unroute("**/v1/commands/trash.purge");
     const denied = [];
     const beforeDenial = await snapshot("column", oldColumn);
@@ -206,11 +207,11 @@ export async function checkTrash(page, { tap, back = () => page.keyboard.press("
     await click(".purge-all"); await click(".purge-confirmation input"); await click(submit);
     await page.locator(`${dialog} [role="alert"]`).filter({ hasText: "Результат неизвестен" }).waitFor();
     assert.equal(bodies.length, 3); assert.equal(new Set(bodies).size, 1);
-    const pending = await page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.includes("pending"))));
+    const pending = await readPending(page, "shell");
     await life("card", one, "trash");
     const later = await snapshot("card", one);
     await page.reload(); await page.locator(".pending-list li button:first-child").waitFor();
-    assert.deepEqual(await page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.includes("pending")))), pending);
+    assert.deepEqual(await readPending(page, "shell"), pending);
     await page.unroute("**/v1/commands/trash.purge"); await click(".pending-list li button:first-child"); await settled();
     assert.deepEqual(await snapshot("card", one), later);
     assert.equal(await page.locator(".pending-list li").count(), 0);

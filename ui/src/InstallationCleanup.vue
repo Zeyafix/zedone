@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription, DialogClose } from "reka-ui";
 import { inspectCleanup, pendingCleanup, prepareCleanup, deliverCleanup, forgetCleanup, cleanupError, type CleanupView, type CleanupCommand } from "./installation-cleanup-api";
 import { inspectMaintenance, prepareMaintenance, deliverMaintenance, maintenanceError } from "./maintenance-api";
+import { resetIntentionStore } from "./intention-store";
 
 const props = defineProps<{ settings: boolean; ready: boolean }>();
 const emit = defineEmits<{ mode: [ready: boolean]; active: [active: boolean] }>();
@@ -27,9 +28,7 @@ async function refresh() {
   emit("mode", state.value.normal_ready);
   const epoch = state.value.reset_epoch;
   if (epoch && localStorage.getItem("zedone-cleanup-epoch") !== epoch && pending.value.length === 0) {
-    localStorage.clear();
-    localStorage.setItem("zedone-cleanup-epoch", epoch);
-    location.reload();
+    if (await resetIntentionStore(epoch)) location.reload();
   }
 }
 async function load() {

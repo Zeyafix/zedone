@@ -59,6 +59,20 @@ fun verifySelectedBackupFolder(instrumentation: Instrumentation) {
       val hash=java.security.MessageDigest.getInstance("SHA-256").digest(byteArrayOf(0,1,2)).map {it.toInt() and 255}
       execute("remove_checked",listOf(directory,"staged.bin"),hash,offset=3)
       check(execute("read",listOf(directory,"probe.bin"),limit=3).getJSONArray("bytes").toString()=="[9]")
+      execute("write",listOf(directory,"probe.bin"),emptyList())
+      val expected=java.security.MessageDigest.getInstance("SHA-256")
+      val actual=java.security.MessageDigest.getInstance("SHA-256")
+      for(index in 0 until 33) {
+        val count=if(index==32) 17 else 65536
+        val bytes=ByteArray(count){((index*65536+it)%251).toByte()}
+        expected.update(bytes)
+        execute("append",listOf(directory,"probe.bin"),bytes.map {it.toInt() and 255},index*65536L)
+        val read=execute("read_chunk",listOf(directory,"probe.bin"),offset=index*65536L,limit=65536).getJSONArray("bytes")
+        check(read.length()==count)
+        actual.update(ByteArray(count){read.getInt(it).toByte()})
+      }
+      check(expected.digest().contentEquals(actual.digest()))
+      check(execute("read_chunk",listOf(directory,"probe.bin"),offset=32*65536L+17,limit=65536).getJSONArray("bytes").length()==0)
     } finally {
       execute("remove_file",listOf(directory,"probe.bin"))
       execute("remove_dir",listOf(directory))

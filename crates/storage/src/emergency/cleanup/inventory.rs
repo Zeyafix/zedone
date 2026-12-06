@@ -231,7 +231,7 @@ pub(super) fn prepare(e: &Emergency, state: &State, work: &mut Work) -> StorageR
         return Err(StorageError::InvalidDatabase);
     }
     let serialized = serde_json::to_vec(&work.public).map_err(|_| StorageError::Unavailable)?;
-    if serialized.len() > zedone_core::snapshots::MAX_ARCHIVE_BYTES {
+    if serialized.len() > 1024 * 1024 {
         return Err(StorageError::Unavailable);
     }
     Ok(())

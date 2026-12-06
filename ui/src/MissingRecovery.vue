@@ -2,7 +2,7 @@
 import { nextTick, onUnmounted, ref, watch } from "vue";
 import type { components } from "../../api/schema";
 import { createMutation, deliverMutation, errorMessage, mutationCredential, read } from "./workspace-api";
-import { nativeFiles, openNativeArchive, readArchive } from "./snapshot-files";
+import { fileLimitLabel, nativeFiles, openNativeArchive, readArchive } from "./snapshot-files";
 
 const props = defineProps<{ blocked: boolean; ready: boolean }>();
 const emit = defineEmits<{ busy: [value: boolean]; restored: [space: string] }>();
@@ -22,7 +22,7 @@ async function work(action: () => Promise<void>) {
     confirmed.value = false;
     if (["stale_state", "invalid_request", "invalid_file", "file_read", "identity_changed"].includes(code)) clear();
     error.value = code === "stale_state" ? "Пространство уже существует или состояние изменилось. Для существующего пространства выберите обычное восстановление со страховочным снимком."
-      : ["invalid_request", "invalid_file"].includes(code) ? "Файл пуст, повреждён, несовместим или превышает 1 MiB. Восстановление не выполнено."
+      : ["invalid_request", "invalid_file"].includes(code) ? `Файл пуст, повреждён, несовместим или превышает ${fileLimitLabel}. Восстановление не выполнено.`
       : code === "file_read" ? "Не удалось прочитать файл. Выберите доступную копию снова." : errorMessage(cause);
   } finally { working.value = false; emit("busy", false); }
 }

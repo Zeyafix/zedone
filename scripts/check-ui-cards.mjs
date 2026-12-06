@@ -1,3 +1,4 @@
+import { denyPendingWrites, allowPendingWrites, readPending } from "./ui-pending.mjs";
 import assert from "node:assert/strict";
 
 export async function checkCards(page, url, session) {
@@ -85,14 +86,14 @@ export async function checkCards(page, url, session) {
   await create("Неизвестный результат", text);
   await dialog.getByRole("alert").filter({ hasText: "Результат неизвестен" }).waitFor();
   assert.equal(bodies.length, 3); assert.equal(new Set(bodies).size, 1);
-  const pending = await page.evaluate(() => Object.fromEntries(Object.entries(localStorage)));
+  const pending = await readPending(page, "shell");
   assert.equal(Object.keys(pending).length, 1);
   assert.ok(!JSON.stringify(pending).includes(session.key));
   const saved = (await list()).find(card => card.titles[0] === "Неизвестный результат");
   assert.ok(saved);
   assert.equal((await command("card.edit", { space, card: saved.card, expected: saved.version, title: "Новее ответа", description: "Сохранено агентом" })).status, "ok");
   await page.reload(); await button("Проверить результат").waitFor();
-  assert.deepEqual(await page.evaluate(() => Object.fromEntries(Object.entries(localStorage))), pending);
+  assert.deepEqual(await readPending(page, "shell"), pending);
   assert.equal(bodies.length, 3, "restart never retries automatically");
   await page.unroute("**/v1/commands/card.create");
   await button("Проверить результат").click();
@@ -127,14 +128,11 @@ export async function checkCards(page, url, session) {
 
   let deliveries = 0;
   await page.route("**/v1/commands/card.create", route => { deliveries++; return route.continue(); });
-  await page.evaluate(() => {
-    window.__saveItem = Storage.prototype.setItem;
-    Storage.prototype.setItem = () => { throw new DOMException("quota", "QuotaExceededError"); };
-  });
+  await denyPendingWrites(page);
   await create("Не отправлять", "Останется в форме");
   await dialog.getByRole("alert").filter({ hasText: "Запрос не отправлен" }).waitFor();
   assert.equal(deliveries, 0); assert.equal(await field("Описание").inputValue(), "Останется в форме");
-  await page.evaluate(() => { Storage.prototype.setItem = window.__saveItem; delete window.__saveItem; });
+  await allowPendingWrites(page);
   await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
   await page.unroute("**/v1/commands/card.create");
   await page.setViewportSize({ width: 360, height: 760 });

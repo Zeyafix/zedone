@@ -19,6 +19,7 @@ const nodeVersion = process.env.UI_NODE_VERSION || versions.node;
 assert.equal(node.stdout.toString().trim(), `v${nodeVersion}`, "vue-tsc Node runtime mismatch");
 console.log(`vue-tsc runtime Node ${nodeVersion}; repository baseline ${versions.node}`);
 if (mode !== "--conflicts") {
+  run([process.execPath, "scripts/check-indexeddb-intentions.mjs"]);
   run([process.execPath, "test", resolve(root, "tests/android-package.test.mjs")]);
   run([process.execPath, "test", resolve(root, "tests/pairing-readiness-diagnostics.test.mjs")]);
   run([process.execPath, "test", resolve(root, "tests/qr-scanner.test.ts")]);
@@ -35,6 +36,10 @@ run(["cargo", `+${versions.rust}`, "build", "--manifest-path", "ui/src-tauri/Car
 if (mode !== "--conflicts") run(["cargo", `+${versions.rust}`, "build", "-p", "zedone-adapters", "--bin", "zedone", "--locked", "--offline"]);
 if (mode !== "--conflicts") run([process.execPath, "scripts/check-desktop-lifecycle.mjs"]);
 run([process.execPath, "scripts/check-ui-browser.mjs", mode || "--main"]);
+if (mode !== "--conflicts") {
+  run(["cargo", `+${versions.rust}`, "build", "--manifest-path", "ui/src-tauri/Cargo.toml", "--example", "shell-fixture", "--release", "--locked", "--offline"]);
+  run([process.execPath, "scripts/check-ui-large-import.mjs"]);
+}
 if (mode !== "--conflicts") run([process.execPath, "scripts/check-ui-maintenance.mjs"]);
 if (mode !== "--conflicts") run([process.execPath, "scripts/check-ui-installation-cleanup.mjs"]);
 if (!mode) run([process.execPath, "scripts/check-ui-browser.mjs", "--conflicts"]);

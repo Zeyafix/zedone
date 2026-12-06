@@ -51,19 +51,35 @@ use zedone_storage::Storage;
 
 pub const MAX_REQUEST_BYTES: usize = 64 * 1024;
 pub const MAX_EXCHANGE_BYTES: usize = 3 * 1024 * 1024;
+pub const MAX_ARCHIVE_JSON_BYTES: usize = snapshots::MAX_ARCHIVE_BYTES * 2 + MAX_REQUEST_BYTES;
 
 pub fn request_limit(operation: &str) -> usize {
     if matches!(
         operation,
-        "sync.push"
-            | "space.import"
+        "space.import"
             | "space.recovery.restore"
             | "space.recovery.inspect_missing"
             | "space.recovery.restore_missing"
     ) {
+        MAX_ARCHIVE_JSON_BYTES
+    } else if operation == "sync.push" {
         MAX_EXCHANGE_BYTES
     } else {
         MAX_REQUEST_BYTES
+    }
+}
+
+pub fn response_limit(operation: &str) -> usize {
+    if operation.split_once('.').is_some_and(|(domain, _)| {
+        matches!(
+            domain,
+            "space" | "column" | "card" | "tag" | "trash" | "history"
+        )
+    }) || matches!(operation, "backups.catalog.read")
+    {
+        MAX_ARCHIVE_JSON_BYTES
+    } else {
+        8 * 1024 * 1024
     }
 }
 

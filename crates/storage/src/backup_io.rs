@@ -152,6 +152,22 @@ pub fn list(path: &Path) -> StorageResult<Vec<Entry>> {
 }
 
 pub fn read(path: &Path, limit: usize) -> StorageResult<Vec<u8>> {
+    if limit > 65536 && path.to_str().is_some_and(|text| text.starts_with("saf-")) {
+        let mut bytes = Vec::new();
+        loop {
+            let part = chunk(path, bytes.len() as u64)?;
+            if part.len() > limit - bytes.len() {
+                return Err(StorageError::InvalidDatabase);
+            }
+            bytes
+                .try_reserve(part.len())
+                .map_err(|_| StorageError::Unavailable)?;
+            bytes.extend_from_slice(&part);
+            if part.len() < 65536 {
+                return Ok(bytes);
+            }
+        }
+    }
     if let Some(r) = external(path, "read", None, limit) {
         return r.and_then(|v| {
             if v.bytes.len() <= limit {
@@ -183,6 +199,15 @@ pub fn mkdir(path: &Path) -> StorageResult<()> {
 }
 
 pub fn write(path: &Path, bytes: &[u8], create: bool) -> StorageResult<()> {
+    if bytes.len() > 65536
+        && let Some(reply) = external(path, if create { "create" } else { "write" }, Some(&[]), 0)
+    {
+        reply?;
+        for (index, part) in bytes.chunks(65536).enumerate() {
+            append(path, (index * 65536) as u64, part)?;
+        }
+        return Ok(());
+    }
     if let Some(r) = external(
         path,
         if create { "create" } else { "write" },
@@ -280,6 +305,9 @@ pub fn chunk(path: &Path, offset: u64) -> StorageResult<Vec<u8>> {
     Ok(bytes)
 }
 pub fn append(path: &Path, offset: u64, bytes: &[u8]) -> StorageResult<()> {
+    if bytes.len() > 65536 {
+        return Err(StorageError::InvalidDatabase);
+    }
     if let Some(reply) = external_chunk(path, "append", Some(bytes), offset) {
         return reply.map(|_| ());
     }
@@ -303,6 +331,9 @@ fn external_chunk(
     let (root, rest) = text.split_once('/')?;
     let root = root.strip_prefix("saf-")?;
     Some((|| {
+        if root.is_empty() || !root.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(StorageError::InvalidDatabase);
+        }
         let parts: Vec<String> = rest.split('/').map(str::to_owned).collect();
         if parts.iter().any(|s| !valid_name(s)) {
             return Err(StorageError::InvalidDatabase);
@@ -321,3 +352,6 @@ fn external_chunk(
         Ok(result)
     })())
 }
+
+#[cfg(test)]
+mod tests;

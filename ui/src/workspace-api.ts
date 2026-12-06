@@ -1,6 +1,7 @@
 import type { components } from "../../api/schema";
 import validateResponse, { type Operation, type Parameters } from "../../api/validate-response.js";
-import { CommandClient, prepare, webIntentionStore, type Intention } from "../../client/commands";
+import { CommandClient, prepare, type Intention } from "../../client/commands";
+import { intentionStore } from "./intention-store";
 import { localCredential, localTransport } from "./connection";
 
 type Schemas = components["schemas"];
@@ -53,7 +54,7 @@ type Reads = {
   "history.inspect": HistoryPreview;
 };
 export type Pending = { id: string; intention: Intention };
-const store = () => webIntentionStore(localStorage, "shell");
+const store = () => intentionStore("shell");
 
 export async function read<O extends keyof Reads>(operation: O, parameters: Parameters[O]): Promise<Reads[O]> {
   const controller = new AbortController();
@@ -127,6 +128,8 @@ export const errorMessage = (error: unknown): string => {
     invalid_request: "Проверьте введённые данные и их длину. Заголовок карточки не может быть пустым; название пространства или колонки можно оставить пустым.",
     incompatible_sync: "Обмен остановлен: протокол или формат данных другого устройства не поддерживается. Локальные правки сохранены. После восстановления совместимости обмен продолжится автоматически, если пространство не на явной паузе.",
     pending_exists: "Сначала проверьте результат незавершённого действия ниже.",
+    intention_store_unavailable: "Не удалось сохранить или прочитать действие на устройстве. Проверьте свободное место и доступность хранилища, затем повторите. Новое действие без сохранения не отправляется.",
+    intention_mismatch: "Копии сохранённого действия различаются. Они сохранены для проверки; отправка остановлена.",
     command_mismatch: "Сохранённая команда не совпала с ранее принятой. Проверьте данные перед новым действием.",
     draft_locked: "Этот черновик открыт в другой вкладке. Закройте его там и повторите.",
     draft_lock_unavailable: "Безопасное хранение черновика сейчас недоступно. Попробуйте открыть редактор снова.",

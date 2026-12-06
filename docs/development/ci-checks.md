@@ -905,3 +905,56 @@ host_start/listener_shutdown/load_identity/listener_start/publish. PID оста�
 поздняя готовность не отменяют первоначальный failure. Stage-файл удаляется
 вместе с fixture; обычные debug/release сборки его не создают. Успешные повторы
 не доказывают исправление исходного startup failure; [EV-180](../agent/verification/EV-180-android-pairing-startup.md).
+
+
+## Регрессии большого переноса
+
+Host main (`bun run ui:check --main`) выполняет текущие IndexedDB browser
+checks и File tests, явно собирает release `shell-fixture` и запускает
+`check-ui-large-import.mjs` на архиве больше18 МиБ. Этот отдельный сценарий
+использует release для большого графа; обычные debug Rust/UI suites сохраняются.
+Runner выбирает release binary в текущем `CARGO_TARGET_DIR`, без fallback
+на старую debug fixture. CI-routing regression проверяет вызовы и порядок build.
+
+Android shell пересобирает APK/test APK, выполняет IndexedDB
+migration/отказы/restart/replay и native128 МиБ stream/hash/отказы с обязательным
+marker. Product Rust suites host/Android включают15511-change roundtrip,
+большие SAF IO requests и TLS9 МиБ positive/negative controls. Восстановленный
+cache не заменяет сборку и запуск текущих исходников. Подробности —
+[EV-200](../agent/verification/EV-200-large-transfer-ci.md).
+
+Routing action использует точные пути `./tests/...`: неявный путь Bun может
+работать как фильтр и захватить локальные ignored baseline-копии. Host
+runners используют абсолютные пути. Перед workspace-сценарием Android
+очищает отдельный namespace store-checks после последнего restart WebView;
+пустой localStorage и отсутствие завершённых intentions в IndexedDB проверяются
+отдельно. При отказе диагностика выводит категории записей без ключей/значений.
+Это не закрывает неизвестную причину прежнего GAP-032.
+
+Тест отмены update fetch использует paused clock Tokio и сигнал первого poll:
+shutdown не должен продвинуть виртуальное время. Реальная SQLite и очистка
+in-progress проверяются; скорость её записи не становится секундным лимитом
+для проверки отмены. Отрицательный контроль ожидания15s network timeout
+обязан отказать; runtime продукта и его deadlines не меняются.
+
+На PR170/88bb5ad три полных job исчерпали холодные бюджеты после добавления
+release fixture и пересборки native tests. Для `shell` теперь выделено15m
+на Linux и25m на Windows, для Android `product-native` —25m. Linux
+`product-build` получает15m для release и полного isolated unsafe контроля.
+Остальные host/Android jobs сохраняют10/20/15m, aggregates —1m, warm target —10m.
+Это переопределяет прежнее общее описание budgets выше. Порядок и состав
+проверок, runtime deadlines и критерии P09 не меняются; увеличение времени
+не принимает прежние cancelled jobs как passed. Guards исполняют выражения
+budget для каждого элемента матриц и сохраняют обязательность всех39 исходов.
+При изменении budgets сверяются все три независимых guard:
+`tests/ci-routing.test.mjs`, `prototypes/scripts/check-host-ci-suites.mjs` и
+`prototypes/scripts/check-android-ci-suites.mjs`. Каждый исполняет YAML
+expression и сверяет бюджет каждой suite.
+
+Конкурентный storage test различает безопасный отказ занятой SQLite до
+начала транзакции и stale после commit другого writer. После завершения
+обеих операций допустим один явный retry того же проигравшего запроса;
+финальный результат обязан быть StaleState. Реальный lock regression
+проверяет оба порядка winner, неизменённые JSON bytes/ID/version при retry,
+сохранность карточки/колонки и обратное восстановление. Случайный порядок
+первого конкурентного запуска и требование ровно одного winner сохраняются.

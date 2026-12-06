@@ -135,7 +135,15 @@ async fn post(service: &Service, operation: &str, body: &str, key: &str) -> Valu
         .await
         .unwrap();
     assert_eq!(response.headers()["cache-control"], "no-store");
-    serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap()).unwrap()
+    serde_json::from_slice(
+        &to_bytes(
+            response.into_body(),
+            zedone_adapters::response_limit(operation),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap()
 }
 
 #[tokio::test]

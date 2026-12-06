@@ -15,8 +15,8 @@ backup witness или файлы установки напрямую и не п�
 Ключ передаётся отдельно и никогда не входит в намерение. Для restore сначала
 выполнить inspect и сохранить его `version` как `expected`. Для pause использовать
 именно `pause_version`. Не брать вместо них version из space.read или карточки.
-Архив — lowercase hex полного ZEDSPACE v1, не путь на сервере. Предел — 1 MiB
-бинарных байтов/10000 changes и 3 MiB транспортного JSON только для restore.
+Архив — lowercase hex полного ZEDSPACE v1, не путь на сервере. Предел — 128 МиБ
+бинарных байтов/32768 changes и 256 МиБ + 64 КиБ транспортного JSON для restore.
 Остальные новые команды сохраняют обычный бюджет запроса 64 KiB.
 
 Restore требует существующее исходное пространство, совпадающий ID и общую
@@ -84,7 +84,7 @@ restore_missing дополнительно требуют актуального
 Повторное подключение и новые выдача/изменение/отзыв прав используют прежние
 операции; подключение и restart не снимают pause.
 
-Бюджеты ZEDSPACE прежние: 1 MiB/10000 changes, wire request до3 MiB; это не
+Бюджеты ZEDSPACE: 128 МиБ/32768 changes, wire request до 256 МиБ + 64 КиБ; это не
 продуктовый лимит пространства. Доказательства и ограничения —
 [EV-162](verification/EV-162-reinstallation-recovery.md),
 [ADR-0082](../architecture/decisions/0082-reinstallation-recovery.md).

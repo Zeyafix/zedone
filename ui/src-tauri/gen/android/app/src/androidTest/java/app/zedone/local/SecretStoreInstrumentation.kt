@@ -16,8 +16,10 @@ class SecretStoreInstrumentation : Instrumentation() {
   private var backupFolderProbe=false
   private var backupFolderRelease:String?=null
   private var cleanupSecrets:String?=null
-  override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); backupFolderProbe=arguments?.getString("backup_folder_probe")=="true";backupFolderRelease=arguments?.getString("backup_folder_release");cleanupSecrets=arguments?.getString("installation_cleanup_secrets");start() }
+  private var snapshotStreams=false
+  override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); backupFolderProbe=arguments?.getString("backup_folder_probe")=="true";backupFolderRelease=arguments?.getString("backup_folder_release");cleanupSecrets=arguments?.getString("installation_cleanup_secrets");snapshotStreams=arguments?.getString("snapshot_streams")=="true";start() }
   override fun onStart() {
+    if(snapshotStreams) { verifySnapshotStreams(this);return }
     cleanupSecrets?.let { installationCleanupSecrets(this,it);return }
     backupFolderRelease?.let { releaseBackupFolderPermission(this,it);return }
     if(backupFolderProbe) { verifySelectedBackupFolder(this);return }

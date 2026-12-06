@@ -9,28 +9,30 @@ struct Source {
     fail: bool,
 }
 
-struct Stalled;
+struct Stalled(Arc<Notify>);
 impl UpdateSource for Stalled {
     fn fetch(&self, _: Option<String>) -> Pin<Box<dyn Future<Output = FeedResult> + Send + '_>> {
-        Box::pin(std::future::pending())
+        Box::pin(async {
+            self.0.notify_one();
+            std::future::pending().await
+        })
     }
 }
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn shutdown_cancels_stalled_network_without_waiting_for_next_tick() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("zedone.sqlite");
     let storage = Storage::open(&path).await.unwrap();
-    let updates = Updates::start(storage.clone(), UpdateBuild::default(), Arc::new(Stalled));
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while !storage.update_in_progress().await.unwrap() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .unwrap();
-    tokio::time::timeout(Duration::from_secs(1), updates.shutdown())
-        .await
-        .unwrap();
+    let fetching = Arc::new(Notify::new());
+    let updates = Updates::start(
+        storage.clone(),
+        UpdateBuild::default(),
+        Arc::new(Stalled(fetching.clone())),
+    );
+    fetching.notified().await;
+    let shutdown_at = tokio::time::Instant::now();
+    updates.shutdown().await;
+    assert_eq!(tokio::time::Instant::now(), shutdown_at);
     assert!(!storage.update_in_progress().await.unwrap());
     storage.shutdown().await.unwrap();
 }

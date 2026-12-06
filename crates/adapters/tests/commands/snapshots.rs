@@ -45,12 +45,21 @@ async fn transfer_keeps_one_archive_and_one_import_across_transports_and_restart
     )
     .await;
     assert_eq!(created["status"], "ok");
+    storage
+        .transact(|ctx| {
+            use zedone_core::spaces::SpaceStore;
+            ctx.rename_space(&sid(1), &"x".repeat(5 * 1024 * 1024))?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     let export = request(2, "space.export", json!({"space":sid(1)}));
     let original = post(&service, "space.export", &export, &secret).await;
     assert_eq!(original["status"], "ok");
     assert_eq!(original["replayed"], false);
     let archive = original["result"]["archive"].as_str().unwrap();
-    assert!(archive.len() > zedone_adapters::MAX_REQUEST_BYTES);
+    assert!(archive.len() > 8 * 1024 * 1024);
+    assert!(archive.len() / 2 <= zedone_core::snapshots::MAX_ARCHIVE_BYTES);
     let import = request(3, "space.import", json!({"archive":archive}));
     let copied = cli(&dir, &secret, "space.import", &import);
     assert_eq!(copied["status"], "ok");
@@ -153,16 +162,112 @@ async fn transfer_keeps_one_archive_and_one_import_across_transports_and_restart
         repeated,
         json!({"status":"ok","result":copied["result"],"replayed":true})
     );
-    let all = call(
-        &service,
-        &secret,
-        10,
-        "space.list",
-        json!({"include_trashed":true}),
+    let all: Value = serde_json::from_str(
+        &ipc::invoke(
+            &service,
+            "space.list",
+            &request(10, "space.list", json!({"include_trashed":true})),
+            &secret,
+        )
+        .await,
     )
-    .await;
+    .unwrap();
     assert_eq!(all["result"]["spaces"].as_array().unwrap().len(), 3);
     storage.shutdown().await.unwrap();
+}
+
+#[test]
+fn archive_budgets_cover_import_recovery_and_all_archive_responses_without_raising_sync() {
+    use zedone_adapters::{
+        MAX_ARCHIVE_JSON_BYTES, MAX_EXCHANGE_BYTES, MAX_REQUEST_BYTES, request_limit,
+        response_limit,
+    };
+    assert_eq!(
+        MAX_ARCHIVE_JSON_BYTES,
+        2 * 128 * 1024 * 1024 + MAX_REQUEST_BYTES
+    );
+    for operation in [
+        "space.import",
+        "space.recovery.restore",
+        "space.recovery.inspect_missing",
+        "space.recovery.restore_missing",
+    ] {
+        assert_eq!(request_limit(operation), MAX_ARCHIVE_JSON_BYTES);
+    }
+    for operation in [
+        "space.export",
+        "space.backups.read",
+        "backups.catalog.read",
+        "space.recovery.read_backup",
+        "space.list",
+        "space.read",
+        "card.list",
+        "card.search",
+        "column.list",
+        "tag.list",
+        "trash.inspect",
+        "history.inspect",
+    ] {
+        assert_eq!(response_limit(operation), MAX_ARCHIVE_JSON_BYTES);
+    }
+    assert_eq!(request_limit("sync.push"), MAX_EXCHANGE_BYTES);
+    assert_eq!(request_limit("space.create"), MAX_REQUEST_BYTES);
+    assert_eq!(request_limit("unknown"), MAX_REQUEST_BYTES);
+    assert_eq!(response_limit("backups.folders"), 8 * 1024 * 1024);
+    assert_eq!(response_limit("sync.inspect"), 8 * 1024 * 1024);
+}
+
+#[tokio::test]
+async fn network_reads_space_data_above_eight_mib_and_keeps_metadata_bounded() {
+    let identity = channel::create_identity(&MemoryIdentity::default())
+        .await
+        .unwrap();
+    let pin = identity.fingerprint();
+    let body = serde_json::to_vec(&json!({
+        "status":"ok", "replayed":false,
+        "result":{"space":sid(1),"names":["x".repeat(9*1024*1024)],"state":"active", "deletion_groups":[],"empty":true,"version":vec![0;32]}
+    })).unwrap();
+    let router = axum::Router::new().route(
+        "/{*path}",
+        axum::routing::post(move || {
+            let body = body.clone();
+            async move { ([("content-type", "application/json")], body) }
+        }),
+    );
+    let listener =
+        network::SecureListener::start("127.0.0.1:0".parse().unwrap(), Arc::new(identity), router)
+            .await
+            .unwrap();
+    let secret = vec![1; 32];
+    let reply = network::command(
+        listener.address,
+        pin,
+        "/v1/commands/space.read",
+        &secret,
+        request(1, "space.read", json!({"space":sid(1)})).as_bytes(),
+    )
+    .await
+    .unwrap();
+    let zedone_core::wire::CommandResponse::Ok(reply) = reply else {
+        panic!("large read failed")
+    };
+    assert_eq!(
+        reply.result["names"][0].as_str().unwrap().len(),
+        9 * 1024 * 1024
+    );
+    assert_eq!(
+        network::command(
+            listener.address,
+            pin,
+            "/v1/commands/backups.folders",
+            &secret,
+            request(2, "backups.folders", json!({})).as_bytes()
+        )
+        .await
+        .unwrap_err(),
+        zedone_core::error::ErrorCode::OutcomeUnknown
+    );
+    listener.shutdown().await;
 }
 
 async fn created_space_version(service: &Service, secret: &str, id: u8, space: &str) -> Value {

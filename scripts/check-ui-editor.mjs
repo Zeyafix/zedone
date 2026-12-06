@@ -1,3 +1,4 @@
+import { readPending } from "./ui-pending.mjs";
 import assert from "node:assert/strict";
 
 export async function checkEditor(page, url, credential) {
@@ -22,7 +23,7 @@ export async function checkEditor(page, url, credential) {
   const saved = () => dialog.getByRole("status").filter({ hasText: /^Сохранено$/ }).waitFor();
   const drafts = () => page.getByRole("region", { name: "Черновики карточек", exact: true });
   const localDrafts = () => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("zedone.draft.")));
-  const intentions = () => page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.startsWith("zedone.pending."))));
+  const intentions = () => readPending(page, "shell");
   async function open() { await page.locator(".card-title").click(); await dialog.waitFor(); }
   async function edit() { await open(); await button("Редактировать").click(); await title().waitFor(); await saved(); }
   async function fill(nextTitle, nextDescription) { await title().fill(nextTitle); await description().fill(nextDescription); }
@@ -126,13 +127,13 @@ export async function checkEditor(page, url, credential) {
   assert.equal(lostBodies.length, 3); assert.equal(new Set(lostBodies).size, 1);
   const original = await intentions(); assert.equal(Object.keys(original).length, 1);
   const draftKeys = await localDrafts(); assert.equal(draftKeys.length, 1);
-  assert.ok(!JSON.stringify(await page.evaluate(() => Object.fromEntries(Object.entries(localStorage)))).includes(credential.key));
+  assert.ok(!JSON.stringify([original, await page.evaluate(() => Object.fromEntries(Object.entries(localStorage)))]).includes(credential.key));
   page.once("dialog", dialog => dialog.accept()); await page.reload();
   await drafts().getByRole("button", { name: "Открыть черновик", exact: true }).click(); await title().waitFor();
   assert.equal(await title().inputValue(), "Новее исходной команды"); assert.deepEqual(await intentions(), original);
   assert.equal(lostBodies.length, 3, "no automatic retry on reload");
   await page.unrouteAll({ behavior: "wait" }); await button("Проверить исходное действие").click(); await saved();
-  assert.equal((await current()).titles[0], "Новее исходной команды"); assert.deepEqual(await intentions(), {}); await close();
+  assert.equal((await current()).titles[0], "Новее исходной команды"); assert.deepEqual(await intentions(), []); await close();
 
   console.log("Editor: late agent edit survives replay; rebase needs explicit consent");
   await edit();
@@ -188,7 +189,7 @@ export async function checkEditor(page, url, credential) {
   await page.route("**/v1/commands/card.autosave", route => { credentialMutations++; return route.continue(); });
   await fill("Ожидание доступа", "Не отправлять до проверки доступа");
   await dialog.getByRole("alert").filter({ hasText: "Новое действие не отправлено" }).waitFor({ timeout: 15_000 });
-  assert.equal(credentialMutations, 0); assert.deepEqual(await intentions(), {});
+  assert.equal(credentialMutations, 0); assert.deepEqual(await intentions(), []);
   releaseCredential(); await page.unrouteAll({ behavior: "wait" });
   assert.equal(await description().inputValue(), "Не отправлять до проверки доступа");
   await button("Сверить с сохранённым").click(); await button("Сохранить мой текст вместо показанного").click(); await saved(); await close();
@@ -267,7 +268,7 @@ export async function checkEditor(page, url, credential) {
   versions = (await history()).versions; assert.equal(versions.length, count + 1); assert.equal(versions.at(-1).description, "Парная версия");
   await fill("После паузы", "Следующая серия"); await saved(); await close();
   versions = (await history()).versions; assert.equal(versions.length, count + 2);
-  assert.deepEqual(await localDrafts(), []); assert.deepEqual(await intentions(), {});
+  assert.deepEqual(await localDrafts(), []); assert.deepEqual(await intentions(), []);
   assert.equal((await current()).titles[0], "После паузы");
   await page.goto(`${url}/#/spaces`);
   console.log("Editor: full text/completion lifecycle, history/session boundaries, IME, draft recovery/navigation, concurrency, replay, denial and persistence passed.");

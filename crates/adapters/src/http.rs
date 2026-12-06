@@ -1,7 +1,7 @@
 use axum::{
     Json, Router,
-    body::Bytes,
-    extract::{DefaultBodyLimit, Path, State},
+    body::{Body, to_bytes},
+    extract::{Path, Request, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::post,
@@ -29,7 +29,6 @@ pub fn router_with_origin(service: Service, browser_origin: Option<String>) -> R
         .route("/v1/commands/{operation}", post(dispatch))
         .fallback(|| async { failure(ErrorCode::InvalidRequest) })
         .method_not_allowed_fallback(|| async { failure(ErrorCode::InvalidRequest) })
-        .layer(DefaultBodyLimit::max(crate::MAX_EXCHANGE_BYTES))
         .with_state(HttpState {
             service: Some(service),
             maintenance: None,
@@ -45,7 +44,6 @@ pub fn maintenance_router(
         .route("/v1/commands/{operation}", post(dispatch))
         .fallback(|| async { failure(ErrorCode::InvalidRequest) })
         .method_not_allowed_fallback(|| async { failure(ErrorCode::InvalidRequest) })
-        .layer(DefaultBodyLimit::max(crate::MAX_EXCHANGE_BYTES))
         .with_state(HttpState {
             service: None,
             maintenance: Some(maintenance),
@@ -56,21 +54,16 @@ pub fn maintenance_router(
 async fn dispatch(
     operation: Result<Path<String>, axum::extract::rejection::PathRejection>,
     State(service): State<HttpState>,
-    headers: HeaderMap,
-    body: Result<Bytes, axum::extract::rejection::BytesRejection>,
+    request: Request,
 ) -> Response {
     let Ok(Path(operation)) = operation else {
         return failure(ErrorCode::InvalidRequest);
     };
-    command(service, headers, body, &operation).await
+    let (parts, body) = request.into_parts();
+    command(service, parts.headers, body, &operation).await
 }
 
-async fn command(
-    state: HttpState,
-    headers: HeaderMap,
-    body: Result<Bytes, axum::extract::rejection::BytesRejection>,
-    operation: &str,
-) -> Response {
+async fn command(state: HttpState, headers: HeaderMap, body: Body, operation: &str) -> Response {
     let origins = headers.get_all("origin").iter().collect::<Vec<_>>();
     if (!origins.is_empty()
         && (origins.len() != 1 || origins[0].to_str().ok() != state.browser_origin.as_deref()))
@@ -95,7 +88,7 @@ async fn command(
     {
         return failure(ErrorCode::InvalidRequest);
     }
-    let Ok(body) = body else {
+    let Ok(body) = to_bytes(body, crate::request_limit(operation)).await else {
         return failure(ErrorCode::InvalidRequest);
     };
     if let Some(maintenance) = state.maintenance {

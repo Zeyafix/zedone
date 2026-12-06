@@ -142,7 +142,28 @@ async function checkContracts() {
     const { default: standalone } = await import("ajv/dist/standalone/index.js");
     const schemas = JSON.parse(JSON.stringify(JSON.parse(generated.toString()).components.schemas)
       .replaceAll("#/components/schemas/", "#/$defs/"));
+    const archivePattern = schemas.ImportSpace.properties.archive.pattern;
+    const archiveByteLimit = Number(archivePattern.match(/\{1,(\d+)\}/)?.[1]);
+    assert.equal(archivePattern, `^([0-9a-f]{2}){1,${archiveByteLimit}}(?![\\s\\S])`);
+    assert.ok(Number.isSafeInteger(archiveByteLimit) && archiveByteLimit > 0);
+    function compileArchivePatterns(schema) {
+      if (!schema || typeof schema !== "object") return;
+      if (schema.type === "string" && schema.pattern === archivePattern) {
+        delete schema.pattern;
+        schema.archiveBytes = archiveByteLimit;
+      }
+      for (const value of Object.values(schema)) compileArchivePatterns(value);
+    }
+    compileArchivePatterns(schemas);
+    const { _ } = await import("ajv/dist/compile/codegen/index.js");
     const ajv = new Ajv({ strict: false, validateFormats: false, code: { source: true, esm: true, lines: true } });
+    ajv.addKeyword({
+      keyword: "archiveBytes", type: "string", schemaType: "number",
+      code(context) {
+        const { data, schemaCode } = context;
+        context.fail(_`${data}.length < 2 || ${data}.length > ${schemaCode} * 2 || ${data}.length % 2 !== 0 || /[^0-9a-f]/.test(${data})`);
+      },
+    });
     const routes = Object.entries(JSON.parse(generated.toString()).paths).map(([path, item]) => ({
       operation: path.slice("/v1/commands/".length),
       request: item.post.requestBody.content["application/json"].schema.$ref.split("/").at(-1),
@@ -152,13 +173,13 @@ async function checkContracts() {
     ajv.addSchema({ $id: "zedone.responses", $defs: schemas });
     const checks = Object.fromEntries(responses.map(name => [name, `zedone.responses#/$defs/${name}`]));
     const mapping = routes.map(route => `${JSON.stringify(route.operation)}: ${route.response}`).join(",\n");
-    const validator = standalone(ajv, checks) + `\nconst responseValidators = Object.freeze({\n${mapping}\n});\nexport const operations = Object.freeze(Object.keys(responseValidators));\nexport default function validate(value, operation) {\n  if (operation !== undefined) return Object.hasOwn(responseValidators, operation) && responseValidators[operation](value);\n  return Object.values(responseValidators).some(check => check(value));\n}\n`;
+    const validator = standalone(ajv, checks) + `\nexport const archiveByteLimit = ${archiveByteLimit};\nconst responseValidators = Object.freeze({\n${mapping}\n});\nexport const operations = Object.freeze(Object.keys(responseValidators));\nexport default function validate(value, operation) {\n  if (operation !== undefined) return Object.hasOwn(responseValidators, operation) && responseValidators[operation](value);\n  return Object.values(responseValidators).some(check => check(value));\n}\n`;
     assert.ok(!validator.includes("require(") && !validator.includes("import "), "Validator must remain browser standalone");
     const validatorTypes = 'import type { components } from "./schema";\n'
       + `export type Operation = ${routes.map(route => JSON.stringify(route.operation)).join(" | ")};\n`
       + `export type Parameters = {\n${routes.map(route => `  ${JSON.stringify(route.operation)}: components["schemas"][${JSON.stringify(route.request)}]["parameters"];`).join("\n")}\n};\n`
       + `export type Response = ${responses.map(name => `components["schemas"][${JSON.stringify(name)}]`).join(" | ")};\n`
-      + 'export const operations: readonly Operation[];\nexport default function validate(value: unknown, operation?: Operation): value is Response;\n';
+      + 'export const archiveByteLimit: number;\nexport const operations: readonly Operation[];\nexport default function validate(value: unknown, operation?: Operation): value is Response;\n';
     if (mode === "--write-types") {
       await Bun.write(typesFile, types);
       await Bun.write(resolve(root, "api/validate-response.js"), validator);

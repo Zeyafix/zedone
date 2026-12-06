@@ -25,5 +25,5 @@ runs:
       env:
         WORKFLOW: ${{ inputs.workflow }}
       run: |
-        bun test tests/ci-routing.test.mjs tests/release-source.test.mjs tests/delivery-artifacts.test.mjs tests/package-notices.test.mjs
+        bun test ./tests/ci-routing.test.mjs ./tests/release-source.test.mjs ./tests/delivery-artifacts.test.mjs ./tests/package-notices.test.mjs
         bun scripts/ci-routing.mjs "$WORKFLOW"

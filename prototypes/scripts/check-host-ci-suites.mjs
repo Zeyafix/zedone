@@ -280,7 +280,11 @@ for (const [os, runner, budget] of [["linux", "ubuntu-24.04", 10], ["windows", "
   assert.equal(job.strategy['max-parallel'], os === 'linux' ? 2 : undefined);
   assert.equal(job.strategy["fail-fast"], false);
   assert.equal(job["runs-on"], runner);
-  assert.equal(job["timeout-minutes"], budget);
+  for (const suite of job.strategy.matrix.suite) {
+    const actual = runInNewContext(job["timeout-minutes"].replace(/^\$\{\{\s*|\s*\}\}$/g, ""), { matrix: { suite } });
+    const cold = suite === "shell" || os === "linux" && suite === "product-build";
+    assert.equal(actual, cold ? budget + 5 : budget);
+  }
   assert.equal(job.defaults.run.shell, "pwsh");
   assert.equal(job.steps.find(step => step.uses === "./.github/actions/prepare-host-check").with.suite, "${{ matrix.suite }}");
   assert.deepEqual(job.steps.filter(step => step.run).map(step => [step.if, step.run, step["working-directory"] || "."]), os === 'linux' ? linuxSteps : expectedSteps);
@@ -323,6 +327,6 @@ const cacheNames = ["all", ...suites].map(suite => runInNewContext(cacheExpressi
   inputs: { suite }, format: (pattern, value) => pattern.replace("{0}", value),
 }));
 assert.deepEqual(cacheNames, ["prototype-host", ...suites.map(suite => `prototype-host-${suite}`)]);
-console.log("Host CI routing/pairing/workflow: exact full/slice coverage, both OS matrices/strict gates, cache owners/fallback, legacy modes and failure draining passed.");
+console.log("Host CI routing/pairing/workflow: exact full/slice coverage, both OS matrices/per-suite budgets/strict gates, cache owners/fallback, legacy modes and failure draining passed.");
 await import('./check-ci-tool-caches.mjs');
 await import('./check-ui-main-slices.mjs');

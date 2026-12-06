@@ -849,12 +849,118 @@ async fn concurrent_edit_and_group_deletion_serialize_without_losing_text() {
     );
     assert_ne!(deleted.is_ok(), edited.is_ok());
     if let Ok(deleted) = deleted {
+        let edited = if matches!(edited, Err(StorageError::Unavailable)) {
+            run!(
+                other,
+                a,
+                edit,
+                edit_req(3, 9, "concurrent", "saved", first.version)
+            )
+        } else {
+            edited
+        };
         rejected(edited, ErrorCode::StaleState);
         column_run!(s, a, restore, restore(4, deleted.result.version)).unwrap();
         assert_eq!(fresh(&s, &a, 5, 9).await.titles, ["Ёж 空間 😀"]);
     } else {
+        let deleted = if matches!(deleted, Err(StorageError::Unavailable)) {
+            column_run!(s, a, trash, trash(2, before.version))
+        } else {
+            deleted
+        };
         rejected(deleted, ErrorCode::StaleState);
         assert_eq!(fresh(&s, &a, 5, 9).await.titles, ["concurrent"]);
+    }
+}
+
+#[tokio::test]
+async fn busy_group_commands_retry_original_bytes_without_overwriting_either_winner() {
+    fn execute(
+        ctx: &mut crate::WriteContext<'_>,
+        owner: &PendingAccess,
+        deletion: bool,
+        original: &[u8],
+    ) -> StorageResult<()> {
+        if deletion {
+            let request = zedone_core::wire::decode_request::<TrashColumn>(original)?;
+            zedone_core::columns::trash(ctx, &owner.credential(), &Now, &request)?;
+        } else {
+            let request = zedone_core::wire::decode_request::<EditCard>(original)?;
+            core::edit(ctx, &owner.credential(), &Now, &request)?;
+        }
+        Ok(())
+    }
+    for deletion_first in [false, true] {
+        let (dir, s, a) = setup().await;
+        let first = run!(s, a, create, creation(1, 9)).unwrap().result;
+        let before = column(&s, 2).await;
+        let originals = [
+            serde_json::to_vec(&edit_req(3, 9, "concurrent", "saved", first.version)).unwrap(),
+            serde_json::to_vec(&trash(2, before.version)).unwrap(),
+        ];
+        let other = Storage::open(dir.path().join("cards.db")).await.unwrap();
+        other
+            .run(|connection| {
+                connection.busy_timeout(Duration::ZERO)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let (started, mut ready) = tokio::sync::mpsc::unbounded_channel();
+        let (release, resume) = std::sync::mpsc::channel();
+        let winner = s.clone();
+        let owner = a.clone();
+        let original = originals[usize::from(deletion_first)].clone();
+        let winner = tokio::spawn(async move {
+            winner
+                .transact_checked(
+                    move |ctx| execute(ctx, &owner, deletion_first, &original),
+                    move |stage| {
+                        if stage == Stage::AfterWork {
+                            started.send(()).unwrap();
+                            resume.recv().unwrap();
+                        }
+                        Ok(())
+                    },
+                )
+                .await
+        });
+        ready.recv().await.unwrap();
+        let owner = a.clone();
+        let original = originals[usize::from(!deletion_first)].clone();
+        let refused = other
+            .transact(move |ctx| execute(ctx, &owner, !deletion_first, &original))
+            .await;
+        release.send(()).unwrap();
+        winner.await.unwrap().unwrap();
+        assert_eq!(refused, Err(StorageError::Unavailable));
+        let card_before = fresh(&s, &a, 4, 9).await;
+        let column_before = column(&s, 2).await;
+        let owner = a.clone();
+        let original = originals[usize::from(!deletion_first)].clone();
+        rejected(
+            other
+                .transact(move |ctx| execute(ctx, &owner, !deletion_first, &original))
+                .await,
+            ErrorCode::StaleState,
+        );
+        assert_eq!(fresh(&s, &a, 5, 9).await, card_before);
+        assert_eq!(column(&s, 2).await, column_before);
+        if deletion_first {
+            column_run!(s, a, restore, restore(6, column_before.version)).unwrap();
+        }
+        let current = fresh(&s, &a, 7, 9).await;
+        assert_eq!(current.state, SpaceState::Active);
+        assert_eq!(
+            current.titles,
+            [if deletion_first {
+                "Ёж 空間 😀"
+            } else {
+                "concurrent"
+            }]
+        );
+        other.shutdown().await.unwrap();
+        s.shutdown().await.unwrap();
     }
 }
 

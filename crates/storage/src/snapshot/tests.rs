@@ -35,6 +35,40 @@ fn fixture() -> SpaceSnapshot {
     }
 }
 
+#[test]
+fn product_archive_roundtrips_more_than_ten_thousand_changes() {
+    let limits = SnapshotLimits {
+        max_bytes: zedone_core::snapshots::MAX_ARCHIVE_BYTES,
+        max_changes: zedone_core::snapshots::MAX_ARCHIVE_CHANGES,
+    };
+    let mut doc = Automerge::new().with_actor(ActorId::from(vec![1]));
+    for index in 0..15_511 {
+        commit(&mut doc, "title", &index.to_string());
+    }
+    let mut changes = doc.get_changes(&[]);
+    changes.sort_by_key(|change| change.hash());
+    let snapshot = SpaceSnapshot {
+        metadata: SnapshotMetadata {
+            space: SPACE.into(),
+            created_at_unix_ms: 42,
+        },
+        changes,
+    };
+    let archive = snapshot.encode(limits).unwrap();
+    let decoded = SpaceSnapshot::decode(&archive, limits).unwrap();
+    assert_eq!(decoded.changes().len(), 15_511);
+    assert_eq!(graph(&decoded).get_heads(), doc.get_heads());
+    assert_eq!(decoded.encode(limits).unwrap(), archive);
+    assert!(
+        snapshot
+            .encode(SnapshotLimits {
+                max_changes: 10_000,
+                ..limits
+            })
+            .is_err()
+    );
+}
+
 fn envelope(metadata: &[u8], records: &[&[u8]]) -> Vec<u8> {
     let mut bytes = MAGIC.to_vec();
     bytes.extend_from_slice(&VERSION.to_le_bytes());

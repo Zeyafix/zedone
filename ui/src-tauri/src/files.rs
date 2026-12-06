@@ -9,27 +9,48 @@ pub struct FileReply {
     status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     archive: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    offset: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    done: Option<bool>,
 }
 
-async fn access<R: Runtime>(
-    app: tauri::AppHandle<R>,
-    archive: Option<String>,
-) -> Result<FileReply, ()> {
-    if archive.as_ref().is_some_and(|hex| {
-        hex.is_empty()
-            || hex.len() > MAX_ARCHIVE_BYTES * 2
-            || !hex.len().is_multiple_of(2)
-            || !hex
-                .bytes()
-                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-    }) {
-        return Err(());
-    }
+const CHUNK_BYTES: usize = 64 * 1024;
+
+async fn access<R: Runtime>(app: tauri::AppHandle<R>, write: bool) -> Result<FileReply, ()> {
     app.state::<Files<R>>()
         .0
         .run_mobile_plugin_async(
             "select",
-            serde_json::json!({"archive": archive, "limit": MAX_ARCHIVE_BYTES}),
+            serde_json::json!({"write": write, "limit": MAX_ARCHIVE_BYTES}),
+        )
+        .await
+        .map_err(|_| ())
+}
+
+fn valid_token(token: &str) -> bool {
+    token.len() == 32
+        && token
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+
+#[tauri::command]
+pub async fn snapshot_file_read(
+    app: tauri::AppHandle,
+    token: String,
+    offset: usize,
+) -> Result<FileReply, ()> {
+    if !valid_token(&token) || offset > MAX_ARCHIVE_BYTES {
+        return Err(());
+    }
+    app.state::<Files<tauri::Wry>>()
+        .0
+        .run_mobile_plugin_async(
+            "read",
+            serde_json::json!({"token": token, "offset": offset}),
         )
         .await
         .map_err(|_| ())
@@ -37,7 +58,54 @@ async fn access<R: Runtime>(
 
 #[tauri::command]
 pub async fn snapshot_file_open(app: tauri::AppHandle) -> Result<FileReply, ()> {
-    access(app, None).await
+    access(app, false).await
+}
+
+#[tauri::command]
+pub async fn snapshot_file_write(
+    app: tauri::AppHandle,
+    token: String,
+    offset: usize,
+    archive: String,
+) -> Result<FileReply, ()> {
+    if !valid_token(&token)
+        || archive.is_empty()
+        || archive.len() > CHUNK_BYTES * 2
+        || !archive.len().is_multiple_of(2)
+        || offset > MAX_ARCHIVE_BYTES.saturating_sub(archive.len() / 2)
+        || !archive
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    {
+        return Err(());
+    }
+    app.state::<Files<tauri::Wry>>()
+        .0
+        .run_mobile_plugin_async(
+            "write",
+            serde_json::json!({"token": token, "offset": offset, "archive": archive}),
+        )
+        .await
+        .map_err(|_| ())
+}
+
+#[tauri::command]
+pub async fn snapshot_file_close(
+    app: tauri::AppHandle,
+    token: String,
+    commit: bool,
+) -> Result<FileReply, ()> {
+    if !valid_token(&token) {
+        return Err(());
+    }
+    app.state::<Files<tauri::Wry>>()
+        .0
+        .run_mobile_plugin_async(
+            "close",
+            serde_json::json!({"token": token, "commit": commit}),
+        )
+        .await
+        .map_err(|_| ())
 }
 
 #[tauri::command]
@@ -69,8 +137,8 @@ pub async fn maintenance_folder_select(
 }
 
 #[tauri::command]
-pub async fn snapshot_file_save(app: tauri::AppHandle, archive: String) -> Result<FileReply, ()> {
-    access(app, Some(archive)).await
+pub async fn snapshot_file_save(app: tauri::AppHandle) -> Result<FileReply, ()> {
+    access(app, true).await
 }
 
 pub fn plugin<R: Runtime>() -> TauriPlugin<R> {

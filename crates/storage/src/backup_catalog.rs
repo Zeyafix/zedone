@@ -20,6 +20,7 @@ mod migration;
 pub(crate) const KEY: &[u8] = b"\0zedone/internal/backup-location/v1";
 const CAP: &str = "\0zedone/internal/backup-folder/v1/";
 const RECOVERY_HOLD: &[u8] = b"\0zedone/internal/backup-recovery-hold/v1";
+const MAX_CATALOG_BYTES: usize = 1024 * 1024;
 const LIMITS: SnapshotLimits = SnapshotLimits {
     max_bytes: MAX_ARCHIVE_BYTES,
     max_changes: MAX_ARCHIVE_CHANGES,
@@ -456,7 +457,7 @@ fn push_catalog(
     *used = used
         .checked_add(serde_json::to_vec(&copy).map_err(|_| unavailable())?.len())
         .ok_or_else(unavailable)?;
-    if *used > MAX_ARCHIVE_BYTES {
+    if *used > MAX_CATALOG_BYTES {
         return Err(unavailable());
     }
     result.copies.push(copy);
@@ -497,7 +498,7 @@ fn catalog(c: &Connection, root: &Path) -> StorageResult<BackupCatalog> {
     if serde_json::to_vec(&result)
         .map_err(|_| unavailable())?
         .len()
-        > MAX_ARCHIVE_BYTES
+        > MAX_CATALOG_BYTES
     {
         return Err(unavailable());
     }

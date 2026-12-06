@@ -1,11 +1,12 @@
-import { CommandClient, prepare, webIntentionStore } from "../../client/commands";
+import { CommandClient, prepare } from "../../client/commands";
+import { intentionStore } from "./intention-store";
 import type { components } from "../../api/schema";
 import { localCredential, localTransport } from "./connection";
 import validateResponse from "../../api/validate-response.js";
 
 export type UpdateView = components["schemas"]["UpdateView"];
 export type UpdateCommand = components["schemas"]["UpdateCommand"];
-const store = () => webIntentionStore(localStorage, "updates");
+const store = () => intentionStore("updates");
 export async function inspectUpdates(): Promise<UpdateView> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;

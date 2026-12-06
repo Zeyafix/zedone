@@ -5534,7 +5534,7 @@
             "properties": {
               "archive": {
                 "type": "string",
-                "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+                "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
               }
             },
             "additionalProperties": false
@@ -5907,7 +5907,7 @@
             "properties": {
               "archive": {
                 "type": "string",
-                "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+                "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
               }
             },
             "additionalProperties": false
@@ -8442,7 +8442,7 @@
             "properties": {
               "archive": {
                 "type": "string",
-                "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+                "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
               },
               "expected": {
                 "$ref": "#/components/schemas/StateVersion"
@@ -8488,7 +8488,7 @@
             "properties": {
               "archive": {
                 "type": "string",
-                "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+                "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
               },
               "expected": {
                 "$ref": "#/components/schemas/StateVersion"
@@ -10995,7 +10995,7 @@
             "properties": {
               "archive": {
                 "type": "string",
-                "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+                "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
               }
             },
             "additionalProperties": false
@@ -11991,7 +11991,7 @@
         "properties": {
           "archive": {
             "type": "string",
-            "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+            "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
           }
         },
         "additionalProperties": false
@@ -12126,7 +12126,7 @@
         "properties": {
           "archive": {
             "type": "string",
-            "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+            "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
           }
         },
         "additionalProperties": false
@@ -13887,7 +13887,7 @@
         "properties": {
           "archive": {
             "type": "string",
-            "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+            "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
           },
           "expected": {
             "$ref": "#/components/schemas/StateVersion"
@@ -13908,7 +13908,7 @@
         "properties": {
           "archive": {
             "type": "string",
-            "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+            "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
           },
           "expected": {
             "$ref": "#/components/schemas/StateVersion"
@@ -14341,7 +14341,7 @@
         "properties": {
           "archive": {
             "type": "string",
-            "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+            "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
           }
         },
         "additionalProperties": false

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
 import { isTauri, invoke } from "@tauri-apps/api/core";
-import { CommandClient, httpTransport, ipcTransport, prepare, webIntentionStore } from "../../client/commands";
+import { CommandClient, httpTransport, ipcTransport, prepare } from "../../client/commands";
+import { intentionStore } from "./intention-store";
 import type { components } from "../../api/schema";
 import { maintenanceCredential } from "./maintenance-api";
 import validateResponse from "../../api/validate-response.js";
@@ -9,7 +10,7 @@ import validateResponse from "../../api/validate-response.js";
 type SetupCommand = components["schemas"]["SetupCommand"];
 type SetupView = components["schemas"]["SetupView"];
 const emit = defineEmits<{ initialized: [] }>();
-const store = () => webIntentionStore(localStorage, "installation-setup");
+const store = () => intentionStore("installation-setup");
 const transport = isTauri() ? ipcTransport(invoke, maintenanceCredential) : httpTransport(location.origin + "/", maintenanceCredential);
 const view = ref<SetupView>();
 const busy = ref(false);

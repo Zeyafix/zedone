@@ -1,3 +1,4 @@
+import { denyPendingWrites, allowPendingWrites, readPending } from "./ui-pending.mjs";
 import assert from "node:assert/strict";
 
 export async function checkBoardMoves(page, { tap, back = () => page.keyboard.press("Escape") } = {}) {
@@ -126,10 +127,10 @@ export async function checkBoardMoves(page, { tap, back = () => page.keyboard.pr
     await open(`${card(first)} .move-card`); await click(".move-dialog button[type=submit]");
     await page.locator(".move-dialog [role=alert]").filter({ hasText: "не подтверждено" }).waitFor();
     assert.equal(bodies.length, 3); assert.equal(new Set(bodies).size, 1);
-    const saved = await page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.startsWith("zedone.pending."))));
+    const saved = await readPending(page, "shell");
     await page.unroute("**/v1/commands/card.move");
     await page.reload(); await waitCards(a, [second, first]);
-    assert.deepEqual(await page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.startsWith("zedone.pending.")))), saved);
+    assert.deepEqual(await readPending(page, "shell"), saved);
     state = await current(first);
     await command("card.move", { space, card: first, column: a, before: second, expected: state.version });
     let replay;
@@ -145,10 +146,10 @@ export async function checkBoardMoves(page, { tap, back = () => page.keyboard.pr
     await page.unroute("**/v1/commands/column.move"); await forget();
 
     await open(`${card(first)} .move-card`);
-    await page.evaluate(() => { window.__moveSet = Storage.prototype.setItem; Storage.prototype.setItem = function(key, value) { if (key.startsWith("zedone.pending.")) throw new DOMException("quota", "QuotaExceededError"); return window.__moveSet.call(this, key, value); }; });
+    await denyPendingWrites(page);
     await click(".move-dialog button[type=submit]");
     await page.locator(".move-dialog [role=alert]").filter({ hasText: "Запрос не отправлен" }).waitFor();
-    await page.evaluate(() => { Storage.prototype.setItem = window.__moveSet; delete window.__moveSet; });
+    await allowPendingWrites(page);
     await page.keyboard.press("Escape"); await waitCards(a, [first, second]);
     assert.deepEqual(preserved(await current(first)), preserved(base));
     assert.deepEqual(await history(), versions);

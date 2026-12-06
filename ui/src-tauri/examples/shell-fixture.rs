@@ -6,6 +6,8 @@ mod backup_fixture;
 mod column_position_fixture;
 #[path = "fixtures/container_deletion.rs"]
 mod container_deletion_fixture;
+#[path = "fixtures/large_import.rs"]
+mod large_import_fixture;
 #[path = "fixtures/placements.rs"]
 mod placement_fixture;
 #[path = "fixtures/tags.rs"]
@@ -42,6 +44,7 @@ async fn main() {
     assert!(
         args[0] == "--prepare"
             || args[0] == "--serve"
+            || args[0] == "--serve-large-import"
             || args[0] == "--serve-backups"
             || args[0] == "--prepare-backups"
             || args[0] == "--prepare-conflicts"
@@ -97,6 +100,9 @@ async fn main() {
     .unwrap();
     if args[0] == "--prepare-conflicts" || args[0] == "--serve-conflicts" {
         seed_conflicts(&storage, &access, true, false, false).await;
+    }
+    if args[0] == "--serve-large-import" {
+        large_import_fixture::seed(&storage, &access).await;
     }
     if args[0] == "--serve-backups" || args[0] == "--prepare-backups" {
         backup_fixture::seed(&storage, access.clone()).await;

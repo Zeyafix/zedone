@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { withNativeInputDiagnostics } from "./check-ui-input-diagnostics.mjs";
+import { readPending } from "./ui-pending.mjs";
 
 export async function nativeControls(page, report = console.error) {
   page.setDefaultTimeout(10000);
@@ -149,6 +150,7 @@ export async function checkWorkspaceTouch(page, back, dismissKeyboard = async ()
   await page.reload();
   await visible(".column-panel h3", "Разобрать");
   assert.equal(await page.evaluate(() => localStorage.length), 0);
+  assert.deepEqual(await readPending(page, "shell"), [], "Confirmed space and column commands leave no IndexedDB intentions");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await checkCardsTouch(page, dismissKeyboard);
   await tap(".board-heading .primary-button", "Создать колонку");
@@ -186,6 +188,7 @@ async function checkCardsTouch(page, dismissKeyboard) {
   await tap('.board-heading button[aria-pressed="true"]', "Активные карточки");
   await page.reload(); await visible(".card-title", "Разобрать мысли");
   assert.equal(await page.evaluate(() => localStorage.length), 0);
+  assert.deepEqual(await readPending(page, "shell"), [], "Confirmed card commands leave no IndexedDB intentions");
   assert.equal(await page.evaluate(() => document.querySelector('.column-actions button:last-child').disabled), false);
   await tap(".create-card", "Создать карточку");
   await fill(`${dialog} input[name="name"]`, "   ");
@@ -199,6 +202,7 @@ async function checkCardsTouch(page, dismissKeyboard) {
   await tap(`${dialog} button[type="submit"]`, "Убрать из списка");
   await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
   assert.equal(await page.evaluate(() => localStorage.length), 0);
+  assert.deepEqual(await readPending(page, "shell"), [], "Forgetting a rejected command removes its IndexedDB intention");
   await tap(".view-toolbar .view-actions button:nth-child(2)", "Обновить список");
   await visible(".card-title", "Разобрать мысли");
   console.log("Android card IPC: creation/read/literal description/trash/restore/reload, nonempty column preview available and rejected-title draft passed.");
@@ -259,5 +263,6 @@ async function checkEditorTouch(page, dismissKeyboard) {
   await fill('input[name="card-title"]', "Восстановленный ввод"); await saved(); await close();
   assert.equal((await current()).titles[0], "Восстановленный ввод");
   assert.equal(await page.evaluate(() => localStorage.length), 0);
+  assert.deepEqual(await readPending(page, "shell"), [], "Saved editor commands leave no IndexedDB intentions");
   console.log("Android editor: paired autosave/history, completion/reverse, invalid-title guard and durable draft recovery passed through UI and shared commands.");
 }

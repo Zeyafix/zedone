@@ -56,7 +56,7 @@ pub(super) fn records(path: &Path) -> StorageResult<Vec<FileRecord>> {
             .ok_or(StorageError::InvalidDatabase)?
             .join(index.name);
         io::directory(&package)?;
-        let manifest = io::read(&package.join("manifest.json"), MAX_ARCHIVE_BYTES)?;
+        let manifest = io::read(&package.join("manifest.json"), MAX_CATALOG_BYTES)?;
         if manifest.len() != index.manifest.bytes
             || Sha256::digest(&manifest).as_slice() != index.manifest.sha256
         {
@@ -65,7 +65,7 @@ pub(super) fn records(path: &Path) -> StorageResult<Vec<FileRecord>> {
         return Ok(vec![measure(path)?]);
     }
     let manifest: serde_json::Value =
-        serde_json::from_slice(&io::read(&path.join("manifest.json"), MAX_ARCHIVE_BYTES)?)
+        serde_json::from_slice(&io::read(&path.join("manifest.json"), MAX_CATALOG_BYTES)?)
             .map_err(|_| StorageError::InvalidDatabase)?;
     let spaces = manifest["spaces"]
         .as_array()
@@ -142,7 +142,7 @@ pub(super) fn copies(root: &Path, id: &str) -> StorageResult<(Vec<CatalogCopy>, 
         used = used
             .checked_add(serde_json::to_vec(&copy).map_err(|_| unavailable())?.len())
             .ok_or_else(unavailable)?;
-        if used > MAX_ARCHIVE_BYTES {
+        if used > MAX_CATALOG_BYTES {
             return Err(unavailable());
         }
         copies.push(copy);
@@ -215,7 +215,7 @@ pub(super) fn transfer_record(
         io::mkdir(&destination)?;
     }
     if io::exists(&marker)? {
-        if io::read(&marker, MAX_ARCHIVE_BYTES)? != bytes {
+        if io::read(&marker, MAX_CATALOG_BYTES)? != bytes {
             return Err(StorageError::InvalidDatabase);
         }
     } else {

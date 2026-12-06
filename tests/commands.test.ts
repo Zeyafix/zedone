@@ -18,7 +18,7 @@ const parameters = { subject: "1".repeat(32) };
 
 test("space transfer retains large import intentions and validates operation-specific replies", async () => {
   const {store,storage}=fixture();
-  const archive="00".repeat(40_000), subject="2".repeat(32), space=newSpaceId();
+  const archive="00".repeat(2*1024*1024), subject="2".repeat(32), space=newSpaceId();
   const id=await prepare(subject,"space.import",{archive},store);
   const original=(await store.load(id))!.body;
   expect(original.length).toBeGreaterThan(65536);
@@ -31,12 +31,11 @@ test("space transfer retains large import intentions and validates operation-spe
   expect((await new CommandClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
   expect(sent).toEqual([original,original]);
   expect(validateResponse({status:"ok",replayed:false,result:{archive}},"space.export")).toBe(true);
-  for(const invalid of ["", "a", "abc", "GG", "00\n", "00".repeat(1024*1024+1)]) {
+  for(const invalid of ["", "a", "abc", "GG", "00\n", archive+"0", archive+"gg", archive+"\n"]) {
     expect(validateResponse({status:"ok",replayed:false,result:{archive:invalid}},"space.export")).toBe(false);
   }
   expect(validateResponse({status:"ok",replayed:false,result:{archive}},"space.import")).toBe(false);
   expect(validateResponse({status:"ok",replayed:false,result:{space}},"space.export")).toBe(false);
-  await expect(prepare(subject,"space.import",{archive:"00".repeat(2*1024*1024)},store)).rejects.toThrow("invalid_request");
   await expect(prepare(subject,"space.create",{space,name:archive},store)).rejects.toThrow("invalid_request");
 });
 

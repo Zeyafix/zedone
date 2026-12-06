@@ -15,14 +15,69 @@ import java.util.concurrent.Executors
 
 @InvokeArg
 class SnapshotFileArgs {
-  var archive: String? = null
+  var write: Boolean = false
   var limit: Int = 0
+}
+
+@InvokeArg
+class SnapshotChunkArgs {
+  var token: String = ""
+  var offset: Int = 0
+  var archive: String = ""
+  var commit: Boolean = false
 }
 
 @TauriPlugin
 class SnapshotFilesPlugin(private val activity: Activity) : Plugin(activity) {
   private val worker = Executors.newSingleThreadExecutor()
   private var active = false
+  private data class Transfer(val token: String, val stream: SnapshotTransfer, val output: android.net.Uri?)
+  private var transfer: Transfer? = null
+
+  private fun closeTransfer(commit: Boolean) {
+    val current = transfer ?: return
+    transfer = null
+    var saved = false
+    try { current.stream.close(commit); saved = commit }
+    finally {
+      if (!saved && current.output != null) {
+        check(DocumentsContract.deleteDocument(activity.contentResolver, current.output))
+      }
+    }
+  }
+
+  private fun chunk(invoke: Invoke, action: (SnapshotChunkArgs, Transfer) -> JSObject) {
+    worker.execute {
+      val args = try { invoke.parseArgs(SnapshotChunkArgs::class.java) }
+      catch (_: Exception) { invoke.resolve(JSObject().put("status", "unavailable")); return@execute }
+      val current = transfer
+      if (current == null || args.token != current.token) {
+        invoke.resolve(JSObject().put("status", "unavailable")); return@execute
+      }
+      try { invoke.resolve(action(args, current)) }
+      catch (error: Exception) {
+        try { closeTransfer(false) } catch (_: Exception) { }
+        invoke.resolve(JSObject().put("status", if (error is InvalidSnapshot) "invalid_file" else "unavailable"))
+      }
+    }
+  }
+
+  @Command
+  fun read(invoke: Invoke) = chunk(invoke) { args, current ->
+    val result = current.stream.read(args.offset)
+    JSObject().put("status", "ok").put("archive", result.archive).put("offset", result.offset).put("done", result.done)
+  }
+
+  @Command
+  fun write(invoke: Invoke) = chunk(invoke) { args, current ->
+    JSObject().put("status", "ok").put("offset", current.stream.write(args.offset, args.archive))
+  }
+
+  @Command
+  fun close(invoke: Invoke) = chunk(invoke) { args, _ ->
+    closeTransfer(args.commit)
+    JSObject().put("status", "ok")
+  }
 
   @Command
   fun selectFolder(invoke: Invoke) {
@@ -69,6 +124,7 @@ class SnapshotFilesPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   override fun onDestroy(activity: androidx.appcompat.app.AppCompatActivity) {
+    worker.execute { try { closeTransfer(false) } catch (_: Exception) { } }
     worker.shutdown()
   }
 
@@ -76,21 +132,31 @@ class SnapshotFilesPlugin(private val activity: Activity) : Plugin(activity) {
   fun select(invoke: Invoke) {
     activity.runOnUiThread {
       if (active) { invoke.resolve(JSObject().put("status", "unavailable")); return@runOnUiThread }
-      try {
-        val args = invoke.parseArgs(SnapshotFileArgs::class.java)
-        require(args.limit > 0)
-        args.archive?.let { require(it.isNotEmpty() && it.length <= args.limit * 2 && it.length % 2 == 0 && it.all { c -> c in '0'..'9' || c in 'a'..'f' }) }
-        val intent = Intent(if (args.archive == null) Intent.ACTION_OPEN_DOCUMENT else Intent.ACTION_CREATE_DOCUMENT).apply {
-          addCategory(Intent.CATEGORY_OPENABLE)
-          type = if (args.archive == null) "*/*" else "application/octet-stream"
-          if (args.archive != null) putExtra(Intent.EXTRA_TITLE, "space.zedspace")
+      active = true
+      worker.execute {
+        try { closeTransfer(false) }
+        catch (_: Exception) {
+          activity.runOnUiThread { active = false; invoke.resolve(JSObject().put("status", "unavailable")) }
+          return@execute
         }
-        active = true
-        startActivityForResult(invoke, intent, "selected")
-      } catch (_: Exception) {
-        active = false
-        invoke.resolve(JSObject().put("status", "unavailable"))
+        activity.runOnUiThread { launchSelection(invoke) }
       }
+    }
+  }
+
+  private fun launchSelection(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(SnapshotFileArgs::class.java)
+      require(args.limit > 0)
+      val intent = Intent(if (args.write) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = if (args.write) "application/octet-stream" else "*/*"
+        if (args.write) putExtra(Intent.EXTRA_TITLE, "space.zedspace")
+      }
+      startActivityForResult(invoke, intent, "selected")
+    } catch (_: Exception) {
+      active = false
+      invoke.resolve(JSObject().put("status", "unavailable"))
     }
   }
 
@@ -104,41 +170,20 @@ class SnapshotFilesPlugin(private val activity: Activity) : Plugin(activity) {
     worker.execute {
       val reply = JSObject()
       val uri = result.data?.data
-      val args = invoke.parseArgs(SnapshotFileArgs::class.java)
+      var write = false
       try {
+        val args = invoke.parseArgs(SnapshotFileArgs::class.java)
+        write = args.write
+        closeTransfer(false)
         require(uri != null && uri.scheme == "content")
         val resolver = activity.contentResolver
-        if (args.archive == null) {
-          val bytes = resolver.openInputStream(uri)?.use { input ->
-            val output = java.io.ByteArrayOutputStream()
-            val buffer = ByteArray(8192)
-            while (output.size() <= args.limit) {
-              val count = input.read(buffer, 0, minOf(buffer.size, args.limit + 1 - output.size()))
-              if (count < 0) break
-              if (count == 0) throw java.io.IOException()
-              output.write(buffer, 0, count)
-            }
-            output.toByteArray()
-          } ?: throw java.io.IOException()
-          try {
-            if (bytes.isEmpty() || bytes.size > args.limit) reply.put("status", "invalid_file")
-            else {
-              val digits = "0123456789abcdef"
-              val hex = CharArray(bytes.size * 2)
-              bytes.forEachIndexed { i, b -> val n = b.toInt() and 255; hex[i * 2] = digits[n ushr 4]; hex[i * 2 + 1] = digits[n and 15] }
-              reply.put("status", "ok").put("archive", String(hex))
-            }
-          } finally { bytes.fill(0) }
-        } else {
-          val hex = args.archive!!
-          val bytes = ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
-          try {
-            resolver.openOutputStream(uri, "w")?.use { it.write(bytes); it.flush() } ?: throw java.io.IOException()
-            reply.put("status", "ok")
-          } finally { bytes.fill(0) }
-        }
+        val stream = if (args.write) SnapshotTransfer(args.limit, output = resolver.openOutputStream(uri, "w") ?: throw java.io.IOException())
+          else SnapshotTransfer(args.limit, input = resolver.openInputStream(uri) ?: throw java.io.IOException())
+        val token = java.util.UUID.randomUUID().toString().replace("-", "")
+        transfer = Transfer(token, stream, if (args.write) uri else null)
+        reply.put("status", "ok").put("token", token)
       } catch (_: Exception) {
-        if (args.archive != null && uri != null) {
+        if (write && uri != null) {
           try { DocumentsContract.deleteDocument(activity.contentResolver, uri) } catch (_: Exception) { }
         }
         reply.put("status", "unavailable")

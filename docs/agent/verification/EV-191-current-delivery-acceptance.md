@@ -1,8 +1,23 @@
 # EV-191 — Итоговая приёмка актуальных комплектов P08.06.3
 
+Итоговое сведение родителя — [EV-192](EV-192-delivery-summary.md), LOG-1176:
+P08.06 verified локально, T11 partial/DEC-008 open/P08 in_progress до
+CI/ревью/интеграции нового отчёта. Этот P08.06.3 уже done. Source-specific
+приёмка ниже сохранена; новый runtime/Device/Package run не выполнялся.
+
+Текущий итог LOG-1174: **P08.06.3 done**. [PR167](https://github.com/Zeyafix/zedone/pull/167)
+принят в `nightly96b41e6` с деревом проверенного head `2efeca4`: docs CI11
+(7 SUCCESS/4 expected skips), required4 SUCCESS, feedback пуст. Ветка удалена.
+Итоговое сведение T11/P08.06 отдельно; T11 partial/P08 in_progress сохраняются.
+Ниже сохранены исходная карточка и последовательные checkpoints.
+
 Текущая подготовка к интеграции: ветка `docs/p08-06-delivery-acceptance` от той же базы
 `2e970aa`, LOG-1172. Исходная ветка приёмки и её файлы сохранены.
 P08.06.3 остаётся verified; CI и интеграция этого отчёта ещё ожидаются.
+
+Публикация LOG-1173: [PR167](https://github.com/Zeyafix/zedone/pull/167),
+head `2efeca4`, draft. Exact body/head/base и local/origin equality проверены.
+На снимке5 passed/4 pending/failed0; полный CI/интеграция ещё ожидаются.
 
 ## Рабочая карточка
 
@@ -237,3 +252,19 @@ issue IDs к committed базе добавлен только уже приня�
 Полный текст доказательств всех 192 строк критериев и проблем сохранён;
 17 добавленных относительных ссылок разрешаются. Локальные скрипты аудита,
 резервные копии и подробные результаты остаются в ignored reports.
+
+
+## LOG-1174 — Интеграция отчёта
+
+PR167/head2efeca4 принят в nightly96b41e6 обычным merge с деревом, равным проверенному head. Docs CI11 terminal:7 SUCCESS/4 штатных skips, required4 SUCCESS, feedback пуст. Три workflow metadata/jobs/full ZIP22/15/15 и SHA-256 сохранены. Локальная/remote/tracking ветка удалены, nightly совпадает с origin, safety checkpoints/stashes сохранены. P08.06.3 done; итоговое сведение T11/P08 отдельно, новых runtime/Device/package/Release запусков нет.
+
+До merge сохранены полные metadata/jobs/ZIP трёх docs workflows;
+архивы полностью прочитаны и хешированы. Два локальных publication
+checkpoints сохранены побайтно, stash восстановлен без конфликта и оставлен
+как резервная копия. Обновлённый nightly совпадает с origin; удаление
+local/remote/tracking feature refs проверено. Новых runtime проверок нет.
+
+Приёмка этого среза не меняет состояния 98 критериев и 94 проблем.
+Пять правил проекта и все source-specific ограничения выше сохранены.
+Следующий шаг — отдельное итоговое сведение T11/P08.06; P09, физический
+ARM64, stable main/tag/Release не объявляются принятыми.

@@ -945,6 +945,10 @@ host/Android jobs сохраняют10/20/15m, aggregates —1m, warm target —
 проверок, runtime deadlines и критерии P09 не меняются; увеличение времени
 не принимает прежние cancelled jobs как passed. Guards исполняют выражения
 budget для каждого элемента матриц и сохраняют обязательность всех39 исходов.
+При изменении budgets сверяются все три независимых guard:
+`tests/ci-routing.test.mjs`, `prototypes/scripts/check-host-ci-suites.mjs` и
+`prototypes/scripts/check-android-ci-suites.mjs`. Каждый исполняет YAML
+expression и сверяет бюджет каждой suite.
 
 Конкурентный storage test различает безопасный отказ занятой SQLite до
 начала транзакции и stale после commit другого writer. После завершения

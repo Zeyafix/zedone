@@ -10,8 +10,8 @@ current_stage_state: blocked
 current_step: P09.01
 last_completed_stage: P08
 last_completed_step: P08.06
-active_work: "FIX.27 / Codex / PR170 busy and cold-budget repairs verified locally / 88bb5ad"
-next_action: "Отправить busy/cold-budget repairs:610 ordinary Rust + probe1/client28, targeted11 и action/readiness32/671/Android routing passed. Затем новый полный CI39/required4, markers новых tests/feedback и merge/delete. Runtime deadlines/продуктовые критерии прежние; GAP-032/P09/ОЗУ не принимаются."
+active_work: "FIX.27 / Codex / PR170 prototype host guard verified locally / 36d7afc"
+next_action: "Отправить исправленный host guard: полный штатный prototype --host-native passed, все budget assertions сверены. Затем новый полный CI39/required4/markers/feedback и merge/delete; runtime/budgets прежние, GAP-032/P09/ОЗУ не принимаются."
 passed_acceptance: [T03, T05, T06, T07, T09, T11, T13, T14, T15, T16, T17, A03, A04, A05, A06, A08, A09, A11, A12, A13, A14, A15, A16, A17, A19, A20, A22, A23, A24, A26, A27, A29, A31, A32, A35, A37, A38, A39, A40, A42, A43, A46, A48, A49, A51, A52, A53, A57, A58, A59, A60, A63, M05, M06, S01, S02, S03, S04, S05, S06, S07, S08, S09, S10]
 open_bugs: [BUG-021, BUG-022, BUG-023, BUG-024, BUG-025, BUG-026]
 open_gaps: [GAP-007, GAP-012, GAP-013, GAP-020, GAP-028, GAP-032, GAP-034, GAP-035, GAP-036, GAP-038, GAP-039, GAP-042, GAP-043, GAP-046, GAP-047, GAP-049, GAP-050, GAP-053, GAP-054, GAP-055, GAP-056, GAP-059, GAP-061]
@@ -20,10 +20,10 @@ open_decisions: [DEC-001, DEC-002, DEC-003, DEC-004, DEC-005, DEC-006, DEC-007, 
 blocking_current_stage: [BUG-022, BUG-023, BUG-024, BUG-025, BUG-026]
 blocking_current_step: [BUG-022, BUG-024, BUG-025, BUG-026]
 visual_exploration: "Графит, Шов и Минерал интегрированы PR #48 как примеры; в P05.01 применены как ориентиры структуры с утверждёнными цветами. Windows/Android UI проверен локально; EV-064/LOG-308."
-last_event: LOG-1191
+last_event: LOG-1193
 ```
 
-Текущая точка LOG-1191: busy/cold-budget repairs FIX.27/EV-200 verified локально. Реальный lock в обоих порядках, original JSON retry/StaleState/сохранность/reverse passed; red старого ожидания воспроизвёл Unavailable!=stale. Полный host610 ordinary Rust + probe1/client28, targeted11, action/readiness32/671 и Android routing passed. Только shell Linux15m/Windows25m и native Android25m получают cold headroom; все39 исходов/4 gates и runtime deadlines прежние. Три исходных timeout подтверждены annotations; причина GAP-032 не закрыта. Новый CI/интеграция ещё нужны, A25/P09/память прежние.
+Текущая точка LOG-1193: оставшийся prototype host guard FIX.27/EV-200 verified локально. Полный штатный --host-native прошёл guards/матрицы/budgets/cache/failures, fmt/Clippy/Rust, Automerge/restart/lifecycle и contracts/invalid-shape12. Общий поиск всех типов файлов подтвердил три per-suite budget guards и прежние fixed scalar jobs. Runtime/CI budgets неизменны относительно36d7afc. Далее новый полный CI/markers/feedback и merge/delete; A25/P09/память прежние.
 
 Текущая точка LOG-1186: прямое поручение PR/при успехе merge/delete и проверка новых CI tests. FIX.27/EV-200 начат; локальная ветка переименована в fix/p09-performance-blockers от035ac55. Проверка dispatcher требует новые main suites, release build большой fixture и native Android stream marker. CI-routing/client/File38 tests/666 assertions и Android routing passed; текущий standalone release сценарий18 МиБ/replay passed перед публикацией. Исторические EV-193–199 и полный P09/память не принимаются.
 
@@ -13277,3 +13277,14 @@ Merge/delete не поручены. Пять правил в scope прежни�
 - Red прежнего ожидания немедленного stale воспроизвёл Unavailable!=Rejected(StaleState) за0.10s. Мутация удалена. Targeted11 passed; full check-product --host-tests:610 ordinary Rust/0 failed/9 ignored, отдельно search probe1 passed, client28/309, fmt/Clippy/OpenAPI/types/invalid-shape11 passed. Пересчёт исходного shutdown log даёт609 ordinary+probe1:608 в LOG-1189 — арифметическая описка, EV-200 уточнён. Неисполненные ignored не принимаются.
 - GitHub annotations подтвердили именно10m0s Linux shell/20m0s Windows shell/15m0s Android product-native. Увеличены только эти cold jobs до15/25/25m; прочие budgets и warm10m target прежние, все39 исходов/4 strict gate и прежние сценарии обязательны. Action/readiness32/671, Android routing/tool-cache/Rust guards, comment policy589/diff passed. Исходные failed/cancelled logs и annotations сохранены локально.
 - Scope текущего commit: tests/CI/developer-agent docs; runtime/SQLite policy/API/UI/зависимости прежние относительно88bb5ad. Локальный Device повторно не запускался: новый native test проверит следующий полный CI, исходные APK/данные остаются восстановленными. Далее commit/push, actual markers текущего head, feedback, merge/delete после успеха. GAP-032/P09/A25/полная память не принимаются.
+
+### LOG-1192 — 2026-12-06 — пропущенный prototype host budget assertion
+
+- PR170/36d7afc: windows-checks(prototype-native) run47672655390/job146155346799 отказал до Rust tests в check-host-ci-suites.mjs:283: per-suite expression вместо прежнего scalar10. Предыдущая правка согласовала routing/Android guards, но пропустила независимый host guard; это ошибка полноты локального аудита, а не отказ продукта. Исходный CI лог сохранён.
+- FIX.27/EV-200: весь поиск timeout-minutes в scripts/tests/prototypes/scripts/workflows сверен. Host guard должен исполнять выражение для каждой suite Linux/Windows, требовать shell15/25 и остальные10/20, сохраняя gates/cache/failure controls. Нужен полный штатный prototype --host-native с настоящими Rust/Automerge/restart/contracts. Runtime и CI budgets прежние; полный CI/merge/P09 не принимаются.
+
+### LOG-1193 — 2026-12-06 — prototype host guard проверен полным native runner
+
+- FIX.27/EV-200 verified_local: независимый host guard исполняет выражение budget для каждого элемента Linux/Windows matrices, требует shell15/25 и остальные10/20; strict gates/cache/failure checks сохранены. Поиск timeout-minutes по всем типам source/workflow файлов подтвердил три per-suite guards; остальные scalar относятся к неизменённым gate/environment/release jobs.
+- Полный штатный bun run check --host-native passed: host/Android guards, tool caches/Rust controls,20 main UI slices, fmt/Clippy/workspace Rust, Automerge/restart/purge/history/compaction/lifecycle smoke, OpenAPI/types/invalid-shape12. Smoke не становится результатом P09; product610+probe1 относится к неизменённому runtime LOG-1191. Comment policy589/diff passed. Исходный36d7afc failure сохранён.
+- Scope текущей правки: один CI guard и developer/agent docs; runtime/CI budgets/данные/APK прежние, Device повторно не запускался. Далее commit/push, полный текущий CI39/required4 с markers/feedback, merge/delete после успеха. A25/P09/память и неизвестная причина GAP-032 не принимаются.

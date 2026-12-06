@@ -12,7 +12,7 @@ scope: ["аудит CI routing/build/cache", "профиль большой fixt
 checks: ["полные host/Android matrices", "новые IDB/File/large-import/Rust tests", "текущие исходники после cache restore", "CI exact head/feedback/merge/delete"]
 reverse_and_failure: "Права/replay и критерии не ослабляются; пропуски/старый успешный run не принимаются. Публикуются только исходники/общие EV, локальные данные и медиа остаются вне Git."
 result: verified_local
-next: "Отправить busy/cold-budget исправления, принять полный новый CI/markers/feedback, затем merge/delete."
+next: "Отправить prototype host guard, затем принять полный новый CI/markers/feedback и merge/delete."
 ```
 
 Прямое поручение разработчика: PR, при успехе merge и удаление ветки;
@@ -196,3 +196,29 @@ shutdown log содержит609 ordinary + probe1;608 в LOG-1189 — ариф�
 Comment policy589/diff checks passed, новые records и tests только в scope
 FIX.27. Runtime/SQLite policy/API/UI/зависимости не менялись относительно88bb5ad;
 исходные APK/данные остаются восстановленными. Новый CI и merge ожидаются.
+
+## Prototype host guard на36d7afc
+
+Windows `prototype-native`, run47672655390/job146155346799, отказал до
+Rust tests: отдельный `check-host-ci-suites.mjs:283` сравнивает выражение
+per-suite timeout с прежним scalar10/20. Этот guard был пропущен в предыдущем
+аудите; routing и Android guards уже проверяют новые значения правильно.
+Полный поиск `timeout-minutes` в scripts/tests/prototypes/scripts/workflows
+нашёл этот оставшийся scalar assertion; остальные относятся к неизменённым
+gate/environment/source jobs или уже исполняют выражения для каждой suite.
+
+FIX.27 продолжен: host guard исполняет budget для каждого элемента обеих
+матриц и требует только shell+5m при прежних10/20 для остальных. Все прежние
+checks/gates/cache/failure assertions сохраняются. Нужен полный штатный
+`bun run check --host-native`, включающий оба guards и настоящие Rust/
+Automerge/restart/contract checks. Runtime и сами job budgets не меняются.
+
+Штатный `bun run check --host-native` на Windows passed целиком: host/Android
+matrix/budget/cache/failure guards,20 main UI slices, fmt/Clippy, workspace
+Rust tests, Automerge/restart/purge/history/compaction/lifecycle smoke,
+OpenAPI/TypeScript и12 invalid-shape controls. Этот smoke не принимает P09.
+Повторный общий поиск `timeout-minutes` без ограничения типов файлов
+подтвердил все три per-suite guards и неизменённые scalar gate/environment/
+release jobs. Comment policy589 и diff checks passed. Product610+probe1
+по LOG-1191 относятся к неизменённому runtime; нового Device не требовалось.
+Новый общий CI/интеграция ещё ожидаются; старый failure сохранён.

@@ -125,6 +125,14 @@ test("all workflows route both branches without event path filters and retain st
       const matrix = workflow.jobs[matrices[index]], gate = workflow.jobs[gates[index]];
       expect(matrix.needs).toBe("routing");
       expect(matrix.if).toBe("needs.routing.outputs.required == 'true'");
+      if (file !== "windows-environment") {
+        const [extended, cold, normal] = file === "android-environment" ? ["product-native", 25, 15]
+          : matrices[index] === "linux-checks" ? ["shell", 15, 10] : ["shell", 25, 20];
+        for (const suite of matrix.strategy.matrix.suite) {
+          const budget = runInNewContext(matrix["timeout-minutes"].replace(/^\$\{\{\s*|\s*\}\}$/g, ""), { matrix: { suite } });
+          expect(budget).toBe(suite === extended ? cold : normal);
+        }
+      }
       expect(gate.needs).toEqual(["routing", matrices[index]]);
       expect(gate.if).toBe("always()");
       expect(gate.steps.at(-1)).toMatchObject({ run: "bash scripts/ci-gate.sh", env: {

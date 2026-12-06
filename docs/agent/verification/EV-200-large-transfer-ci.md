@@ -12,7 +12,7 @@ scope: ["аудит CI routing/build/cache", "профиль большой fixt
 checks: ["полные host/Android matrices", "новые IDB/File/large-import/Rust tests", "текущие исходники после cache restore", "CI exact head/feedback/merge/delete"]
 reverse_and_failure: "Права/replay и критерии не ослабляются; пропуски/старый успешный run не принимаются. Публикуются только исходники/общие EV, локальные данные и медиа остаются вне Git."
 result: verified_local
-next: "Отправить CI-исправления; принять полный CI нового head и markers новых tests, feedback, затем merge/delete."
+next: "Отправить busy/cold-budget исправления, принять полный новый CI/markers/feedback, затем merge/delete."
 ```
 
 Прямое поручение разработчика: PR, при успехе merge и удаление ветки;
@@ -102,7 +102,7 @@ deadlines. Отрицательный контроль с удалённой о�
 виртуальное время продвинулось ровно15s, real test duration0.02s.
 Временная мутация удалена, `updates.rs` совпадает с опубликованным продуктом.
 Полный `check-product.mjs --host-tests` после восстановления прошёл:
-608 обычных Rust tests + один search probe, client28/309 assertions,
+609 обычных Rust tests + один search probe, client28/309 assertions,
 fmt/Clippy/OpenAPI/types/11 invalid shapes passed. Игнорируемые не приняты.
 
 ## Android CI и изоляция тестовых данных
@@ -143,3 +143,56 @@ Gradle arm64 POM export обновил только hash `crates/adapters/Cargo.
 Все521 компонента, версии, лицензии и notices text прежние. Финальные32/640,
 comment policy589, JS syntax и diff checks passed. Полные логи двух исходных
 CI failures, mutation и локальных проверок сохранены в ignored fix-23.
+
+## Второй Windows отказ и отмены на88bb5ad
+
+Все39 исходов завершены:32 success,7 неуспешных (один Rust test,
+три отменённых jobs и три strict aggregate). Windows product
+run47645554280/job146069678510: storage457 passed/1 failed/5 ignored;
+`concurrent_edit_and_group_deletion_serialize_without_losing_text` получил
+`Unavailable` вместо `StaleState`. Shutdown test и новый15511-change passed.
+Две независимые SQLite connections имеют bounded busy policy; старый test
+ожидал только stale после сериализации, не учитывая безопасный отказ до
+начала второй транзакции. Причина конкретного Unavailable старым логом не
+разделена; нужен явный lock/busy контроль и неизменённый original retry.
+
+Linux shell job146069678511 исчерпал10m, Windows shell146069678534 —20m,
+Android product-native146069699157 —15m. Логи отменены без нового assertion:
+оба shell уже прошли release18 МиБ import и maintenance, остановлены внутри
+installation-cleanup; native прошёл adapters/shutdown и выполнял storage.
+Strict aggregates корректно отказали. Все проверки остаются обязательными.
+
+План FIX.27: один явный повтор исходного проигравшего запроса только после
+завершения обеих операций; конечный результат обязан быть StaleState, winner
+и обратное восстановление прежние. Детерминированная пара случаев с реальным
+SQLite lock/нулевым test busy wait проверит safe refusal и оба порядка winner.
+Runtime busy policy не меняется. Холодные job budgets повышаются только для
+shell Linux15m/Windows25m и product-native Android25m; прочие сроки, сценарии,
+strict gates и product/P09 performance budgets прежние. Это ограничение CI,
+не принятие производительности продукта. Локальные проверки/новый CI нужны.
+
+Реальный lock regression сохраняет serialized исходные request bytes с ID и
+expected version. Пока winner удерживает write lock, вторая connection с
+нулевым test busy wait обязана отказать Unavailable. После release/commit
+повтор тех же bytes обязан вернуть StaleState; обе проекции неизменны,
+удалённая колонка восстанавливается. Проверены edit-first и delete-first.
+В естественной гонке ровно один winner по-прежнему обязателен; только
+Unavailable допускает один явный original retry после завершения обоих.
+
+Red control с прежним ожиданием немедленного StaleState воспроизвёл ровно
+`Unavailable != Rejected(StaleState)` за0.10s. Мутация удалена; targeted
+trash-group suite11/0 passed, включая оба winner. Exact CI action/readiness
+32 tests/671 assertions и Android routing/tool-cache/Rust guards passed.
+GitHub check annotations трёх отменённых jobs прямо подтверждают превышение
+10m0s/20m0s/15m0s. Полный host product повтор ещё выполняется; новые Android
+test и реальные job budgets должен подтвердить следующий CI head.
+
+Финальный `check-product.mjs --host-tests` после восстановления red control
+прошёл:610 ordinary Rust/0 failed/9 ignored в обычном запуске; отдельно
+один search probe passed. Сумма ordinary groups35+63+6+3+4+32+8+459.
+Client28/309, fmt/Clippy/OpenAPI/types/11 invalid-shape passed. Предыдущий
+shutdown log содержит609 ordinary + probe1;608 в LOG-1189 — арифметическая
+описка, уточнённая здесь и LOG-1191. Ignored не считаются исполненными.
+Comment policy589/diff checks passed, новые records и tests только в scope
+FIX.27. Runtime/SQLite policy/API/UI/зависимости не менялись относительно88bb5ad;
+исходные APK/данные остаются восстановленными. Новый CI и merge ожидаются.

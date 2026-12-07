@@ -46,7 +46,9 @@ export async function checkAgentApkAccess({ host, android: initial, command, cal
   error(command(verifier, "space.read", { space }), "access_denied");
   android = await restart(); agent = { ...agent, ...android, keyFile: agent.keyFile };
   assert.deepEqual(read(), before, "Phone data changed on process restart");
-  assert.equal(call(agent, "card.read", intent).replayed, true);
+  const reread = call(agent, "card.read", intent);
+  assert.deepEqual(ok(reread), before);
+  assert.equal(reread.replayed, false);
   const writable = await newAccessCredential();
   const changed = ok(owner("access.replace", { ...registration, verifier: writable.verifier, scope: { kind: "spaces", spaces: { [space]: "read_write" } }, expected: issued.version }));
   error(call(agent, "card.read", intent), "access_denied");

@@ -628,7 +628,7 @@ async fn shutdown_drains_admitted_work_before_acknowledging_and_closes_clones() 
     let (release, resume) = std::sync::mpsc::channel();
     storage
         .sender
-        .send(Message::Run(Box::new(move |_| {
+        .send(Message::Run(Box::new(move |_, _| {
             started.send(()).unwrap();
             resume.recv().unwrap();
         })))
@@ -640,7 +640,7 @@ async fn shutdown_drains_admitted_work_before_acknowledging_and_closes_clones() 
     let (finished, work) = tokio::sync::oneshot::channel();
     storage
         .sender
-        .send(Message::Run(Box::new(move |connection| {
+        .send(Message::Run(Box::new(move |connection, _| {
             let value = connection.query_row("SELECT 1", [], |row| row.get::<_, i64>(0));
             finished.send(value).unwrap();
         })))

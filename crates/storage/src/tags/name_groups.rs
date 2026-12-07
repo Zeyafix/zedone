@@ -1,10 +1,11 @@
 use super::*;
+use crate::space_index::SpaceIndex;
 use std::collections::BTreeSet;
 
 pub(super) fn groups(
     graph: &Automerge,
+    index: &SpaceIndex,
     groups: &[convergence::Group],
-    projections: &BTreeMap<String, Projection>,
 ) -> StorageResult<BTreeMap<String, Vec<String>>> {
     let mut membership: Vec<BTreeSet<String>> = groups
         .iter()
@@ -54,30 +55,19 @@ pub(super) fn groups(
     let mut names = BTreeMap::<String, Vec<(String, automerge::ChangeHash)>>::new();
     for group in groups.iter().filter(|g| g.deleted != [true]) {
         for id in &group.ids {
-            let object = object(graph, id)?.to_string();
-            for (op_id, op) in projections.get(&key(id)).ok_or_else(invalid)? {
-                if op["obj"].as_str() != Some(&object) || op["key"] != "name" {
-                    continue;
-                }
-                if let Some(name) = op["value"].as_str() {
-                    let operation = graph.import_obj(op_id)?;
-                    let hash = graph.hash_for_opid(&operation).ok_or_else(invalid)?;
-                    names
-                        .entry(name_key(name))
-                        .or_default()
-                        .push((group.ids[0].clone(), hash));
-                }
+            object(graph, id)?;
+            for (name, hash) in index.tag_name_ops(id) {
+                names
+                    .entry(name_key(name))
+                    .or_default()
+                    .push((group.ids[0].clone(), *hash));
             }
         }
     }
     for candidates in names.values() {
         for (i, (left, a)) in candidates.iter().enumerate() {
             for (right, b) in candidates.iter().skip(i + 1) {
-                if left != right
-                    && a != b
-                    && graph.get_changes_meta(&[*a]).iter().any(|c| c.hash == *b)
-                    && graph.get_changes_meta(&[*b]).iter().any(|c| c.hash == *a)
-                {
+                if left != right && index.are_concurrent(graph, *a, *b) {
                     connect(BTreeSet::from([left.clone(), right.clone()]));
                 }
             }

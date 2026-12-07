@@ -130,6 +130,9 @@ pub trait ColumnStore: SpaceStore {
         name: &str,
     ) -> CommandResult<ColumnSnapshot>;
     fn column_snapshot(&mut self, space: &str, column: &str) -> CommandResult<ColumnSnapshot>;
+    fn column_state(&mut self, space: &str, column: &str) -> CommandResult<SpaceState> {
+        Ok(self.column_snapshot(space, column)?.state)
+    }
     fn columns(&mut self, space: &str) -> CommandResult<Vec<ColumnSnapshot>>;
     fn rename_column(&mut self, space: &str, column: &str, name: &str) -> CommandResult<()>;
     fn set_column_lifecycle(
@@ -154,7 +157,7 @@ fn validate<C: Command>(
     Ok(())
 }
 fn active(tx: &mut impl ColumnStore, space: &str) -> CommandResult<()> {
-    match tx.space_snapshot(space)?.state {
+    match tx.space_state(space)? {
         SpaceState::Active => Ok(()),
         SpaceState::Conflicted => Err(error(ErrorCode::Conflict)),
         SpaceState::Trashed => Err(error(ErrorCode::InvalidRequest)),

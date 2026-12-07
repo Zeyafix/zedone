@@ -242,9 +242,9 @@ pub fn move_card(
             let card = tx.card_snapshot(&p.space, &p.card)?;
             replay::require_current(p.expected, card.version)?;
             active(card.state)?;
-            active(tx.space_snapshot(&p.space)?.state)?;
-            active(tx.column_snapshot(&p.space, &card.columns[0])?.state)?;
-            active(tx.column_snapshot(&p.space, &p.column)?.state)?;
+            active(tx.space_state(&p.space)?)?;
+            active(tx.column_state(&p.space, &card.columns[0])?)?;
+            active(tx.column_state(&p.space, &p.column)?)?;
             let mut items = Vec::new();
             for c in tx.cards(&p.space)? {
                 if c.columns == [p.column.as_str()]
@@ -303,7 +303,7 @@ pub fn move_column(
             if column.names.len() != 1 || column.positions.len() != 1 {
                 return Err(error(ErrorCode::Conflict));
             }
-            active(tx.space_snapshot(&p.space)?.state)?;
+            active(tx.space_state(&p.space)?)?;
             let mut items = Vec::new();
             for c in tx.columns(&p.space)? {
                 if c.positions.len() == 1

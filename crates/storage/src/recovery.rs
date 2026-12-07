@@ -165,8 +165,8 @@ impl RecoveryStore for WriteContext<'_> {
     fn recovery_state(&mut self, space: &str) -> CommandResult<RecoveryState> {
         let result = (|| {
             self.flush_document(space)?;
-            let graph = self.read().document(space)?;
-            crate::spaces::snapshot(graph, space, true)?;
+            let (graph, index) = self.read().space(space)?;
+            crate::spaces::snapshot_indexed(graph, index, space, true)?;
             let mut hashes: Vec<Vec<u8>> = self
                 .connection()
                 .prepare("SELECT hash FROM changes WHERE space = ?1 ORDER BY hash")?

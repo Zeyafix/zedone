@@ -139,6 +139,9 @@ pub trait SpaceStore: ReplayTransaction {
         subject: &str,
     ) -> CommandResult<SpaceSnapshot>;
     fn space_snapshot(&mut self, space: &str) -> CommandResult<SpaceSnapshot>;
+    fn space_state(&mut self, space: &str) -> CommandResult<SpaceState> {
+        Ok(self.space_snapshot(space)?.state)
+    }
     fn spaces_for_subject(&mut self, subject: &str) -> CommandResult<Vec<SpaceSnapshot>>;
     fn rename_space(&mut self, space: &str, name: &str) -> CommandResult<()>;
     fn set_space_lifecycle(&mut self, space: &str, lifecycle: &str) -> CommandResult<()>;

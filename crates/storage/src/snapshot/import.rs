@@ -140,7 +140,8 @@ impl WriteContext<'_> {
             let space = snapshot.metadata.space;
             self.create_document(&space)?;
             self.apply_changes(&space, snapshot.changes)?;
-            crate::spaces::snapshot(self.read().document(&space)?, &space, true)
+            let (graph, index) = self.read().space(&space)?;
+            crate::spaces::snapshot_indexed(graph, index, &space, true)
         })();
         self.checked(result)
     }

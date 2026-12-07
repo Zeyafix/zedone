@@ -1,10 +1,10 @@
-use crate::{StorageError, StorageResult, WriteContext, state_version};
+use crate::{StorageError, StorageResult, WriteContext, space_index::SpaceIndex, state_version};
 use automerge::{
     Automerge, ROOT, ReadDoc,
-    legacy::{Key, ObjectId, OpId},
+    legacy::{Key, ObjectId},
     transaction::Transactable,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use zedone_core::{
     command::CommandResult,
     error::{CommandError, ErrorCode},
@@ -18,71 +18,10 @@ fn invalid() -> StorageError {
     StorageError::InvalidDatabase
 }
 
-fn projection(graph: &Automerge) -> StorageResult<BTreeMap<String, serde_json::Value>> {
-    Ok(domain_projections(graph)?.into_values().flatten().collect())
-}
-
 pub(crate) fn domain_projections(
     graph: &Automerge,
-) -> StorageResult<BTreeMap<String, BTreeMap<String, serde_json::Value>>> {
-    projections(graph, false)
-}
-
-pub(crate) fn history_projections(
-    graph: &Automerge,
-) -> StorageResult<BTreeMap<String, BTreeMap<String, serde_json::Value>>> {
-    projections(graph, true)
-}
-
-fn projections(
-    graph: &Automerge,
-    history: bool,
-) -> StorageResult<BTreeMap<String, BTreeMap<String, serde_json::Value>>> {
-    let mut parents = HashMap::new();
-    let mut operations = Vec::new();
-    for change in graph.get_changes(&[]) {
-        let change = change.decode();
-        for (index, op) in change.operations.into_iter().enumerate() {
-            let id = OpId::new(change.start_op.get() + index as u64, &change.actor_id);
-            if op.obj_type().is_some() {
-                parents.insert(ObjectId::Id(id.clone()), (op.obj.clone(), op.key.clone()));
-            }
-            operations.push((id, op));
-        }
-    }
-    let mut result = BTreeMap::new();
-    for (id, op) in operations {
-        let mut object = &op.obj;
-        let mut key = &op.key;
-        let mut root_child = None;
-        while *object != ObjectId::Root {
-            root_child = Some(key);
-            let (parent, parent_key) = parents.get(object).ok_or_else(invalid)?;
-            object = parent;
-            key = parent_key;
-        }
-        if matches!(key, Key::Map(name) if name.as_str() == "history") {
-            continue;
-        }
-        let Key::Map(name) = key else {
-            return Err(invalid());
-        };
-        let is_history = name
-            .strip_prefix("card:")
-            .is_some_and(crate::columns::valid_id)
-            && matches!(root_child, Some(Key::Map(field)) if field.as_str() == "history");
-        if is_history != history {
-            continue;
-        }
-        result
-            .entry(name.to_string())
-            .or_insert_with(BTreeMap::new)
-            .insert(
-                id.to_string(),
-                serde_json::to_value(op).map_err(|_| invalid())?,
-            );
-    }
-    Ok(result)
+) -> StorageResult<BTreeMap<String, BTreeMap<String, [u8; 32]>>> {
+    Ok(SpaceIndex::from_graph(graph)?.domain_ops_map())
 }
 
 fn strings(graph: &Automerge, key: &str) -> StorageResult<Vec<String>> {
@@ -99,8 +38,101 @@ fn strings(graph: &Automerge, key: &str) -> StorageResult<Vec<String>> {
     Ok(result)
 }
 
+fn check_independent_space_change(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    lifecycle: &[String],
+) -> StorageResult<bool> {
+    if lifecycle.len() != 1 || !valid_group(&lifecycle[0]) {
+        return Ok(false);
+    }
+    crate::cards::deletion::has_independent_change(graph, index, &ROOT, None, |change| {
+        change.operations.iter().any(|operation| {
+            let Key::Map(field) = &operation.key else {
+                return false;
+            };
+            if operation.obj == ObjectId::Root {
+                field.as_str() == "name"
+                    || operation.obj_type().is_some()
+                        && (field.as_str().starts_with("column:")
+                            || field.as_str().starts_with("card:")
+                            || field.as_str().starts_with("tag:"))
+            } else {
+                matches!(
+                    field.as_str(),
+                    "title"
+                        | "description"
+                        | "completed"
+                        | "placement"
+                        | "column"
+                        | "position"
+                        | "name"
+                        | "deleted"
+                ) || crate::columns::valid_id(field.as_str())
+                    && matches!(
+                        operation.primitive_value(),
+                        Some(automerge::ScalarValue::Boolean(_))
+                    )
+                    || field.as_str() == "lifecycle"
+                        && matches!(
+                            operation.primitive_value(),
+                            Some(automerge::ScalarValue::Str(value)) if value.as_str() == "active"
+                        )
+            }
+        })
+    })
+}
+
+pub(crate) fn space_state_indexed(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    space: &str,
+) -> StorageResult<SpaceState> {
+    if strings(graph, "format")? != ["zedone.space.v1"] {
+        return Err(invalid());
+    }
+    strings(graph, "name")?;
+    let lifecycle = strings(graph, "lifecycle")?;
+    if lifecycle
+        .iter()
+        .any(|s| s != "active" && s != "purged" && !valid_group(s))
+    {
+        return Err(invalid());
+    }
+    let purge_conflict = lifecycle.iter().any(|value| value == "purged");
+    if purge_conflict && lifecycle.len() == 1 {
+        return Ok(snapshot_indexed(graph, index, space, false)?.state);
+    }
+    let independent = check_independent_space_change(graph, index, &lifecycle)?;
+    let restored_conflict = crate::recovery_flags::active_indexed(
+        graph,
+        index,
+        &ROOT,
+        crate::recovery_flags::CONFLICT,
+        "lifecycle",
+    )?;
+    let state = if lifecycle.len() != 1 || independent || purge_conflict || restored_conflict {
+        SpaceState::Conflicted
+    } else if lifecycle[0] == "active" {
+        SpaceState::Active
+    } else {
+        SpaceState::Trashed
+    };
+    Ok(state)
+}
+
 pub(crate) fn snapshot(
     graph: &Automerge,
+    space: &str,
+    include_purged: bool,
+) -> StorageResult<SpaceSnapshot> {
+    let index = SpaceIndex::from_graph(graph)?;
+    snapshot_indexed(graph, &index, space, include_purged)
+}
+
+pub(crate) fn snapshot_indexed(
+    graph: &Automerge,
+    index: &SpaceIndex,
     space: &str,
     include_purged: bool,
 ) -> StorageResult<SpaceSnapshot> {
@@ -115,35 +147,23 @@ pub(crate) fn snapshot(
     {
         return Err(invalid());
     }
-    let independent = lifecycle.len() == 1
-        && valid_group(&lifecycle[0])
-        && crate::cards::deletion::has_independent_change(graph, &ROOT, None, |change| {
-            change.operations.iter().any(|operation| {
-                let Key::Map(field) = &operation.key else { return false; };
-                if operation.obj == ObjectId::Root {
-                    field.as_str() == "name"
-                        || operation.obj_type().is_some() && (
-                            field.as_str().starts_with("column:") || field.as_str().starts_with("card:") || field.as_str().starts_with("tag:"))
-                } else {
-                    matches!(field.as_str(), "title" | "description" | "completed" | "placement" | "column" | "position" | "name" | "deleted")
-                        || crate::columns::valid_id(field.as_str())
-                            && matches!(operation.primitive_value(), Some(automerge::ScalarValue::Boolean(_)))
-                        || field.as_str() == "lifecycle"
-                            && matches!(operation.primitive_value(), Some(automerge::ScalarValue::Str(value)) if value.as_str() == "active")
-                }
-            })
-        })?;
+    let independent = check_independent_space_change(graph, index, &lifecycle)?;
     let purge_conflict = lifecycle.iter().any(|value| value == "purged");
-    let contents = if graph.keys(ROOT).all(|k| crate::columns::known_root(&k)) {
-        let projections = domain_projections(graph)?;
+    let known =
+        !index.has_unknown_roots() || graph.keys(ROOT).all(|k| crate::columns::known_root(&k));
+    let contents = if known {
+        let tag_map = crate::tags::snapshots(graph, index, space)?;
+        let cards = crate::cards::snapshots_with_tags(graph, index, space, &tag_map)?;
+        let columns = crate::columns::snapshots_with_cards(graph, index, space, &cards)?;
+        let tags = tag_map
+            .into_iter()
+            .filter(|(id, tag)| *id == tag.tag)
+            .map(|(_, tag)| tag)
+            .collect();
         Some(SpaceContents {
-            columns: crate::columns::snapshots(graph, space)?,
-            cards: crate::cards::snapshots(graph, space, &projections)?,
-            tags: crate::tags::snapshots(graph, space, &projections)?
-                .into_iter()
-                .filter(|(id, tag)| *id == tag.tag)
-                .map(|(_, tag)| tag)
-                .collect(),
+            columns,
+            cards,
+            tags,
         })
     } else {
         None
@@ -160,8 +180,13 @@ pub(crate) fn snapshot(
         }
         .into());
     }
-    let restored_conflict =
-        crate::recovery_flags::active(graph, &ROOT, crate::recovery_flags::CONFLICT, "lifecycle")?;
+    let restored_conflict = crate::recovery_flags::active_indexed(
+        graph,
+        index,
+        &ROOT,
+        crate::recovery_flags::CONFLICT,
+        "lifecycle",
+    )?;
     let state = if lifecycle.len() != 1 || independent || purge_conflict || restored_conflict {
         SpaceState::Conflicted
     } else if lifecycle[0] == "active" {
@@ -170,18 +195,26 @@ pub(crate) fn snapshot(
         SpaceState::Trashed
     };
     let deletion_groups = lifecycle.into_iter().filter(|s| s != "active").collect();
-    let empty = graph.keys(ROOT).all(|key| {
-        matches!(
-            key.as_str(),
-            "format"
-                | "name"
-                | "lifecycle"
-                | "history"
-                | crate::cards::deletion::PURGE_BOUNDARY
-                | crate::recovery_flags::CONFLICT
-        )
-    });
-    let version = state_version(&("space.v1", space), &projection(graph)?)?;
+    let empty = if index.column_roots().is_empty()
+        && index.card_roots().is_empty()
+        && index.tag_roots().is_empty()
+        && !index.has_unknown_roots()
+    {
+        true
+    } else {
+        graph.keys(ROOT).all(|key| {
+            matches!(
+                key.as_str(),
+                "format"
+                    | "name"
+                    | "lifecycle"
+                    | "history"
+                    | crate::cards::deletion::PURGE_BOUNDARY
+                    | crate::recovery_flags::CONFLICT
+            )
+        })
+    };
+    let version = state_version(&("space.v1", space), &index.space_domain_digest())?;
     Ok(SpaceSnapshot {
         space: space.into(),
         names,
@@ -240,7 +273,13 @@ impl SpaceStore for WriteContext<'_> {
     }
 
     fn space_snapshot(&mut self, space: &str) -> CommandResult<SpaceSnapshot> {
-        Ok(snapshot(self.read().document(space)?, space, false)?)
+        let (graph, index) = self.read().space(space)?;
+        Ok(snapshot_indexed(graph, index, space, false)?)
+    }
+
+    fn space_state(&mut self, space: &str) -> CommandResult<SpaceState> {
+        let (graph, index) = self.read().space(space)?;
+        Ok(space_state_indexed(graph, index, space)?)
     }
 
     fn spaces_for_subject(&mut self, subject: &str) -> CommandResult<Vec<SpaceSnapshot>> {
@@ -287,7 +326,11 @@ impl WriteContext<'_> {
             .map_err(StorageError::from)?;
         let mut result = Vec::new();
         for space in spaces {
-            match snapshot(self.read().document(&space)?, &space, include_purged) {
+            let snap = {
+                let (graph, index) = self.read().space(&space)?;
+                snapshot_indexed(graph, index, &space, include_purged)
+            };
+            match snap {
                 Ok(space) => result.push(space),
                 Err(StorageError::Rejected(CommandError {
                     code: ErrorCode::NotFound,

@@ -43,29 +43,57 @@ pub(super) fn links(
     Ok(result)
 }
 
-pub(super) fn values(graph: &Automerge, ids: &[String]) -> StorageResult<Vec<bool>> {
+pub(super) fn values(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    ids: &[String],
+) -> StorageResult<Vec<bool>> {
     let objects = ids
         .iter()
         .map(|id| object(graph, id))
         .collect::<StorageResult<Vec<_>>>()?;
     for object in &objects {
-        if crate::recovery_flags::active(graph, object, crate::recovery_flags::CONFLICT, "deleted")?
-        {
+        if crate::recovery_flags::active_indexed(
+            graph,
+            index,
+            object,
+            crate::recovery_flags::CONFLICT,
+            "deleted",
+        )? {
             return Ok(vec![false, true]);
         }
     }
-    let mut values = candidates(graph, &objects, "deleted", |v| v.as_bool())?;
+    let mut values = candidates(graph, index, &objects, "deleted", |v| v.as_bool())?;
     if values.iter().all(|value| !value.value) {
         return Ok(vec![false]);
     }
-    for root in graph.keys(ROOT) {
+    let mut candidate_cards = BTreeSet::new();
+    if !index.has_unknown_roots() {
+        for id in ids {
+            if let Some(cards) = index.card_tag_links(id) {
+                for root in cards.keys() {
+                    candidate_cards.insert(root.clone());
+                }
+            }
+        }
+    } else {
+        for root in graph.keys(ROOT) {
+            if root.starts_with("card:") {
+                candidate_cards.insert(root);
+            }
+        }
+    }
+    for root in candidate_cards {
         if let Some(card) = root.strip_prefix("card:") {
+            if graph.get_all(ROOT, &root)?.is_empty() {
+                continue;
+            }
             let (map, assignments) = assignments(graph, &crate::cards::object(graph, card)?)?;
             let mut current = Vec::new();
             for alias in ids.iter().filter(|id| assignments.contains_key(*id)) {
                 current.extend(links(graph, &map, alias, ids, None)?);
             }
-            for mut link in frontier(graph, current)? {
+            for mut link in frontier(graph, index, current)? {
                 if link.value {
                     link.value = false;
                     values.push(link);
@@ -73,7 +101,7 @@ pub(super) fn values(graph: &Automerge, ids: &[String]) -> StorageResult<Vec<boo
             }
         }
     }
-    let mut values: Vec<_> = frontier(graph, values)?
+    let mut values: Vec<_> = frontier(graph, index, values)?
         .into_iter()
         .map(|v| v.value)
         .collect();

@@ -158,8 +158,8 @@ pub fn resolve(
                 return Err(error(ErrorCode::InvalidRequest));
             }
             for state in [
-                tx.space_snapshot(&p.space)?.state,
-                tx.column_snapshot(&p.space, &p.placement.column)?.state,
+                tx.space_state(&p.space)?,
+                tx.column_state(&p.space, &p.placement.column)?,
             ] {
                 match state {
                     SpaceState::Active => {}

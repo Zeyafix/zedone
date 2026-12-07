@@ -178,7 +178,7 @@ fn validate<C: Command>(
     Ok(())
 }
 fn active_space(tx: &mut impl TagStore, space: &str) -> CommandResult<()> {
-    match tx.space_snapshot(space)?.state {
+    match tx.space_state(space)? {
         SpaceState::Active => Ok(()),
         SpaceState::Conflicted => Err(error(ErrorCode::Conflict)),
         SpaceState::Trashed => Err(error(ErrorCode::InvalidRequest)),
@@ -345,7 +345,7 @@ pub fn delete(
                     return Err(error(ErrorCode::Conflict));
                 }
                 for column in &card.columns {
-                    if tx.column_snapshot(&p.space, column)?.state == SpaceState::Conflicted {
+                    if tx.column_state(&p.space, column)? == SpaceState::Conflicted {
                         return Err(error(ErrorCode::Conflict));
                     }
                 }

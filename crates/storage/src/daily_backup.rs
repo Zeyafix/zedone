@@ -404,7 +404,8 @@ impl Storage {
                         return Ok((true, false));
                     }
                     if changed || s.policy.last_failure().is_some() {
-                        if crate::spaces::snapshot(ctx.read().document(&space)?, &space, true)?
+                        let (graph, index) = ctx.read().space(&space)?;
+                        if crate::spaces::snapshot_indexed(graph, index, &space, true)?
                             .contents
                             .is_none()
                         {

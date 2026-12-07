@@ -141,9 +141,10 @@ impl Storage {
     ) -> StorageResult<R> {
         let registry = self.registry;
         let anchor = self.clock_anchor.clone();
-        self.run(move |connection| {
+        self.run_cached(move |connection, cache| {
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             registry.check_version(&tx)?;
+            let gen_before = cache.begin_tx(&tx)?;
             let (calendar, effective): (i64, i64) = tx.query_row(
                 "SELECT calendar_ms, effective_ms FROM access_clock WHERE singleton = 1",
                 [],
@@ -158,14 +159,19 @@ impl Storage {
             };
             clock.now()?;
             tx.execute_batch("SAVEPOINT command_work")?;
-            let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                let mut context = WriteContext::new(&tx);
+            let (outcome, panicked) = match std::panic::catch_unwind(AssertUnwindSafe(|| {
+                let mut context = WriteContext::new(&tx, Some(cache));
                 let result = work(&mut context, &clock)?;
-                context.flush()?;
+                let flushed = context.flush()?;
                 clock.check_expiry(None)?;
-                Ok(result)
-            }))
-            .unwrap_or(Err(StorageError::OutcomeUnknown));
+                Ok((result, flushed))
+            })) {
+                Ok(res) => (res, false),
+                Err(_) => (Err(StorageError::OutcomeUnknown), true),
+            };
+            if panicked {
+                cache.clear();
+            }
             if outcome.is_err() {
                 tx.execute_batch("ROLLBACK TO command_work")?;
             }
@@ -177,8 +183,23 @@ impl Storage {
                     [clock.calendar.get(), clock.effective.get()],
                 )?;
             }
-            tx.commit().map_err(|_| StorageError::OutcomeUnknown)?;
-            outcome
+            let gen_after = crate::document::doc_gen(&tx)?;
+            if tx.commit().is_err() {
+                cache.clear();
+                return Err(StorageError::OutcomeUnknown);
+            }
+            match outcome {
+                Ok((result, flushed)) => {
+                    cache.commit_flushed(connection, flushed, gen_before, gen_after);
+                    Ok(result)
+                }
+                Err(error) => {
+                    if !panicked && gen_after != gen_before {
+                        cache.clear();
+                    }
+                    Err(error)
+                }
+            }
         })
         .await
     }

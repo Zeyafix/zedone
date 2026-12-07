@@ -368,6 +368,20 @@ pub fn history(
         },
     )
 }
+pub(crate) fn sort_cards(cards: &mut [CardSnapshot]) {
+    cards.sort_by(|a, b| {
+        a.columns
+            .cmp(&b.columns)
+            .then(
+                a.positions
+                    .iter()
+                    .map(|r| r.key(&a.card))
+                    .cmp(b.positions.iter().map(|r| r.key(&b.card))),
+            )
+            .then(a.card.cmp(&b.card))
+    });
+}
+
 #[utoipa::path(post, path = "/v1/commands/card.list", operation_id = "card_list", request_body = CommandRequest<ListCards>, responses((status = 200, body = CommandResponse<CardList>)), security(("access_key" = [])))]
 pub fn list(
     tx: &mut impl CardStore,
@@ -386,17 +400,7 @@ pub fn list(
         |tx| {
             let mut cards = tx.cards(&p.space)?;
             cards.retain(|c| p.include_trashed || c.state != SpaceState::Trashed);
-            cards.sort_by(|a, b| {
-                a.columns
-                    .cmp(&b.columns)
-                    .then(
-                        a.positions
-                            .iter()
-                            .map(|r| r.key(&a.card))
-                            .cmp(b.positions.iter().map(|r| r.key(&b.card))),
-                    )
-                    .then(a.card.cmp(&b.card))
-            });
+            sort_cards(&mut cards);
             Ok(CardList { cards })
         },
     )

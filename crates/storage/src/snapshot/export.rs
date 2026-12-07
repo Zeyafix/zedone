@@ -22,6 +22,15 @@ pub(crate) fn capture_export(
     created_at_unix_ms: u64,
     limits: SnapshotLimits,
 ) -> StorageResult<SpaceSnapshot> {
+    Ok(capture_export_encoded(connection, space, created_at_unix_ms, limits)?.0)
+}
+
+pub(crate) fn capture_export_encoded(
+    connection: &Connection,
+    space: String,
+    created_at_unix_ms: u64,
+    limits: SnapshotLimits,
+) -> StorageResult<(SpaceSnapshot, Vec<u8>)> {
     let mut snapshot = capture(
         connection,
         SnapshotMetadata {
@@ -88,9 +97,9 @@ pub(crate) fn capture_export(
         }
     }
     snapshot.changes.sort_by_key(|change| change.hash());
-    snapshot.encode(limits).map_err(|error| match error {
+    let encoded = snapshot.encode(limits).map_err(|error| match error {
         super::SnapshotError::LimitExceeded => StorageError::Unavailable,
         _ => StorageError::InvalidDatabase,
     })?;
-    Ok(snapshot)
+    Ok((snapshot, encoded))
 }

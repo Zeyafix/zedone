@@ -152,17 +152,21 @@ pub(crate) fn initialize(
 ) -> StorageResult<()> {
     connection.busy_timeout(Duration::from_secs(1))?;
     connection.pragma_update(None, "foreign_keys", true)?;
-    {
+    if schema::empty(connection)? {
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if schema::empty(&tx)? {
             schema::create(&tx, registry)?;
         }
-        registry.validate(&tx)?;
         tx.commit()?;
     }
     let needs_migration = registry.known(connection)?.version != registry.current().version;
     let has_witness = publication::has_commit_witness(connection)?;
     if needs_migration || has_witness {
+        {
+            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            registry.validate(&tx)?;
+            tx.commit()?;
+        }
         let options = options.ok_or(StorageError::Unavailable)?;
         publication::migrate_startup(connection, options, registry, checkpoint)?;
     }

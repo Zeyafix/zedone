@@ -212,6 +212,16 @@ pub fn read(
     )
 }
 
+pub(crate) fn sort_columns(columns: &mut [ColumnSnapshot]) {
+    columns.sort_by(|a, b| {
+        a.positions
+            .iter()
+            .map(|r| r.key(&a.column))
+            .cmp(b.positions.iter().map(|r| r.key(&b.column)))
+            .then(a.column.cmp(&b.column))
+    });
+}
+
 #[utoipa::path(post, path = "/v1/commands/column.list", operation_id = "column_list", request_body = CommandRequest<ListColumns>, responses((status = 200, body = CommandResponse<ColumnList>)), security(("access_key" = [])))]
 pub fn list(
     tx: &mut impl ColumnStore,
@@ -230,13 +240,7 @@ pub fn list(
         |tx| {
             let mut columns = tx.columns(&p.space)?;
             columns.retain(|c| p.include_trashed || c.state != SpaceState::Trashed);
-            columns.sort_by(|a, b| {
-                a.positions
-                    .iter()
-                    .map(|r| r.key(&a.column))
-                    .cmp(b.positions.iter().map(|r| r.key(&b.column)))
-                    .then(a.column.cmp(&b.column))
-            });
+            sort_columns(&mut columns);
             Ok(ColumnList { columns })
         },
     )

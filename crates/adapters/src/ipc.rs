@@ -15,15 +15,17 @@ pub async fn zedone_command(
     state: tauri::State<'_, Service>,
     invocation: zedone_core::wire::IpcInvocation,
     credential: String,
-) -> Result<String, ()> {
+) -> Result<tauri::ipc::Response, ()> {
     let service = state.inner().clone();
-    Ok(invoke(
-        &service,
-        &invocation.operation,
-        &invocation.request,
-        &credential,
-    )
-    .await)
+    Ok(tauri::ipc::Response::new(
+        invoke(
+            &service,
+            &invocation.operation,
+            &invocation.request,
+            &credential,
+        )
+        .await,
+    ))
 }
 
 #[cfg(all(target_os = "android", feature = "tauri"))]

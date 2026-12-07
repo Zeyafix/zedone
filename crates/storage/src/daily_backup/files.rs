@@ -45,8 +45,8 @@ pub(super) fn capture(
     directory(&root)?;
     g.folder_initialized = true;
     crate::backup_catalog::writable(c)?;
-    let snapshot = crate::snapshot::export::capture_export(c, space.into(), date, LIMITS)?;
-    let bytes = snapshot.encode(LIMITS).map_err(|_| invalid())?;
+    let (_, bytes) =
+        crate::snapshot::export::capture_export_encoded(c, space.into(), date, LIMITS)?;
     let id = format!("{}{}", prefix(g, space), &io::random_id()?[..16]);
     let path = root.join(&id);
     io::mkdir(&path)?;

@@ -25,12 +25,16 @@ const missingRecovery = ref<InstanceType<typeof MissingRecovery>>();
 async function missingRestored(space: string) { location.hash = `/spaces/${space}`; selected.value = space; await refresh(); }
 async function selectDailyArchive(archive: string) { await nextTick(); await recoveryPanel.value?.selectArchive(archive); }
 
-defineExpose({ selectBackup: async (space: string, archive: string, missing: boolean) => {
-  if (missing) { selected.value = undefined; await refresh(); await nextTick(); await missingRecovery.value?.selectArchive(archive); return; }
-  selected.value = space;
-  await refresh();
-  await selectDailyArchive(archive);
-} });
+let seededSpaces: Space[] | undefined;
+defineExpose({
+  seedSpaces: (list: Space[]) => { seededSpaces = list; },
+  selectBackup: async (space: string, archive: string, missing: boolean) => {
+    if (missing) { selected.value = undefined; await refresh(); await nextTick(); await missingRecovery.value?.selectArchive(archive); return; }
+    selected.value = space;
+    await refresh();
+    await selectDailyArchive(archive);
+  },
+});
 const props = defineProps<{ ready: boolean }>();
 type Action =
   | { kind: "space.create" }
@@ -193,28 +197,52 @@ async function loadPending() {
   } catch { if (current === localGeneration) storageError.value = true; }
 }
 async function refresh() {
+  seededSpaces = undefined;
+  await refreshWith(undefined);
+}
+async function refreshWith(seeded: Space[] | undefined) {
   const current = ++generation;
   searchRevision.value++;
   if (!props.ready) return;
   loading.value = true;
   error.value = "";
   try {
-    const results = await Promise.allSettled([
-      read("space.list", { include_trashed: true }),
-      selected.value ? read("space.read", { space: selected.value }) : Promise.resolve(undefined),
-      selected.value ? read("column.list", { space: selected.value, include_trashed: true }) : Promise.resolve(undefined),
-      selected.value ? read("card.list", { space: selected.value, include_trashed: true }) : Promise.resolve(undefined),
-      selected.value ? read("tag.list", { space: selected.value, include_deleted: false }) : Promise.resolve(undefined),
-    ]);
-    if (current !== generation) return;
-    const failure = results.find(result => result.status === "rejected");
-    if (failure?.status === "rejected") throw failure.reason;
-    const [list, board, children, notes, labels] = results;
-    if (list?.status === "fulfilled") spaces.value = list.value!.spaces;
-    if (board?.status === "fulfilled") space.value = board.value;
-    if (children?.status === "fulfilled") columns.value = children.value?.columns ?? [];
-    if (notes?.status === "fulfilled") cards.value = notes.value?.cards ?? [];
-    if (labels?.status === "fulfilled") tags.value = labels.value?.tags ?? [];
+    const spaceId = selected.value;
+    if (!spaceId) {
+      const listSpaces = seeded ?? (await read("space.list", { include_trashed: true })).spaces;
+      if (current !== generation) return;
+      spaces.value = listSpaces;
+      space.value = undefined;
+      columns.value = [];
+      cards.value = [];
+      tags.value = [];
+    } else {
+      const seededBoard = seeded?.find(item => item.space === spaceId);
+      const board = seededBoard?.contents ? seededBoard : await read("space.read", { space: spaceId });
+      if (current !== generation) return;
+      if (board.contents) {
+        spaces.value = [];
+        space.value = board;
+        columns.value = board.contents.columns;
+        cards.value = board.contents.cards;
+        tags.value = board.contents.tags.filter(tag => tag.state !== "deleted");
+      } else {
+        const results = await Promise.allSettled([
+          read("column.list", { space: spaceId, include_trashed: true }),
+          read("card.list", { space: spaceId, include_trashed: true }),
+          read("tag.list", { space: spaceId, include_deleted: false }),
+        ]);
+        if (current !== generation) return;
+        const failure = results.find(result => result.status === "rejected");
+        if (failure?.status === "rejected") throw failure.reason;
+        const [children, notes, labels] = results;
+        spaces.value = [];
+        space.value = board;
+        columns.value = children?.status === "fulfilled" ? children.value.columns : [];
+        cards.value = notes?.status === "fulfilled" ? notes.value.cards : [];
+        tags.value = labels?.status === "fulfilled" ? labels.value.tags : [];
+      }
+    }
   } catch (cause) {
     if (current !== generation) return;
     spaces.value = []; space.value = undefined; columns.value = []; cards.value = []; tags.value = [];
@@ -239,8 +267,13 @@ async function routeChanged() {
   await nextTick(); viewHeading.value?.focus();
 }
 watch(() => props.ready, ready => {
-  if (ready) { void refresh(); void loadPending(); }
-  else { generation++; loading.value = false; spaces.value = []; space.value = undefined; columns.value = []; cards.value = []; tags.value = []; }
+  if (ready) {
+    const seeded = seededSpaces;
+    seededSpaces = undefined;
+    void refreshWith(seeded);
+    void loadPending();
+  }
+  else { seededSpaces = undefined; generation++; loading.value = false; spaces.value = []; space.value = undefined; columns.value = []; cards.value = []; tags.value = []; }
 }, { immediate: true });
 onMounted(() => {
   window.addEventListener("hashchange", routeChanged, true);
@@ -316,7 +349,10 @@ async function open(next: Action, event: Event) {
     }
     if (next.kind === "card.restore") {
       restoreSpace.value = await read("space.read", { space: next.target.space });
-      restoreColumns.value = (await read("column.list", { space: next.target.space, include_trashed: false })).columns.filter(item => item.state === "active" && item.names.length === 1);
+      const rawColumns = restoreSpace.value.contents
+        ? restoreSpace.value.contents.columns
+        : (await read("column.list", { space: next.target.space, include_trashed: false })).columns;
+      restoreColumns.value = rawColumns.filter(item => item.state === "active" && item.names.length === 1);
       restoreColumn.value = restoreColumns.value.find(item => next.kind === "card.restore" && next.target.columns.length === 1 && item.column === next.target.columns[0])?.column ?? "";
     }
     if (current !== generation || !props.ready) return;

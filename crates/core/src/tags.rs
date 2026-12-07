@@ -254,6 +254,16 @@ pub fn read(
         |tx| tx.tag_snapshot(&p.space, &p.tag),
     )
 }
+pub(crate) fn sort_tags(tags: &mut [TagSnapshot]) {
+    tags.sort_by(|a, b| {
+        a.names
+            .iter()
+            .map(|n| name_key(n))
+            .cmp(b.names.iter().map(|n| name_key(n)))
+            .then(a.tag.cmp(&b.tag))
+    });
+}
+
 #[utoipa::path(post, path = "/v1/commands/tag.list", operation_id = "tag_list", request_body = CommandRequest<ListTags>, responses((status = 200, body = CommandResponse<TagList>)), security(("access_key" = [])))]
 pub fn list(
     tx: &mut impl TagStore,
@@ -272,13 +282,7 @@ pub fn list(
         |tx| {
             let mut tags = tx.tags(&p.space)?;
             tags.retain(|t| p.include_deleted || t.state != TagState::Deleted);
-            tags.sort_by(|a, b| {
-                a.names
-                    .iter()
-                    .map(|n| name_key(n))
-                    .cmp(b.names.iter().map(|n| name_key(n)))
-                    .then(a.tag.cmp(&b.tag))
-            });
+            sort_tags(&mut tags);
             Ok(TagList { tags })
         },
     )

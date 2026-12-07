@@ -9,8 +9,9 @@ export async function checkHistory(page, { tap, fill, back: platformBack = () =>
     const request = JSON.stringify({ id: Array.from(crypto.getRandomValues(new Uint8Array(16))), operation, parameters });
     const native = window.__TAURI_INTERNALS__;
     const session = native ? await native.invoke("shell_session") : await (await fetch("/host/session")).json();
-    return native ? JSON.parse(await native.invoke("zedone_command", { invocation: { operation, request }, credential: session.credential.key }))
+    const raw = native ? await native.invoke("zedone_command", { invocation: { operation, request }, credential: session.credential.key })
       : await (await fetch(`/v1/commands/${operation}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.credential.key}` }, body: request })).json();
+    return typeof raw === "string" ? JSON.parse(raw) : raw;
   }, { operation, parameters });
   async function command(operation, parameters) {
     const response = await api(operation, parameters);

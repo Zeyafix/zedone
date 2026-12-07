@@ -33,7 +33,19 @@ const locked = computed(() => working.value || dragging.value || dialog.value ||
 watch(locked, value => emit("lock", value), { flush: "sync" });
 onBeforeUnmount(() => { alive = false; emit("lock", false); });
 watch(() => props.columns, () => { if (!dragging.value) resetColumns(); }, { immediate: true });
-const columnCards = (id: string) => props.cards.filter(item => !placementConflict(item) && item.columns[0] === id);
+const cardsByColumn = computed(() => {
+  const grouped = new Map<string, Card[]>();
+  for (const item of props.cards) {
+    if (placementConflict(item)) continue;
+    const id = item.columns[0];
+    if (!id) continue;
+    const list = grouped.get(id);
+    if (list) list.push(item);
+    else grouped.set(id, [item]);
+  }
+  return grouped;
+});
+const columnCards = (id: string) => cardsByColumn.value.get(id) ?? [];
 const neighbours = computed(() => {
   const current = intent.value;
   return current?.kind === "column.move"

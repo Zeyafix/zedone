@@ -83,6 +83,21 @@ fn check_independent_space_change(
     })
 }
 
+pub(crate) fn has_supported_contents(graph: &Automerge, index: &SpaceIndex) -> StorageResult<bool> {
+    if strings(graph, "format")? != ["zedone.space.v1"] {
+        return Err(invalid());
+    }
+    strings(graph, "name")?;
+    let lifecycle = strings(graph, "lifecycle")?;
+    if lifecycle
+        .iter()
+        .any(|s| s != "active" && s != "purged" && !valid_group(s))
+    {
+        return Err(invalid());
+    }
+    Ok(!index.has_unknown_roots() || graph.keys(ROOT).all(|k| crate::columns::known_root(&k)))
+}
+
 pub(crate) fn space_state_indexed(
     graph: &Automerge,
     index: &SpaceIndex,

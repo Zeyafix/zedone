@@ -147,6 +147,19 @@ pub trait SpaceStore: ReplayTransaction {
     fn set_space_lifecycle(&mut self, space: &str, lifecycle: &str) -> CommandResult<()>;
 }
 
+pub(crate) fn sort_space_contents(space: &mut SpaceSnapshot) {
+    if let Some(contents) = space.contents.as_mut() {
+        crate::columns::sort_columns(&mut contents.columns);
+        for column in &mut contents.columns {
+            if let Some(cards) = column.contents.as_mut() {
+                crate::cards::sort_cards(cards);
+            }
+        }
+        crate::cards::sort_cards(&mut contents.cards);
+        crate::tags::sort_tags(&mut contents.tags);
+    }
+}
+
 pub(crate) fn sort_spaces(spaces: &mut [SpaceSnapshot]) {
     spaces.sort_by_cached_key(|space| {
         if space.names.len() > 1 {
@@ -211,7 +224,11 @@ pub fn read(
             permission: SpacePermission::Read,
         }],
         request.id,
-        |tx| tx.space_snapshot(&request.parameters.space),
+        |tx| {
+            let mut snapshot = tx.space_snapshot(&request.parameters.space)?;
+            sort_space_contents(&mut snapshot);
+            Ok(snapshot)
+        },
     )
 }
 
@@ -234,6 +251,9 @@ pub fn list(
             spaces.retain(|space| {
                 request.parameters.include_trashed || space.state != SpaceState::Trashed
             });
+            for space in &mut spaces {
+                sort_space_contents(space);
+            }
             sort_spaces(&mut spaces);
             Ok(SpaceList { spaces })
         },

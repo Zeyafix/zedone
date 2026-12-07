@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::{
-    access::{Clock, Credential, RequiredAccess, SpacePermission, with_authorized},
+    access::{Clock, Credential, RequiredAccess, SpacePermission},
     cards::{CardSnapshot, CardStore},
     columns::ColumnSnapshot,
     command::{Command, CommandResult},
@@ -167,13 +167,12 @@ pub fn search(
         },
         SearchScope::All(_) => RequiredAccess::ActiveGrant,
     };
-    let execution = replay::execute_as(
+    replay::execute_read_as::<SearchCards, _>(
         tx,
         credential,
         clock,
         &[required],
         request.id,
-        &request.parameters,
         |tx, subject| {
             let mut spaces = match &request.parameters.scope {
                 SearchScope::Space(scope) => vec![tx.space_snapshot(&scope.space)?],
@@ -213,20 +212,5 @@ pub fn search(
             }
             Ok(SearchResults { spaces: results })
         },
-    )?;
-    if execution.replayed {
-        let required: Vec<_> = execution
-            .result
-            .spaces
-            .iter()
-            .map(|s| RequiredAccess::Space {
-                id: &s.space.space,
-                permission: SpacePermission::Read,
-            })
-            .collect();
-        if !required.is_empty() {
-            with_authorized(tx, credential, &required, clock, |_, _| Ok(()))?;
-        }
-    }
-    Ok(execution)
+    )
 }

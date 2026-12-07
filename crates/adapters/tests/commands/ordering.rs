@@ -14,7 +14,7 @@ pub(super) async fn all_entries(
         serde_json::from_str::<Value>(&ipc::invoke(service, operation, body, secret).await)
             .unwrap();
     if response["status"] == "ok" {
-        assert_eq!(repeated["replayed"], true);
+        assert_eq!(repeated["replayed"], !is_read_operation(operation));
         assert_eq!(response["result"], repeated["result"]);
     } else {
         assert_eq!(response, repeated);

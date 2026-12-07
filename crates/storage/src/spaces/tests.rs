@@ -250,20 +250,21 @@ async fn creation_keeps_existing_modes_and_admin_separate_and_replay_never_regra
         })
         .await
         .unwrap();
-    rejected(
-        run!(
-            &storage,
-            limited,
-            list,
-            req(
-                7,
-                ListSpaces {
-                    include_trashed: false
-                }
-            )
-        ),
-        ErrorCode::AccessDenied,
-    );
+    let limited_list = run!(
+        &storage,
+        limited,
+        list,
+        req(
+            7,
+            ListSpaces {
+                include_trashed: false
+            }
+        )
+    )
+    .unwrap();
+    assert!(!limited_list.replayed);
+    assert_eq!(limited_list.result.spaces.len(), 1);
+    assert_eq!(limited_list.result.spaces[0].space, sid(1));
     rejected(
         run!(
             &storage,

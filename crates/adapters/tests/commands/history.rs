@@ -13,7 +13,7 @@ async fn all_entries(
     let repeated: Value =
         serde_json::from_str(&ipc::invoke(service, operation, body, secret).await).unwrap();
     if first["status"] == "ok" {
-        assert_eq!(repeated["replayed"], true);
+        assert_eq!(repeated["replayed"], !is_read_operation(operation));
         assert_eq!(first["result"], repeated["result"]);
     } else {
         assert_eq!(first, repeated);

@@ -202,13 +202,12 @@ pub fn read(
 ) -> CommandResult<Execution<ColumnSnapshot>> {
     let p = &request.parameters;
     validate(request, &p.space, Some(&p.column))?;
-    replay::execute(
+    replay::execute_read::<ReadColumn, _>(
         tx,
         credential,
         clock,
         &required(&p.space, SpacePermission::Read),
         request.id,
-        p,
         |tx| tx.column_snapshot(&p.space, &p.column),
     )
 }
@@ -222,13 +221,12 @@ pub fn list(
 ) -> CommandResult<Execution<ColumnList>> {
     let p = &request.parameters;
     validate(request, &p.space, None)?;
-    replay::execute(
+    replay::execute_read::<ListColumns, _>(
         tx,
         credential,
         clock,
         &required(&p.space, SpacePermission::Read),
         request.id,
-        p,
         |tx| {
             let mut columns = tx.columns(&p.space)?;
             columns.retain(|c| p.include_trashed || c.state != SpaceState::Trashed);

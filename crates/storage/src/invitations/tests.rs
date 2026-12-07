@@ -277,19 +277,24 @@ async fn paginated_results_are_original_receipts_and_rights_are_checked_before_r
     assert_eq!(last.result["entries"].as_array().unwrap().len(), 1);
     assert_eq!(last.result["entries"][0]["status"], "expired");
     assert!(last.result["next"].is_null());
-    assert_eq!(
-        invoke(
-            &storage,
-            &admin,
-            600100,
-            52,
-            "invitation.list",
-            json!({"after":null})
-        )
-        .await
-        .unwrap()
-        .result,
-        page.result
+    let refreshed = invoke(
+        &storage,
+        &admin,
+        600100,
+        52,
+        "invitation.list",
+        json!({"after":null}),
+    )
+    .await
+    .unwrap();
+    assert!(!refreshed.replayed);
+    assert_eq!(refreshed.result["entries"].as_array().unwrap().len(), 50);
+    assert!(
+        refreshed.result["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["status"] == "expired")
     );
     let a = admin.clone();
     storage

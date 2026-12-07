@@ -139,3 +139,44 @@ where
         })
     })
 }
+
+pub fn execute_read<C, T>(
+    transaction: &mut T,
+    credential: &Credential<'_>,
+    clock: &impl Clock,
+    required: &[RequiredAccess<'_>],
+    id: CommandId,
+    operation: impl FnOnce(&mut T) -> CommandResult<C::Output>,
+) -> CommandResult<Execution<C::Output>>
+where
+    C: Command,
+    T: AccessTransaction,
+{
+    execute_read_as::<C, T>(transaction, credential, clock, required, id, |tx, _| {
+        operation(tx)
+    })
+}
+
+pub fn execute_read_as<C, T>(
+    transaction: &mut T,
+    credential: &Credential<'_>,
+    clock: &impl Clock,
+    required: &[RequiredAccess<'_>],
+    id: CommandId,
+    operation: impl FnOnce(&mut T, &str) -> CommandResult<C::Output>,
+) -> CommandResult<Execution<C::Output>>
+where
+    C: Command,
+    T: AccessTransaction,
+{
+    if id == [0; 16] || C::NAME.is_empty() {
+        return Err(error(ErrorCode::InvalidRequest));
+    }
+    with_authorized(transaction, credential, required, clock, |tx, subject| {
+        let result = operation(tx, subject)?;
+        Ok(Execution {
+            result,
+            replayed: false,
+        })
+    })
+}

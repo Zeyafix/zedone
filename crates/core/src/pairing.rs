@@ -406,13 +406,12 @@ pub fn inspect(
     r: &CommandRequest<InspectPairing>,
 ) -> CommandResult<Execution<PairingSnapshot>> {
     validate(&r.parameters.request, r)?;
-    replay::execute(
+    replay::execute_read::<InspectPairing, _>(
         tx,
         credential,
         clock,
         &[RequiredAccess::ManageDevices],
         r.id,
-        &r.parameters,
         |tx| Ok(load(tx, &r.parameters.request)?.snapshot),
     )
 }
@@ -446,13 +445,12 @@ pub fn list(
     {
         return Err(error(ErrorCode::InvalidRequest));
     }
-    replay::execute(
+    replay::execute_read::<ListPairings, _>(
         tx,
         credential,
         clock,
         &[RequiredAccess::ManageDevices],
         r.id,
-        &r.parameters,
         |tx| {
             let mut entries = tx.pairings(r.parameters.after.as_deref())?;
             let next = if entries.len() > 50 {

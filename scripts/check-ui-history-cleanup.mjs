@@ -9,8 +9,9 @@ export async function checkHistoryCleanup(page, { tap, back = () => page.keyboar
     const session = native ? await native.invoke("shell_session") : await (await fetch("/host/session")).json();
     const requestId = id ? Array.from(id.matchAll(/../g), m => parseInt(m[0], 16)) : Array.from(crypto.getRandomValues(new Uint8Array(16)));
     const request = JSON.stringify({ id: requestId, operation, parameters });
-    const response = native ? JSON.parse(await native.invoke("zedone_command", { invocation: { operation, request }, credential: session.credential.key }))
+    const raw = native ? await native.invoke("zedone_command", { invocation: { operation, request }, credential: session.credential.key })
       : await (await fetch(`/v1/commands/${operation}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.credential.key}` }, body: request })).json();
+    const response = typeof raw === "string" ? JSON.parse(raw) : raw;
     if (response.status !== "ok") throw new Error(`${operation}: ${response.error?.code}`);
     return response.result;
   }, { operation, parameters, id });

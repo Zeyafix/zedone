@@ -125,13 +125,14 @@ export function httpTransport(baseUrl: string, credential: () => Promise<Credent
   };
 }
 
-export type Invoke = (command: string, args: Record<string, unknown>) => Promise<string>;
+export type Invoke = (command: string, args: Record<string, unknown>) => Promise<unknown>;
 export function ipcTransport(invoke: Invoke, credential: () => Promise<CredentialMaterial>): Transport {
   return async intention => {
     const { subject, key } = await credential();
     if (subject !== intention.subject) throw new IdentityChanged();
     const invocation: Schemas["IpcInvocation"] = { operation: intention.operation, request: intention.body };
-    return JSON.parse(await invoke("zedone_command", { invocation, credential: key })) as unknown;
+    const response = await invoke("zedone_command", { invocation, credential: key });
+    return typeof response === "string" ? JSON.parse(response) : response;
   };
 }
 

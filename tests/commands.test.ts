@@ -568,3 +568,17 @@ test("pairing decisions retain explicit authority and original intention across 
   expect(sent).toEqual([original,original]);
   expect([...values.values()].join("")).not.toContain("approved");
 });
+
+test("ipcTransport accepts parsed JSON objects from streaming IPC responses as well as JSON strings", async () => {
+  const { store } = fixture();
+  const space = newSpaceId();
+  const id = await prepare("2".repeat(32), "space.create", { space, name: "Board" }, store);
+  const response: Response = {
+    status: "ok",
+    replayed: false,
+    result: { space, names: ["Board"], state: "active", deletion_groups: [], empty: true, version: Array(32).fill(5) },
+  };
+  const transport = ipcTransport(async () => response, async () => ({ subject: "2".repeat(32), key: "approved" }));
+  const delivered = await new CommandClient(store, transport).deliver(id);
+  expect(delivered.status).toBe("completed");
+});

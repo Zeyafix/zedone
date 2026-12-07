@@ -405,10 +405,7 @@ impl Storage {
                     }
                     if changed || s.policy.last_failure().is_some() {
                         let (graph, index) = ctx.read().space(&space)?;
-                        if crate::spaces::snapshot_indexed(graph, index, &space, true)?
-                            .contents
-                            .is_none()
-                        {
+                        if !crate::spaces::has_supported_contents(graph, index)? {
                             return Ok((false, false));
                         }
                         let _ = attempt(ctx.connection(), &space, Trigger::Automatic, &sample)?;

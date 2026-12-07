@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle, DialogTrigger } from "reka-ui";
-import { checkConnection, type Connection } from "./connection";
+import { checkConnection, type Connection, type ConnectionCheck } from "./connection";
 import { readTheme, saveTheme, type Theme } from "./appearance";
 import BackupCatalog from "./BackupCatalog.vue";
 import SpacesView from "./SpacesView.vue";
@@ -76,16 +76,17 @@ async function probe() {
   if (timeout) clearTimeout(timeout);
   controller = new AbortController();
   connection.value = "checking";
-  const expired = new Promise<Connection>(resolve => {
-    timeout = setTimeout(() => { controller?.abort(); resolve("unavailable"); }, 10_000);
+  const expired = new Promise<ConnectionCheck>(resolve => {
+    timeout = setTimeout(() => { controller?.abort(); resolve({ status: "unavailable" }); }, 10_000);
   });
   const result = await Promise.race([checkConnection(controller.signal), expired]);
   if (current !== generation) return;
   if (timeout) clearTimeout(timeout);
-  connection.value = result;
+  if (result.status === "ready" && result.spaces) spacesView.value?.seedSpaces(result.spaces);
+  connection.value = result.status;
 }
 function maintenanceMode(ready: boolean) {
-  if (ready) { if (connection.value !== "ready") void probe(); }
+  if (ready) { if (connection.value !== "ready" && connection.value !== "checking") void probe(); }
   else { controller?.abort(); generation++; if (timeout) clearTimeout(timeout); connection.value = "unavailable"; managementOpened.value = false; }
 }
 function resume() { if (document.visibilityState === "visible") void probe(); }

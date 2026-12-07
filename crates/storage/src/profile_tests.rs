@@ -21,13 +21,14 @@ use zedone_core::{
         self as core_cards, CreateCard, EditCard, ListCards, ReadCardHistory, RestoreCard,
         TrashCard,
     },
+    cleanup::{self as core_cleanup, InspectTrash, PurgeTrash, TrashSelection},
     columns::{self as core_columns, CreateColumn, ListColumns},
     command::Command,
     error::ErrorCode,
     ordering::Rank,
     replay::StateVersion,
     spaces::{self as core_spaces, CreateSpace, ListSpaces, ReadSpace, SpaceState},
-    tags::{self as core_tags, ListTags},
+    tags::{self as core_tags, CreateTag, ListTags, TagState},
     wire::CommandRequest,
 };
 
@@ -1005,4 +1006,299 @@ async fn bug_028_end_to_end_scaling_budget() {
             profile["total_wall_ms"]
         );
     }
+}
+
+#[tokio::test]
+#[ignore = "Reproducible BUG-027 post-restart board refresh artifact for #171"]
+async fn bug_027_k1_post_restart_board_refresh_within_10s() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("bug-027-k1.sqlite");
+    let storage = Storage::open(&db_path).await.unwrap();
+    let admin = Arc::new(PendingAccess::generate().unwrap());
+    let space = hex_id(1);
+    let columns: Vec<String> = (0..10).map(|c| hex_id(2 + c as u64)).collect();
+
+    let a = admin.clone();
+    let sp = space.clone();
+    let cols = columns.clone();
+    let subject = storage
+        .transact(move |ctx| {
+            ctx.bootstrap_access(&a)?;
+            core_spaces::create(
+                ctx,
+                &a.credential(),
+                &FixedClock,
+                &req(CreateSpace {
+                    space: sp.clone(),
+                    name: "P09 k1 board".into(),
+                }),
+            )?;
+            for (idx, col) in cols.iter().enumerate() {
+                core_columns::create(
+                    ctx,
+                    &a.credential(),
+                    &FixedClock,
+                    &req(CreateColumn {
+                        space: sp.clone(),
+                        column: col.clone(),
+                        name: format!("Колонка {}", idx + 1),
+                    }),
+                )?;
+            }
+            for t in 0..5u64 {
+                core_tags::create(
+                    ctx,
+                    &a.credential(),
+                    &FixedClock,
+                    &req(CreateTag {
+                        space: sp.clone(),
+                        tag: hex_id(0x500 + t),
+                        name: format!("Тег {}", t + 1),
+                    }),
+                )?;
+            }
+            let subj: String = ctx.connection().query_row(
+                "SELECT subject FROM access_bootstrap WHERE singleton = 1",
+                [],
+                |r| r.get(0),
+            )?;
+            Ok(subj)
+        })
+        .await
+        .unwrap();
+
+    append_k1_cards(&storage, &space, &columns, &subject, 0..1_000).await;
+    storage.shutdown().await.unwrap();
+
+    let t_open_1 = Instant::now();
+    let reopened = Storage::open(&db_path).await.unwrap();
+    let cold_open_1_ms = t_open_1.elapsed().as_secs_f64() * 1000.0;
+
+    let receipts_before: i64 = reopened
+        .read(|ctx| {
+            Ok(ctx
+                .connection()
+                .query_row("SELECT count(*) FROM command_results", [], |r| r.get(0))?)
+        })
+        .await
+        .unwrap();
+
+    let secret = admin.credential().0.to_vec();
+    let sp = space.clone();
+    let t_single_read = Instant::now();
+    let board = reopened
+        .transact(move |ctx| {
+            Ok(core_spaces::read(
+                ctx,
+                &Credential(&secret),
+                &FixedClock,
+                &req(ReadSpace { space: sp }),
+            )?)
+        })
+        .await
+        .unwrap();
+    let cold_single_space_read_ms = t_single_read.elapsed().as_secs_f64() * 1000.0;
+    assert!(!board.replayed);
+    let contents = board.result.contents.as_ref().unwrap();
+    assert_eq!(contents.columns.len(), 10);
+    assert_eq!(contents.cards.len(), 1_000);
+    assert_eq!(
+        contents
+            .cards
+            .iter()
+            .filter(|c| c.state == SpaceState::Trashed)
+            .count(),
+        100
+    );
+    assert_eq!(contents.tags.len(), 5);
+
+    let secret = admin.credential().0.to_vec();
+    let sp = space.clone();
+    let (col_list, card_list, tag_list) = reopened
+        .transact(move |ctx| {
+            let cols = core_columns::list(
+                ctx,
+                &Credential(&secret),
+                &FixedClock,
+                &req(ListColumns {
+                    space: sp.clone(),
+                    include_trashed: true,
+                }),
+            )?
+            .result;
+            let cards = core_cards::list(
+                ctx,
+                &Credential(&secret),
+                &FixedClock,
+                &req(ListCards {
+                    space: sp.clone(),
+                    include_trashed: true,
+                }),
+            )?
+            .result;
+            let tags = core_tags::list(
+                ctx,
+                &Credential(&secret),
+                &FixedClock,
+                &req(ListTags {
+                    space: sp,
+                    include_deleted: false,
+                }),
+            )?
+            .result;
+            Ok((cols, cards, tags))
+        })
+        .await
+        .unwrap();
+    assert_eq!(contents.columns, col_list.columns);
+    assert_eq!(contents.cards, card_list.cards);
+    let active_tags: Vec<_> = contents
+        .tags
+        .iter()
+        .filter(|t| t.state != TagState::Deleted)
+        .cloned()
+        .collect();
+    assert_eq!(active_tags, tag_list.tags);
+
+    reopened.shutdown().await.unwrap();
+    let t_open_2 = Instant::now();
+    let reopened2 = Storage::open(&db_path).await.unwrap();
+    let cold_open_2_ms = t_open_2.elapsed().as_secs_f64() * 1000.0;
+
+    let cold_five_read = run_five_read_batch(&reopened2, &admin, &space).await;
+    let warm_five_read = run_five_read_batch(&reopened2, &admin, &space).await;
+
+    let receipts_after_reads: i64 = reopened2
+        .read(|ctx| {
+            Ok(ctx
+                .connection()
+                .query_row("SELECT count(*) FROM command_results", [], |r| r.get(0))?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(receipts_after_reads, receipts_before);
+
+    let probe_card = hex_id(0x888_888);
+    let secret = admin.credential().0.to_vec();
+    let sp = space.clone();
+    let col0 = columns[0].clone();
+    let pc = probe_card.clone();
+    let t_roundtrip = Instant::now();
+    reopened2
+        .transact(move |ctx| {
+            let created = core_cards::create(
+                ctx,
+                &Credential(&secret),
+                &FixedClock,
+                &req(CreateCard {
+                    space: sp.clone(),
+                    card: pc.clone(),
+                    column: col0,
+                    title: "Board action".into(),
+                    description: "Created on opened 1000-card board".into(),
+                }),
+            )?
+            .result;
+            let edited = core_cards::edit(
+                ctx,
+                &Credential(&secret),
+                &FixedClock,
+                &req(EditCard {
+                    space: sp.clone(),
+                    card: pc.clone(),
+                    title: "Board action edited".into(),
+                    description: "Updated".into(),
+                    expected: created.version,
+                }),
+            )?
+            .result;
+            let trashed = core_cards::trash(
+                ctx,
+                &Credential(&secret),
+                &FixedClock,
+                &req(TrashCard {
+                    space: sp.clone(),
+                    card: pc.clone(),
+                    expected: edited.version,
+                }),
+            )?
+            .result;
+            let restored = core_cards::restore(
+                ctx,
+                &Credential(&secret),
+                &FixedClock,
+                &req(RestoreCard {
+                    space: sp.clone(),
+                    card: pc.clone(),
+                    column: None,
+                    expected: trashed.version,
+                    expected_column: None,
+                }),
+            )?
+            .result;
+            let trashed_again = core_cards::trash(
+                ctx,
+                &Credential(&secret),
+                &FixedClock,
+                &req(TrashCard {
+                    space: sp.clone(),
+                    card: pc.clone(),
+                    expected: restored.version,
+                }),
+            )?
+            .result;
+            let preview = core_cleanup::inspect_trash(
+                ctx,
+                &Credential(&secret),
+                &FixedClock,
+                &req(InspectTrash {
+                    space: sp.clone(),
+                    selection: TrashSelection::Objects {
+                        columns: Vec::new(),
+                        cards: vec![trashed_again.card.clone()],
+                    },
+                }),
+            )?
+            .result;
+            core_cleanup::purge_trash(
+                ctx,
+                &Credential(&secret),
+                &FixedClock,
+                &req(PurgeTrash {
+                    space: sp,
+                    selection: TrashSelection::Objects {
+                        columns: Vec::new(),
+                        cards: vec![trashed_again.card],
+                    },
+                    expected: preview.version,
+                }),
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let core_and_inverse_roundtrip_ms = t_roundtrip.elapsed().as_secs_f64() * 1000.0;
+    let db_bytes = std::fs::metadata(&db_path).unwrap().len();
+    reopened2.shutdown().await.unwrap();
+
+    let report = json!({
+        "artifact": "BUG-027-k1-post-restart-board-refresh",
+        "deadline_ms": 10_000.0,
+        "db_file_bytes": db_bytes,
+        "cold_open_1_ms": cold_open_1_ms,
+        "cold_single_space_read_ms": cold_single_space_read_ms,
+        "cold_open_2_ms": cold_open_2_ms,
+        "ui_five_read_batch_cold": cold_five_read,
+        "ui_five_read_batch_warm": warm_five_read,
+        "read_receipts_added": receipts_after_reads - receipts_before,
+        "core_and_inverse_roundtrip_ms": core_and_inverse_roundtrip_ms
+    });
+    println!(
+        "BUG_027_BOARD_REFRESH_JSON={}",
+        serde_json::to_string_pretty(&report).unwrap()
+    );
+
+    assert!(cold_single_space_read_ms < 10_000.0);
+    assert!(cold_five_read["total_batch_ms"].as_f64().unwrap() < 10_000.0);
+    assert!(warm_five_read["total_batch_ms"].as_f64().unwrap() < 10_000.0);
 }

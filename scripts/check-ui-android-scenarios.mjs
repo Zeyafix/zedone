@@ -216,7 +216,8 @@ async function checkEditorTouch(page, dismissKeyboard) {
     let response;
     if (window.__TAURI_INTERNALS__) {
       const session = await window.__TAURI_INTERNALS__.invoke("shell_session");
-      response = JSON.parse(await window.__TAURI_INTERNALS__.invoke("zedone_command", { invocation: { operation, request }, credential: session.credential.key }));
+      const raw = await window.__TAURI_INTERNALS__.invoke("zedone_command", { invocation: { operation, request }, credential: session.credential.key });
+      response = typeof raw === "string" ? JSON.parse(raw) : raw;
     } else {
       const session = await (await fetch("/host/session")).json();
       response = await (await fetch(`/v1/commands/${operation}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.credential.key}` }, body: request })).json();

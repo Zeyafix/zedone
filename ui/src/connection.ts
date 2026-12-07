@@ -1,8 +1,10 @@
 import { isTauri, invoke } from "@tauri-apps/api/core";
+import type { components } from "../../api/schema";
 import { httpTransport, ipcTransport, type CredentialMaterial, type Intention } from "../../client/commands";
 import validateResponse from "../../api/validate-response.js";
 
 export type Connection = "checking" | "unconfigured" | "ready" | "denied" | "unavailable";
+export type ConnectionCheck = { status: Connection; spaces?: components["schemas"]["SpaceSnapshot"][] };
 type Session = { status: "unconfigured" | "unavailable" } | { status: "configured"; credential: CredentialMaterial };
 
 export async function localCredential(signal?: AbortSignal): Promise<CredentialMaterial> {
@@ -24,20 +26,20 @@ export const localTransport = () => isTauri()
   ? ipcTransport(invoke, localCredential)
   : httpTransport(`${location.origin}/`, localCredential);
 
-export async function checkConnection(signal: AbortSignal): Promise<Connection> {
+export async function checkConnection(signal: AbortSignal): Promise<ConnectionCheck> {
   try {
     const session = await localCredential(signal);
-    if (signal.aborted) return "unavailable";
+    if (signal.aborted) return { status: "unavailable" };
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     const intention: Intention = {
       subject: session.subject, operation: "space.list",
-      body: JSON.stringify({ id: Array.from(bytes), operation: "space.list", parameters: { include_trashed: false } }),
+      body: JSON.stringify({ id: Array.from(bytes), operation: "space.list", parameters: { include_trashed: true } }),
     };
     const result = await localTransport()(intention, signal);
-    if (!validateResponse(result, "space.list")) return "unavailable";
-    if (result.status === "ok") return "ready";
-    return result.error.code === "access_denied" ? "denied" : "unavailable";
+    if (!validateResponse(result, "space.list")) return { status: "unavailable" };
+    if (result.status === "ok") return { status: "ready", spaces: (result.result as components["schemas"]["SpaceList"]).spaces };
+    return { status: result.error.code === "access_denied" ? "denied" : "unavailable" };
   } catch (error) {
-    return error instanceof Error && error.message === "unconfigured" ? "unconfigured" : "unavailable";
+    return { status: error instanceof Error && error.message === "unconfigured" ? "unconfigured" : "unavailable" };
   }
 }

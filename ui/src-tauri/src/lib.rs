@@ -319,17 +319,19 @@ async fn zedone_command(
     state: tauri::State<'_, Shell>,
     invocation: zedone_core::wire::IpcInvocation,
     credential: String,
-) -> Result<String, ()> {
-    Ok(serde_json::to_string(
-        &state
-            .dispatch(
-                &invocation.operation,
-                invocation.request.as_bytes(),
-                &credential,
-            )
-            .await,
-    )
-    .expect("serializable response"))
+) -> Result<tauri::ipc::Response, ()> {
+    Ok(tauri::ipc::Response::new(
+        serde_json::to_string(
+            &state
+                .dispatch(
+                    &invocation.operation,
+                    invocation.request.as_bytes(),
+                    &credential,
+                )
+                .await,
+        )
+        .expect("serializable response"),
+    ))
 }
 
 #[cfg(target_os = "android")]

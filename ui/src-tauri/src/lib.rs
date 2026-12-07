@@ -362,6 +362,14 @@ mod entry_point {
                     super::devices::Devices::new(app.handle(), &directory, &shell)
                 }));
                 app.manage(shell);
+                let main_window = app
+                    .config()
+                    .app
+                    .windows
+                    .iter()
+                    .find(|window| window.label == "main")
+                    .ok_or("missing main WebView configuration")?;
+                tauri::WebviewWindowBuilder::from_config(app.handle(), main_window)?.build()?;
                 #[cfg(feature = "pairing-acceptance")]
                 super::pairing_acceptance::start(app.handle().clone());
                 Ok(())

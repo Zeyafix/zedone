@@ -307,8 +307,8 @@ try {
     assert.deepEqual(ok(call(android, 'session.status', {})), statusBefore, 'Protected session did not survive restart');
     assert.equal(ok(call(android, 'session.refresh', {})).status, 'confirmed');
     const replay = deliver('space.read', { space }, readIntention);
-    ok(replay);
-    assert.equal(replay.replayed, true);
+    assert.deepEqual(ok(replay), saved);
+    assert.equal(replay.replayed, false);
     error(call(android, 'session.unlink', { id: [...randomBytes(16)], expected: pending.version }), 'stale_state');
     const unlink = { id: [...randomBytes(16)], expected: linked.version };
     ok(call(android, 'session.unlink', unlink));

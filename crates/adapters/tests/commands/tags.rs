@@ -6,7 +6,7 @@ async fn same(service: &Service, dir: &TempDir, secret: &str, op: &str, body: &s
     let first = post(service, op, body, secret).await;
     assert_eq!(first["status"], "ok", "{first}");
     let mut replay = first.clone();
-    replay["replayed"] = json!(true);
+    replay["replayed"] = json!(!is_read_operation(op));
     assert_eq!(
         serde_json::from_str::<Value>(&ipc::invoke(service, op, body, secret).await).unwrap(),
         replay

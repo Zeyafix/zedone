@@ -284,9 +284,11 @@ impl Storage {
             let flushed = context.flush()?;
             checkpoint(Stage::AfterChanges)?;
             let bytes = serde_json::to_vec(&result).map_err(|_| StorageError::Unavailable)?;
+            let encoded_request = document::encode_recorded_blob(&request)?;
+            let encoded_result = document::encode_recorded_blob(&bytes)?;
             tx.execute(
                 "INSERT INTO command_results(key, request, result) VALUES (?1, ?2, ?3)",
-                (&key, &request, bytes),
+                (&key, &encoded_request, &encoded_result),
             )?;
             checkpoint(Stage::AfterResult)?;
             checkpoint(Stage::BeforeCommit)?;

@@ -4,6 +4,11 @@ import { mkdtempSync, writeFileSync, existsSync, rmSync, readFileSync, statSync 
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
+test("Android leaves main WebView creation to application setup", async () => {
+  const config = await Bun.file(resolve(import.meta.dir, "../ui/src-tauri/tauri.conf.json")).json();
+  expect(config.app.windows.find(window => window.label === "main")?.create).toBe(false);
+});
+
 test("Android Gradle wrapper needs no source rewrite before packaging", () => {
   const root = resolve(import.meta.dir, "..");
   const wrapper = "ui/src-tauri/gen/android/gradlew";

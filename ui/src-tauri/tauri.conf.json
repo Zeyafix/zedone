@@ -8,7 +8,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "title": "ZeDone", "label": "main" }],
+    "windows": [{ "title": "ZeDone", "label": "main", "create": false }],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' http: https:; object-src 'none'; base-uri 'none'; form-action 'none'",
       "capabilities": [{

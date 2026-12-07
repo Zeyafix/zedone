@@ -67,7 +67,7 @@ pub fn inspect(
 ) -> CommandResult<Execution<CardTags>> {
     let p = &request.parameters;
     validate(request, &p.space, &p.card)?;
-    replay::execute(
+    replay::execute_read::<InspectCardTags, _>(
         tx,
         credential,
         clock,
@@ -76,7 +76,6 @@ pub fn inspect(
             permission: SpacePermission::Read,
         }],
         request.id,
-        p,
         |tx| {
             Ok(CardTags {
                 card: tx.card_snapshot(&p.space, &p.card)?,

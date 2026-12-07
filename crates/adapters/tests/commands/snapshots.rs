@@ -97,10 +97,10 @@ async fn transfer_keeps_one_archive_and_one_import_across_transports_and_restart
     )
     .await
     .unwrap();
-    assert_eq!(
-        serde_json::to_value(remote).unwrap(),
-        json!({"status":"ok","replayed":true,"result":original["result"]})
-    );
+    let remote = serde_json::to_value(remote).unwrap();
+    assert_eq!(remote["status"], "ok");
+    assert_eq!(remote["replayed"], false);
+    assert!(remote["result"]["archive"].as_str().unwrap().len() > 8 * 1024 * 1024);
     listener.shutdown().await;
     let copy = copied["result"]["space"].as_str().unwrap();
     assert_ne!(copy, sid(1));
@@ -116,8 +116,9 @@ async fn transfer_keeps_one_archive_and_one_import_across_transports_and_restart
     let repeated: Value =
         serde_json::from_str(&ipc::invoke(&service, "space.export", &export, &secret).await)
             .unwrap();
-    assert_eq!(repeated["result"], original["result"]);
-    assert_eq!(repeated["replayed"], true);
+    assert_eq!(repeated["status"], "ok");
+    assert_eq!(repeated["replayed"], false);
+    assert_ne!(repeated["result"], original["result"]);
     let repeated = post(&service, "space.import", &import, &secret).await;
     assert_eq!(repeated["result"], copied["result"]);
     assert_eq!(repeated["replayed"], true);
@@ -151,10 +152,10 @@ async fn transfer_keeps_one_archive_and_one_import_across_transports_and_restart
     storage.shutdown().await.unwrap();
     let storage = Storage::open(dir.path().join("device.db")).await.unwrap();
     let service = Service::new(storage.clone());
-    assert_eq!(
-        cli(&dir, &secret, "space.export", &export),
-        json!({"status":"ok","result":original["result"],"replayed":true})
-    );
+    let cli_export = cli(&dir, &secret, "space.export", &export);
+    assert_eq!(cli_export["status"], "ok");
+    assert_eq!(cli_export["replayed"], false);
+    assert!(cli_export["result"]["archive"].as_str().unwrap().len() > 8 * 1024 * 1024);
     let repeated: Value =
         serde_json::from_str(&ipc::invoke(&service, "space.import", &import, &secret).await)
             .unwrap();
@@ -287,19 +288,40 @@ async fn transfer_rejects_invalid_bodies_and_reused_ids_without_creating_copies(
         json!({"space":sid(1)}),
     )
     .await;
-    for (op, params, code) in [
-        ("space.export", json!({"space":sid(2)}), "access_denied"),
-        (
+    assert_eq!(
+        call(
+            &service,
+            &secret,
+            1,
+            "space.export",
+            json!({"space":sid(2)})
+        )
+        .await["error"]["code"],
+        "access_denied"
+    );
+    let version = created_space_version(&service, &secret, 50, &sid(1)).await;
+    assert_eq!(
+        call(
+            &service,
+            &secret,
+            1,
+            "space.rename",
+            json!({"space":sid(1),"name":"MismatchBase","expected":version})
+        )
+        .await["status"],
+        "ok"
+    );
+    assert_eq!(
+        call(
+            &service,
+            &secret,
+            1,
             "space.import",
-            json!({"archive":original["result"]["archive"]}),
-            "command_mismatch",
-        ),
-    ] {
-        assert_eq!(
-            call(&service, &secret, 1, op, params).await["error"]["code"],
-            code
-        );
-    }
+            json!({"archive":original["result"]["archive"]})
+        )
+        .await["error"]["code"],
+        "command_mismatch"
+    );
     for archive in [
         "".to_owned(),
         "0".into(),
@@ -419,10 +441,9 @@ async fn read_access_can_export_and_import_but_replays_require_current_access() 
         post(&service, "space.import", &import, &secret).await["error"]["code"],
         "access_denied"
     );
-    assert_eq!(
-        cli(&dir, &secret, "space.export", &export)["replayed"],
-        true
-    );
+    let cli_export = cli(&dir, &secret, "space.export", &export);
+    assert_eq!(cli_export["status"], "ok");
+    assert_eq!(cli_export["replayed"], false);
     let (a, m) = (admin.clone(), member.clone());
     storage
         .timed_transact(move |ctx, clock| ctx.revoke_access(&a.credential(), clock, m.subject()))

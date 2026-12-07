@@ -170,11 +170,13 @@ impl Storage {
                 tx.execute_batch("ROLLBACK TO command_work")?;
             }
             tx.execute_batch("RELEASE command_work")?;
-            tx.execute(
-                "UPDATE access_clock SET calendar_ms = max(calendar_ms, ?1),
-                    effective_ms = max(effective_ms, ?2) WHERE singleton = 1",
-                [clock.calendar.get(), clock.effective.get()],
-            )?;
+            if clock.calendar.get() > calendar || clock.effective.get() > effective {
+                tx.execute(
+                    "UPDATE access_clock SET calendar_ms = max(calendar_ms, ?1),
+                        effective_ms = max(effective_ms, ?2) WHERE singleton = 1",
+                    [clock.calendar.get(), clock.effective.get()],
+                )?;
+            }
             tx.commit().map_err(|_| StorageError::OutcomeUnknown)?;
             outcome
         })

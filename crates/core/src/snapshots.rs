@@ -81,7 +81,7 @@ pub fn export(
     {
         return Err(invalid());
     }
-    replay::execute(
+    replay::execute_read::<ExportSpace, _>(
         tx,
         credential,
         clock,
@@ -90,7 +90,6 @@ pub fn export(
             permission: SpacePermission::Read,
         }],
         request.id,
-        &request.parameters,
         |tx| {
             let now = clock
                 .now()?

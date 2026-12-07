@@ -16,7 +16,7 @@ async fn all_transports(
     let cli = cli(dir, secret, op, &body);
     for replay in [ipc, cli] {
         assert_eq!(replay["status"], "ok");
-        assert_eq!(replay["replayed"], true);
+        assert_eq!(replay["replayed"], !is_read_operation(op));
         assert_eq!(replay["result"], first["result"]);
     }
     first["result"].clone()

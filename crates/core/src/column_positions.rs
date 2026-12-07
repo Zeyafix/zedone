@@ -78,7 +78,7 @@ pub fn inspect(
 ) -> CommandResult<Execution<ColumnPositions>> {
     let p = &request.parameters;
     validate(request, &p.space, &p.column)?;
-    replay::execute(
+    replay::execute_read::<InspectColumnPositions, _>(
         tx,
         credential,
         clock,
@@ -87,7 +87,6 @@ pub fn inspect(
             permission: SpacePermission::Read,
         }],
         request.id,
-        p,
         |tx| {
             let column = tx.column_snapshot(&p.space, &p.column)?;
             let columns = tx.columns(&p.space)?;

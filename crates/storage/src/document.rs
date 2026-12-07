@@ -1,10 +1,60 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    io::{Read, Write},
+};
 
 use automerge::{ActorId, Automerge, Change, ReadDoc, sync::State, transaction::Transaction};
+use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use rusqlite::{Connection, OptionalExtension};
 use zedone_core::replay::RecordedCommand;
 
 use crate::{StorageError, StorageResult};
+
+const RECORDED_ZLIB_MAGIC: &[u8; 8] = b"\0ZEDZLIB";
+const RECORDED_COMPRESS_THRESHOLD: usize = 128;
+const MAX_RECORDED_BYTES: usize = 2 * zedone_core::snapshots::MAX_ARCHIVE_BYTES + 131_072;
+
+pub(crate) fn encode_recorded_blob(raw: &[u8]) -> StorageResult<Vec<u8>> {
+    if raw.len() > MAX_RECORDED_BYTES {
+        return Err(StorageError::Unavailable);
+    }
+    let must_wrap = raw.starts_with(RECORDED_ZLIB_MAGIC);
+    if must_wrap || raw.len() >= RECORDED_COMPRESS_THRESHOLD {
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+        encoder
+            .write_all(raw)
+            .map_err(|_| StorageError::Unavailable)?;
+        let compressed = encoder.finish().map_err(|_| StorageError::Unavailable)?;
+        if must_wrap || RECORDED_ZLIB_MAGIC.len() + compressed.len() < raw.len() {
+            let mut out = Vec::with_capacity(RECORDED_ZLIB_MAGIC.len() + compressed.len());
+            out.extend_from_slice(RECORDED_ZLIB_MAGIC);
+            out.extend_from_slice(&compressed);
+            return Ok(out);
+        }
+    }
+    Ok(raw.to_vec())
+}
+
+pub(crate) fn decode_recorded_blob(stored: Vec<u8>) -> StorageResult<Vec<u8>> {
+    if !stored.starts_with(RECORDED_ZLIB_MAGIC) {
+        return Ok(stored);
+    }
+    let payload = &stored[RECORDED_ZLIB_MAGIC.len()..];
+    let mut decoder = ZlibDecoder::new(payload);
+    let mut out = Vec::new();
+    let limit = (MAX_RECORDED_BYTES as u64)
+        .checked_add(1)
+        .ok_or(StorageError::InvalidDatabase)?;
+    decoder
+        .by_ref()
+        .take(limit)
+        .read_to_end(&mut out)
+        .map_err(|_| StorageError::InvalidDatabase)?;
+    if out.len() > MAX_RECORDED_BYTES || decoder.total_in() != payload.len() as u64 {
+        return Err(StorageError::InvalidDatabase);
+    }
+    Ok(out)
+}
 
 struct Document {
     graph: Automerge,
@@ -75,19 +125,21 @@ impl<'a> ReadContext<'a> {
     }
 
     pub fn recorded(&self, key: &[u8]) -> StorageResult<Option<RecordedResult>> {
-        Ok(self
+        let row: Option<(Vec<u8>, Vec<u8>)> = self
             .connection
             .query_row(
                 "SELECT request, result FROM command_results WHERE key = ?1",
                 [key],
-                |r| {
-                    Ok(RecordedResult {
-                        request: r.get(0)?,
-                        result: r.get(1)?,
-                    })
-                },
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
-            .optional()?)
+            .optional()?;
+        match row {
+            None => Ok(None),
+            Some((request, result)) => Ok(Some(RecordedResult {
+                request: decode_recorded_blob(request)?,
+                result: decode_recorded_blob(result)?,
+            })),
+        }
     }
 
     pub(crate) fn release_document(&mut self, space: &str) {
@@ -137,15 +189,16 @@ impl<'a> WriteContext<'a> {
     }
 
     pub fn record(&mut self, key: &[u8], command: &RecordedCommand) -> StorageResult<()> {
-        let result = self
-            .read
-            .connection
-            .execute(
+        let result = (|| -> StorageResult<()> {
+            let request = encode_recorded_blob(&command.request)?;
+            let payload = encode_recorded_blob(&command.result)?;
+            self.read.connection.execute(
                 "INSERT INTO command_results(key, request, result) VALUES (?1, ?2, ?3)",
-                (key, &command.request, &command.result),
-            )
-            .map(|_| ());
-        self.checked(result.map_err(StorageError::from))
+                (key, &request, &payload),
+            )?;
+            Ok(())
+        })();
+        self.checked(result)
     }
 
     pub(crate) fn checked<T>(&mut self, result: StorageResult<T>) -> StorageResult<T> {

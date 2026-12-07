@@ -312,13 +312,12 @@ pub fn read(
 ) -> CommandResult<Execution<CardSnapshot>> {
     let p = &request.parameters;
     validate(request, &p.space, Some(&p.card))?;
-    replay::execute(
+    replay::execute_read::<ReadCard, _>(
         tx,
         credential,
         clock,
         &required(&p.space, SpacePermission::Read),
         request.id,
-        p,
         |tx| tx.card_snapshot(&p.space, &p.card),
     )
 }
@@ -335,13 +334,12 @@ pub fn history(
     if !(1..=100).contains(&p.limit) || (p.after.is_some() && p.expected.is_none()) {
         return Err(error(ErrorCode::InvalidRequest));
     }
-    replay::execute(
+    replay::execute_read::<ReadCardHistory, _>(
         tx,
         credential,
         clock,
         &required(&p.space, SpacePermission::Read),
         request.id,
-        p,
         |tx| {
             tx.settle_card_history(&p.space, &p.card, card_history::now_ms(clock)?)?;
             let mut history = tx.card_history(&p.space, &p.card)?;
@@ -379,13 +377,12 @@ pub fn list(
 ) -> CommandResult<Execution<CardList>> {
     let p = &request.parameters;
     validate(request, &p.space, None)?;
-    replay::execute(
+    replay::execute_read::<ListCards, _>(
         tx,
         credential,
         clock,
         &required(&p.space, SpacePermission::Read),
         request.id,
-        p,
         |tx| {
             let mut cards = tx.cards(&p.space)?;
             cards.retain(|c| p.include_trashed || c.state != SpaceState::Trashed);

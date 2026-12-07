@@ -1,5 +1,5 @@
 use crate::{
-    access::{Clock, Credential, RequiredAccess, SpacePermission, with_authorized},
+    access::{Clock, Credential, RequiredAccess, SpacePermission},
     command::{Command, CommandResult},
     error::{CommandError, ErrorCode},
     replay::{self, Execution, ReplayTransaction, StateVersion},
@@ -199,7 +199,7 @@ pub fn read(
     request: &CommandRequest<ReadSpace>,
 ) -> CommandResult<Execution<SpaceSnapshot>> {
     validate(request, Some(&request.parameters.space))?;
-    replay::execute(
+    replay::execute_read::<ReadSpace, _>(
         tx,
         credential,
         clock,
@@ -208,7 +208,6 @@ pub fn read(
             permission: SpacePermission::Read,
         }],
         request.id,
-        &request.parameters,
         |tx| tx.space_snapshot(&request.parameters.space),
     )
 }
@@ -221,13 +220,12 @@ pub fn list(
     request: &CommandRequest<ListSpaces>,
 ) -> CommandResult<Execution<SpaceList>> {
     validate(request, None)?;
-    let execution = replay::execute_as(
+    replay::execute_read_as::<ListSpaces, _>(
         tx,
         credential,
         clock,
         &[RequiredAccess::ActiveGrant],
         request.id,
-        &request.parameters,
         |tx, subject| {
             let mut spaces = tx.spaces_for_subject(subject)?;
             spaces.retain(|space| {
@@ -236,22 +234,7 @@ pub fn list(
             sort_spaces(&mut spaces);
             Ok(SpaceList { spaces })
         },
-    )?;
-    if execution.replayed {
-        let required: Vec<_> = execution
-            .result
-            .spaces
-            .iter()
-            .map(|space| RequiredAccess::Space {
-                id: &space.space,
-                permission: SpacePermission::Read,
-            })
-            .collect();
-        if !required.is_empty() {
-            with_authorized(tx, credential, &required, clock, |_, _| Ok(()))?;
-        }
-    }
-    Ok(execution)
+    )
 }
 
 enum Change<'a> {

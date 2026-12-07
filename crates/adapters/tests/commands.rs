@@ -146,6 +146,34 @@ async fn post(service: &Service, operation: &str, body: &str, key: &str) -> Valu
     .unwrap()
 }
 
+fn is_read_operation(op: &str) -> bool {
+    matches!(
+        op,
+        "access.list"
+            | "access.inspect"
+            | "card.read"
+            | "card.history"
+            | "card.list"
+            | "card.search"
+            | "card.inspect_placements"
+            | "card.inspect_tags"
+            | "column.read"
+            | "column.list"
+            | "column.inspect_positions"
+            | "space.read"
+            | "space.list"
+            | "space.export"
+            | "tag.read"
+            | "tag.list"
+            | "trash.inspect"
+            | "history.inspect"
+            | "invitation.inspect"
+            | "invitation.list"
+            | "pairing.inspect"
+            | "pairing.list"
+    )
+}
+
 #[tokio::test]
 async fn combined_scope_has_the_same_strict_snapshot_and_replay_on_http_ipc_and_cli() {
     let (dir, storage, service, admin, member) = setup().await;
@@ -182,7 +210,7 @@ async fn combined_scope_has_the_same_strict_snapshot_and_replay_on_http_ipc_and_
     let replay: Value =
         serde_json::from_str(&ipc::invoke(&service, "access.inspect", &body, &secret).await)
             .unwrap();
-    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["replayed"], false);
     assert_eq!(replay["result"], original["result"]);
     let key_path = dir.path().join("mixed.key");
     std::fs::write(&key_path, &secret).unwrap();

@@ -42,7 +42,9 @@ impl Board {
         self.first += 1;
         assert_eq!(response["status"], "ok", "{op}: {response}");
         assert_eq!(response["replayed"], false, "{op}: {response}");
-        self.receipts.push((op.into(), body, response.clone()));
+        if !is_read_operation(op) {
+            self.receipts.push((op.into(), body, response.clone()));
+        }
         response["result"].clone()
     }
     async fn read(&mut self, kind: &str) -> Value {

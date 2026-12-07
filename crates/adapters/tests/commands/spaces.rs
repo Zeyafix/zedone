@@ -118,7 +118,7 @@ async fn the_whole_lifecycle_uses_one_committed_result_across_http_ipc_and_real_
         serde_json::from_str(&ipc::invoke(&service, "space.read", &reading, &secret).await)
             .unwrap();
     let replay = cli(&dir, &secret, "space.read", &reading);
-    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["replayed"], false);
     assert_eq!(replay["result"], original["result"]);
     storage.shutdown().await.unwrap();
     assert_eq!(

@@ -245,13 +245,12 @@ pub fn read(
 ) -> CommandResult<Execution<TagSnapshot>> {
     let p = &request.parameters;
     validate(request, &p.space, Some(&p.tag))?;
-    replay::execute(
+    replay::execute_read::<ReadTag, _>(
         tx,
         credential,
         clock,
         &required(&p.space, SpacePermission::Read),
         request.id,
-        p,
         |tx| tx.tag_snapshot(&p.space, &p.tag),
     )
 }
@@ -264,13 +263,12 @@ pub fn list(
 ) -> CommandResult<Execution<TagList>> {
     let p = &request.parameters;
     validate(request, &p.space, None)?;
-    replay::execute(
+    replay::execute_read::<ListTags, _>(
         tx,
         credential,
         clock,
         &required(&p.space, SpacePermission::Read),
         request.id,
-        p,
         |tx| {
             let mut tags = tx.tags(&p.space)?;
             tags.retain(|t| p.include_deleted || t.state != TagState::Deleted);

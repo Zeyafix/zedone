@@ -326,13 +326,12 @@ pub fn list(
             code: ErrorCode::InvalidRequest,
         });
     }
-    replay::execute(
+    replay::execute_read::<ListAccess, _>(
         tx,
         credential,
         clock,
         &[RequiredAccess::ManageAccess],
         request.id,
-        &request.parameters,
         |tx| tx.list_access(request.parameters.after.as_deref()),
     )
 }
@@ -350,13 +349,12 @@ pub fn inspect(
     request: &CommandRequest<InspectAccess>,
 ) -> CommandResult<Execution<AccessSnapshot>> {
     validate(&request.parameters.subject, request)?;
-    replay::execute(
+    replay::execute_read::<InspectAccess, _>(
         tx,
         credential,
         clock,
         &[RequiredAccess::ManageAccess],
         request.id,
-        &request.parameters,
         |tx| snapshot(tx, &request.parameters.subject),
     )
 }

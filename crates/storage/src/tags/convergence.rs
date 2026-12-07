@@ -1,4 +1,5 @@
 use super::*;
+use crate::space_index::SpaceIndex;
 use automerge::{ChangeHash, Value};
 use std::collections::BTreeSet;
 mod lifecycle;
@@ -20,27 +21,66 @@ fn context(graph: &Automerge, operation: &ObjId) -> StorageResult<Vec<ChangeHash
 
 fn frontier<T>(
     graph: &Automerge,
+    index: &SpaceIndex,
     candidates: Vec<Candidate<T>>,
 ) -> StorageResult<Vec<Candidate<T>>> {
     if candidates.len() < 2 {
         return Ok(candidates);
     }
-    let unseen = candidates
+    let contexts: Vec<Vec<ChangeHash>> = candidates
         .iter()
-        .map(|c| {
-            Ok(graph
-                .get_changes_meta(&context(graph, &c.operation)?)
+        .map(|c| context(graph, &c.operation))
+        .collect::<StorageResult<Vec<_>>>()?;
+    let hashes: Vec<ChangeHash> = candidates
+        .iter()
+        .map(|c| graph.hash_for_opid(&c.operation).ok_or_else(invalid))
+        .collect::<StorageResult<Vec<_>>>()?;
+
+    let mut exact = true;
+    let mut superseded_flags = vec![false; candidates.len()];
+    'outer: for (i, &hash) in hashes.iter().enumerate() {
+        for ctx in &contexts {
+            for &dep in ctx {
+                match index.is_ancestor(hash, dep) {
+                    Some(true) => {
+                        superseded_flags[i] = true;
+                        break;
+                    }
+                    Some(false) => {}
+                    None => {
+                        exact = false;
+                        break 'outer;
+                    }
+                }
+            }
+            if superseded_flags[i] {
+                break;
+            }
+        }
+    }
+    if exact {
+        let mut result: Vec<_> = candidates
+            .into_iter()
+            .zip(superseded_flags)
+            .filter_map(|(c, sup)| (!sup).then_some(c))
+            .collect();
+        result.sort_by_key(|c| c.operation.to_string());
+        return Ok(result);
+    }
+
+    let unseen = contexts
+        .iter()
+        .map(|ctx| {
+            graph
+                .get_changes_meta(ctx)
                 .into_iter()
                 .map(|change| change.hash)
-                .collect::<BTreeSet<_>>())
+                .collect::<BTreeSet<_>>()
         })
-        .collect::<StorageResult<Vec<_>>>()?;
+        .collect::<Vec<_>>();
     let mut result = Vec::new();
-    for candidate in candidates {
+    for (candidate, hash) in candidates.into_iter().zip(hashes) {
         let mut superseded = false;
-        let hash = graph
-            .hash_for_opid(&candidate.operation)
-            .ok_or_else(invalid)?;
         for unseen in &unseen {
             if !unseen.contains(&hash) {
                 superseded = true;
@@ -57,6 +97,7 @@ fn frontier<T>(
 
 fn candidates<T>(
     graph: &Automerge,
+    index: &SpaceIndex,
     objects: &[ObjId],
     field: &str,
     decode: impl Fn(Value<'_>) -> Option<T>,
@@ -71,7 +112,7 @@ fn candidates<T>(
             });
         }
     }
-    frontier(graph, result)
+    frontier(graph, index, result)
 }
 
 pub(super) struct Group {
@@ -82,22 +123,34 @@ pub(super) struct Group {
     pub bridge: Vec<String>,
 }
 
-pub(super) fn groups(graph: &Automerge) -> StorageResult<Vec<Group>> {
+pub(super) fn groups(graph: &Automerge, index: &SpaceIndex) -> StorageResult<Vec<Group>> {
+    if !index.has_tags() && !index.has_unknown_roots() {
+        return Ok(Vec::new());
+    }
     let mut births = BTreeMap::<String, Vec<(String, ObjId, Vec<ChangeHash>)>>::new();
     let mut retired = Vec::new();
-    for root in graph.keys(ROOT) {
+    let roots: Vec<String> = if !index.has_unknown_roots() {
+        index.tag_roots().iter().cloned().collect()
+    } else {
+        graph.keys(ROOT).collect()
+    };
+    for root in roots {
         if let Some(id) = root.strip_prefix("tag:") {
             if !valid_id(id) {
                 return Err(invalid());
             }
+            if !index.has_unknown_roots() && graph.get_all(ROOT, &root)?.is_empty() {
+                continue;
+            }
             raw(graph, id)?;
             let object = object(graph, id)?;
-            if crate::recovery_flags::active(
+            if crate::recovery_flags::active_indexed(
                 graph,
+                index,
                 &object,
                 crate::recovery_flags::RETIRED_TAG,
                 "deleted",
-            )? && lifecycle::values(graph, &[id.into()])? == [true]
+            )? && lifecycle::values(graph, index, &[id.into()])? == [true]
             {
                 retired.push(Group {
                     ids: vec![id.into()],
@@ -171,7 +224,9 @@ pub(super) fn groups(graph: &Automerge) -> StorageResult<Vec<Group>> {
                 Vec::new()
             };
             let objects: Vec<_> = indices.iter().map(|i| cohort[*i].1.clone()).collect();
-            let names = candidates(graph, &objects, "name", |v| v.as_str().map(str::to_owned))?;
+            let names = candidates(graph, index, &objects, "name", |v| {
+                v.as_str().map(str::to_owned)
+            })?;
             let mut unresolved_bridge = false;
             for name in &names {
                 let deps = context(graph, &name.operation)?;
@@ -189,10 +244,11 @@ pub(super) fn groups(graph: &Automerge) -> StorageResult<Vec<Group>> {
                 unique.sort();
                 unique.dedup();
             }
-            let mut deleted: Vec<_> = candidates(graph, &objects, "deleted", |v| v.as_bool())?
-                .into_iter()
-                .map(|c| c.value)
-                .collect();
+            let mut deleted: Vec<_> =
+                candidates(graph, index, &objects, "deleted", |v| v.as_bool())?
+                    .into_iter()
+                    .map(|c| c.value)
+                    .collect();
             deleted.sort();
             deleted.dedup();
             result.push(Group {
@@ -205,7 +261,7 @@ pub(super) fn groups(graph: &Automerge) -> StorageResult<Vec<Group>> {
         }
     }
     for group in &mut result {
-        group.deleted = lifecycle::values(graph, &group.ids)?;
+        group.deleted = lifecycle::values(graph, index, &group.ids)?;
     }
     let blocked: BTreeSet<_> = result
         .iter()
@@ -218,9 +274,13 @@ pub(super) fn groups(graph: &Automerge) -> StorageResult<Vec<Group>> {
     Ok(result)
 }
 
-pub(super) fn aliases(graph: &Automerge, tag: &str) -> StorageResult<Vec<String>> {
+pub(super) fn aliases(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    tag: &str,
+) -> StorageResult<Vec<String>> {
     object(graph, tag)?;
-    groups(graph)?
+    groups(graph, index)?
         .into_iter()
         .find(|g| g.ids.iter().any(|id| id == tag))
         .map(|g| g.ids)
@@ -229,10 +289,14 @@ pub(super) fn aliases(graph: &Automerge, tag: &str) -> StorageResult<Vec<String>
 
 pub(crate) fn merged_assignments(
     graph: &Automerge,
+    index: &SpaceIndex,
     card: &ObjId,
     tags: &BTreeMap<String, TagSnapshot>,
 ) -> StorageResult<BTreeMap<String, Vec<bool>>> {
     let (map, assignments) = assignments(graph, card)?;
+    if assignments.is_empty() {
+        return Ok(BTreeMap::new());
+    }
     let mut by_tag = BTreeMap::<String, Vec<Candidate<bool>>>::new();
     for alias in assignments.keys() {
         let tag = tags.get(alias).map_or(alias, |t| &t.tag);
@@ -249,7 +313,7 @@ pub(crate) fn merged_assignments(
     by_tag
         .into_iter()
         .map(|(tag, values)| {
-            let mut values: Vec<_> = frontier(graph, values)?
+            let mut values: Vec<_> = frontier(graph, index, values)?
                 .into_iter()
                 .map(|c| c.value)
                 .collect();
@@ -265,6 +329,7 @@ pub(crate) fn merged_assignments(
 
 pub(crate) fn blocks_card(
     graph: &Automerge,
+    index: &SpaceIndex,
     tag: &str,
     tags: &BTreeMap<String, TagSnapshot>,
 ) -> StorageResult<bool> {
@@ -273,5 +338,5 @@ pub(crate) fn blocks_card(
         .filter(|(_, snapshot)| snapshot.tag == tag)
         .map(|(id, _)| id.clone())
         .collect::<Vec<_>>();
-    Ok(lifecycle::values(graph, &ids)? == [false, true])
+    Ok(lifecycle::values(graph, index, &ids)? == [false, true])
 }

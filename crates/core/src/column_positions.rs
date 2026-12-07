@@ -152,7 +152,7 @@ pub fn resolve(
             if !column.positions.contains(&p.position) {
                 return Err(error(ErrorCode::InvalidRequest));
             }
-            match tx.space_snapshot(&p.space)?.state {
+            match tx.space_state(&p.space)? {
                 SpaceState::Active => {}
                 SpaceState::Conflicted => return Err(error(ErrorCode::Conflict)),
                 SpaceState::Trashed => return Err(error(ErrorCode::InvalidRequest)),

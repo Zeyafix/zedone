@@ -23,6 +23,7 @@ mod recovery_flags;
 pub mod restore_backup;
 mod schema;
 pub mod snapshot;
+mod space_index;
 mod spaces;
 pub mod startup;
 pub mod sync_control;
@@ -31,6 +32,10 @@ mod tags;
 pub mod updates;
 mod version;
 
+#[cfg(test)]
+mod cache_tests;
+#[cfg(test)]
+mod profile_tests;
 #[cfg(test)]
 mod replay_tests;
 #[cfg(test)]
@@ -94,7 +99,7 @@ impl From<StorageError> for CommandError {
     }
 }
 
-type Job = Box<dyn FnOnce(&mut Connection) + Send>;
+type Job = Box<dyn FnOnce(&mut Connection, &mut document::DocumentCache) + Send>;
 enum Message {
     Run(Job),
     Stop(oneshot::Sender<()>),
@@ -160,6 +165,7 @@ impl Storage {
                     emergency::complete_admission(std::path::Path::new(
                         connection.path().ok_or(StorageError::Unavailable)?,
                     ))?;
+                    document::install_cache_triggers(&connection)?;
                     Ok(connection)
                 })();
                 let mut connection = match initialized {
@@ -173,16 +179,18 @@ impl Storage {
                 if ready.send(Ok(())).is_err() {
                     return;
                 }
+                let mut cache = document::DocumentCache::new();
                 let mut stopped = Vec::new();
                 while let Some(message) = receiver.blocking_recv() {
                     match message {
-                        Message::Run(job) => job(&mut connection),
+                        Message::Run(job) => job(&mut connection, &mut cache),
                         Message::Stop(reply) => {
                             receiver.close();
                             stopped.push(reply);
                         }
                     }
                 }
+                drop(cache);
                 drop(connection);
                 drop(ownership);
                 for reply in stopped {
@@ -196,15 +204,23 @@ impl Storage {
         })
     }
 
-    async fn run<R: Send + 'static>(
+    async fn run_cached<R: Send + 'static>(
         &self,
-        work: impl FnOnce(&mut Connection) -> StorageResult<R> + Send + 'static,
+        work: impl FnOnce(&mut Connection, &mut document::DocumentCache) -> StorageResult<R>
+        + Send
+        + 'static,
     ) -> StorageResult<R> {
         let (reply, response) = oneshot::channel();
         self.sender
-            .send(Message::Run(Box::new(move |connection| {
-                let result = std::panic::catch_unwind(AssertUnwindSafe(|| work(connection)))
-                    .unwrap_or(Err(StorageError::OutcomeUnknown));
+            .send(Message::Run(Box::new(move |connection, cache| {
+                let result =
+                    match std::panic::catch_unwind(AssertUnwindSafe(|| work(connection, cache))) {
+                        Ok(result) => result,
+                        Err(_) => {
+                            cache.clear();
+                            Err(StorageError::OutcomeUnknown)
+                        }
+                    };
                 let _ = reply.send(result);
             })))
             .await
@@ -212,15 +228,23 @@ impl Storage {
         response.await.map_err(|_| StorageError::OutcomeUnknown)?
     }
 
+    async fn run<R: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Connection) -> StorageResult<R> + Send + 'static,
+    ) -> StorageResult<R> {
+        self.run_cached(move |connection, _| work(connection)).await
+    }
+
     pub async fn read<R: Send + 'static>(
         &self,
         work: impl FnOnce(&mut ReadContext<'_>) -> StorageResult<R> + Send + 'static,
     ) -> StorageResult<R> {
         let registry = self.registry;
-        self.run(move |connection| {
+        self.run_cached(move |connection, cache| {
             let tx = connection.transaction()?;
             registry.check_version(&tx)?;
-            let result = work(&mut ReadContext::new(&tx))?;
+            cache.begin_tx(&tx)?;
+            let result = work(&mut ReadContext::new(&tx, Some(cache)))?;
             tx.commit()?;
             Ok(result)
         })
@@ -244,19 +268,20 @@ impl Storage {
         checkpoint: impl Fn(Stage) -> StorageResult<()> + Send + 'static,
     ) -> StorageResult<R> {
         let registry = self.registry;
-        self.run(move |connection| {
+        self.run_cached(move |connection, cache| {
             if key.is_empty() {
                 return Err(StorageError::Unavailable);
             }
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             registry.check_version(&tx)?;
-            let mut context = WriteContext::new(&tx);
+            let gen_before = cache.begin_tx(&tx)?;
+            let mut context = WriteContext::new(&tx, Some(cache));
             if context.read().recorded(&key)?.is_some() {
                 return Err(StorageError::AlreadyRecorded);
             }
             let result = work(&mut context)?;
             checkpoint(Stage::AfterWork)?;
-            context.flush()?;
+            let flushed = context.flush()?;
             checkpoint(Stage::AfterChanges)?;
             let bytes = serde_json::to_vec(&result).map_err(|_| StorageError::Unavailable)?;
             tx.execute(
@@ -265,7 +290,12 @@ impl Storage {
             )?;
             checkpoint(Stage::AfterResult)?;
             checkpoint(Stage::BeforeCommit)?;
-            tx.commit().map_err(|_| StorageError::OutcomeUnknown)?;
+            let gen_after = document::doc_gen(&tx)?;
+            if tx.commit().is_err() {
+                cache.clear();
+                return Err(StorageError::OutcomeUnknown);
+            }
+            cache.commit_flushed(connection, flushed, gen_before, gen_after);
             checkpoint(Stage::AfterCommit).map_err(|_| StorageError::OutcomeUnknown)?;
             Ok(result)
         })
@@ -285,17 +315,23 @@ impl Storage {
         checkpoint: impl Fn(Stage) -> StorageResult<()> + Send + 'static,
     ) -> StorageResult<R> {
         let registry = self.registry;
-        self.run(move |connection| {
+        self.run_cached(move |connection, cache| {
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             registry.check_version(&tx)?;
-            let mut context = WriteContext::new(&tx);
+            let gen_before = cache.begin_tx(&tx)?;
+            let mut context = WriteContext::new(&tx, Some(cache));
             let result = work(&mut context)?;
             checkpoint(Stage::AfterWork)?;
-            context.flush()?;
+            let flushed = context.flush()?;
             checkpoint(Stage::AfterChanges)?;
             checkpoint(Stage::AfterResult)?;
             checkpoint(Stage::BeforeCommit)?;
-            tx.commit().map_err(|_| StorageError::OutcomeUnknown)?;
+            let gen_after = document::doc_gen(&tx)?;
+            if tx.commit().is_err() {
+                cache.clear();
+                return Err(StorageError::OutcomeUnknown);
+            }
+            cache.commit_flushed(connection, flushed, gen_before, gen_after);
             checkpoint(Stage::AfterCommit).map_err(|_| StorageError::OutcomeUnknown)?;
             Ok(result)
         })

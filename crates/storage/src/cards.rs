@@ -1,15 +1,18 @@
 use crate::{
     StorageError, StorageResult, WriteContext,
     columns::{object as column_object, strings, valid_id},
-    spaces::{domain_projections, history_projections, valid_group},
+    space_index::{ColumnAppendState, SpaceIndex},
+    spaces::valid_group,
     state_version,
 };
 use automerge::{Automerge, ObjId, ObjType, ROOT, ReadDoc, transaction::Transactable};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use zedone_core::{
     cards::{CardHistory, CardSnapshot, CardStore, CardTextVersion, CreateCard, EditCard},
     command::CommandResult,
     error::{CommandError, ErrorCode},
+    ordering::{Rank, RankPart},
     spaces::{SpaceState, SpaceStore},
 };
 
@@ -17,7 +20,6 @@ pub(crate) mod deletion;
 #[cfg(test)]
 mod tests;
 
-type Projection = BTreeMap<String, serde_json::Value>;
 fn invalid() -> StorageError {
     StorageError::InvalidDatabase
 }
@@ -98,11 +100,11 @@ pub(super) fn history(graph: &Automerge, card: &ObjId) -> StorageResult<Vec<Card
     result.sort_by(|a, b| a.sequence.cmp(&b.sequence).then(a.id.cmp(&b.id)));
     Ok(result)
 }
-fn snapshot(
+pub(crate) fn snapshot(
     graph: &Automerge,
+    index: &SpaceIndex,
     space: &str,
     card: &str,
-    projections: &BTreeMap<String, Projection>,
     tag_snapshots: &BTreeMap<String, zedone_core::tags::TagSnapshot>,
 ) -> StorageResult<CardSnapshot> {
     let object = object(graph, card)?;
@@ -160,10 +162,11 @@ fn snapshot(
         })?);
     }
     let completed = registers(graph, &object, "completed", |v| v.as_bool())?;
-    let assignments = crate::tags::convergence::merged_assignments(graph, &object, tag_snapshots)?;
+    let assignments =
+        crate::tags::convergence::merged_assignments(graph, index, &object, tag_snapshots)?;
     let mut tags = Vec::new();
     let mut tags_conflicted = false;
-    let mut tag_projections = BTreeMap::new();
+    let mut has_known_tag = false;
     for (tag, values) in assignments {
         if values.len() > 1 {
             tags_conflicted = true;
@@ -171,8 +174,8 @@ fn snapshot(
         if values.contains(&true) {
             if tag_snapshots.contains_key(&tag) {
                 tags_conflicted |=
-                    crate::tags::convergence::blocks_card(graph, &tag, tag_snapshots)?;
-                tag_projections.insert(tag.clone(), projections.get(&format!("tag:{tag}")));
+                    crate::tags::convergence::blocks_card(graph, index, &tag, tag_snapshots)?;
+                has_known_tag = true;
             } else {
                 tags_conflicted = true;
             }
@@ -190,7 +193,7 @@ fn snapshot(
     let stored_purge = lifecycle.iter().any(|value| value == "purged");
     if stored_purge
         && !lifecycle.iter().any(|value| value == "active")
-        && !deletion::has_independent_edit(graph, &object, Some("purged"))?
+        && !deletion::has_independent_edit(graph, index, &object, Some("purged"))?
     {
         return Err(CommandError {
             code: ErrorCode::NotFound,
@@ -200,7 +203,7 @@ fn snapshot(
     let mut late_arrival = false;
     if !stored_purge && lifecycle == ["active"] {
         for ancestor in parents.iter().chain(std::iter::once(&ROOT)) {
-            if deletion::activated_across_purge(graph, &object, ancestor)? {
+            if deletion::activated_across_purge(graph, index, &object, ancestor)? {
                 late_arrival = true;
                 lifecycle.push("purged".into());
                 break;
@@ -208,8 +211,9 @@ fn snapshot(
         }
     }
     let purge_conflict = stored_purge || late_arrival;
-    let restored_conflict = crate::recovery_flags::active(
+    let restored_conflict = crate::recovery_flags::active_indexed(
         graph,
+        index,
         &object,
         crate::recovery_flags::CONFLICT,
         "lifecycle",
@@ -218,8 +222,8 @@ fn snapshot(
         || !purge_conflict
             && (lifecycle.len() > 1
                 || (lifecycle[0] != "active"
-                    && deletion::has_independent_edit(graph, &object, None)?))
-            && !deletion::has_container_group(graph, &lifecycle)?;
+                    && deletion::has_independent_edit(graph, index, &object, None)?))
+            && !deletion::has_container_group(graph, index, &lifecycle)?;
     let conflicted = tags_conflicted
         || placements.len() > 1
         || titles.len() != 1
@@ -238,24 +242,29 @@ fn snapshot(
         SpaceState::Trashed
     };
     let deletion_groups = lifecycle.into_iter().filter(|s| s != "active").collect();
-    let unknown: BTreeMap<_, _> = projections
-        .iter()
-        .filter(|(k, _)| !crate::columns::known_root(k))
-        .collect();
-    let projection = projections.get(&key(card)).ok_or_else(invalid)?;
-    let version = if tag_projections.is_empty() {
-        state_version(&("card.v1", space, card), &(projection, unknown))?
+    let card_digest = index.domain_root_digest(&key(card)).ok_or_else(invalid)?;
+    let unknown_digest = index.unknown_digest();
+    let version = if has_known_tag {
+        let all_tags_digest = index.all_tags_digest();
+        let mut hasher = Sha256::new();
+        hasher.update(b"zedone.card-tags.v1");
+        hasher.update(card_digest);
+        hasher.update(unknown_digest);
+        hasher.update(all_tags_digest);
+        hasher.update((tags.len() as u64).to_le_bytes());
+        for tag in &tags {
+            hasher.update((tag.len() as u64).to_le_bytes());
+            hasher.update(tag.as_bytes());
+        }
+        let digest: [u8; 32] = hasher.finalize().into();
+        state_version(&("card.v1", space, card), &digest)?
     } else {
-        tag_projections.extend(
-            projections
-                .iter()
-                .filter(|(k, _)| k.strip_prefix("tag:").is_some_and(valid_id))
-                .map(|(k, v)| (k.clone(), Some(v))),
-        );
-        state_version(
-            &("card.v1", space, card),
-            &(projection, unknown, tag_projections),
-        )?
+        let mut hasher = Sha256::new();
+        hasher.update(b"zedone.card.v1");
+        hasher.update(card_digest);
+        hasher.update(unknown_digest);
+        let digest: [u8; 32] = hasher.finalize().into();
+        state_version(&("card.v1", space, card), &digest)?
     };
     let version = if late_arrival {
         state_version(&("card.purge.v1", space, card), &version)?
@@ -280,55 +289,36 @@ fn snapshot(
     })
 }
 
-pub(crate) type Memberships<'a> = BTreeMap<String, BTreeMap<&'a str, &'a Projection>>;
-pub(crate) fn memberships(
-    projections: &BTreeMap<String, Projection>,
-) -> StorageResult<Memberships<'_>> {
-    let mut related: BTreeMap<String, BTreeMap<&str, &Projection>> = BTreeMap::new();
-    for (root, projection) in projections {
-        if root.strip_prefix("card:").is_some_and(valid_id) {
-            for op in projection.values() {
-                if op["action"] == "del" {
+pub(crate) fn snapshots_with_tags(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    space: &str,
+    tags: &BTreeMap<String, zedone_core::tags::TagSnapshot>,
+) -> StorageResult<Vec<CardSnapshot>> {
+    let mut result = Vec::new();
+    if !index.has_unknown_roots() {
+        for root in index.card_roots() {
+            if let Some(card) = root.strip_prefix("card:") {
+                if graph.get_all(ROOT, root)?.is_empty() {
                     continue;
                 }
-                let column = if op["key"] == "column" {
-                    op["value"].as_str().map(str::to_owned)
-                } else if op["key"] == "placement" {
-                    Some(
-                        crate::ordering::decode_place(op["value"].as_str().ok_or_else(invalid)?)?
-                            .column,
-                    )
-                } else {
-                    None
-                };
-                if let Some(column) = column {
-                    if !valid_id(&column) {
-                        return Err(invalid());
-                    }
-                    related
-                        .entry(column)
-                        .or_default()
-                        .insert(root.as_str(), projection);
+                match snapshot(graph, index, space, card, tags) {
+                    Ok(card) => result.push(card),
+                    Err(StorageError::Rejected(CommandError {
+                        code: ErrorCode::NotFound,
+                    })) => {}
+                    Err(error) => return Err(error),
                 }
             }
         }
+        return Ok(result);
     }
-    Ok(related)
-}
-
-pub(crate) fn snapshots(
-    graph: &Automerge,
-    space: &str,
-    projections: &BTreeMap<String, Projection>,
-) -> StorageResult<Vec<CardSnapshot>> {
-    let tags = crate::tags::snapshots(graph, space, projections)?;
-    let mut result = Vec::new();
     for root in graph.keys(ROOT) {
         if let Some(card) = root.strip_prefix("card:") {
             if !valid_id(card) {
                 return Err(invalid());
             }
-            match snapshot(graph, space, card, projections, &tags) {
+            match snapshot(graph, index, space, card, tags) {
                 Ok(card) => result.push(card),
                 Err(StorageError::Rejected(CommandError {
                     code: ErrorCode::NotFound,
@@ -340,17 +330,17 @@ pub(crate) fn snapshots(
     Ok(result)
 }
 
-pub(crate) fn next_sequence(graph: &Automerge, card: &str) -> StorageResult<u64> {
-    let projections = history_projections(graph)?;
-    let max = projections
-        .get(&key(card))
-        .into_iter()
-        .flat_map(|p| p.values())
-        .filter(|op| op["key"] == "sequence")
-        .filter_map(|op| op["value"].as_u64())
-        .max();
-    max.map_or(Some(0), |n| n.checked_add(1))
-        .ok_or_else(invalid)
+pub(crate) fn snapshots(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    space: &str,
+) -> StorageResult<Vec<CardSnapshot>> {
+    let tags = crate::tags::snapshots(graph, index, space)?;
+    snapshots_with_tags(graph, index, space, &tags)
+}
+
+pub(crate) fn next_sequence(index: &SpaceIndex, card: &str) -> StorageResult<u64> {
+    index.next_history_sequence(card)
 }
 
 pub(super) fn append_version(
@@ -367,13 +357,99 @@ pub(super) fn append_version(
     doc.put(&v, "description", description)?;
     Ok(())
 }
+
+fn column_append_rank(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    column: &str,
+    new_card: &str,
+) -> StorageResult<Rank> {
+    index.check_memberships_valid()?;
+    let state = if let Some(cached) = index.cached_column_append(column) {
+        cached
+    } else {
+        let mut all_legacy = true;
+        let mut max_legacy: Option<u64> = None;
+        let mut max_key: Option<Vec<RankPart>> = None;
+        if let Some(roots) = index.column_membership_roots(column) {
+            for root in roots {
+                let Some(card_id) = root.strip_prefix("card:") else {
+                    continue;
+                };
+                if graph.get_all(ROOT, root)?.is_empty() {
+                    continue;
+                }
+                let obj = object(graph, card_id)?;
+                let lifecycle = strings(graph, &obj, "lifecycle")?;
+                let stored_purge = lifecycle.iter().any(|v| v == "purged");
+                if stored_purge
+                    && !lifecycle.iter().any(|v| v == "active")
+                    && !deletion::has_independent_edit(graph, index, &obj, Some("purged"))?
+                {
+                    continue;
+                }
+                let placements = crate::ordering::placements(graph, &obj)?;
+                let (mut cols, mut positions) = if placements.is_empty() {
+                    (
+                        strings(graph, &obj, "column")?,
+                        crate::ordering::ranks(graph, &obj)?,
+                    )
+                } else {
+                    (
+                        placements.iter().map(|p| p.column.clone()).collect(),
+                        placements.iter().map(|p| p.rank.clone()).collect(),
+                    )
+                };
+                cols.sort();
+                cols.dedup();
+                if !cols.iter().any(|c| c == column) {
+                    continue;
+                }
+                positions.sort_by_key(|r| r.key(card_id));
+                positions.dedup();
+                for rank in positions {
+                    match rank {
+                        Rank::Legacy(n) => {
+                            if all_legacy {
+                                max_legacy = Some(max_legacy.map_or(n, |m| m.max(n)));
+                            }
+                        }
+                        Rank::Path(_) => {
+                            all_legacy = false;
+                        }
+                    }
+                    let k = rank.key(card_id);
+                    if max_key.as_ref().is_none_or(|m| k > *m) {
+                        max_key = Some(k);
+                    }
+                }
+            }
+        }
+        let state = ColumnAppendState {
+            all_legacy,
+            max_legacy,
+            max_key,
+        };
+        index.set_column_append(column, state.clone());
+        state
+    };
+    if state.all_legacy
+        && let Some(n) = state.max_legacy.map_or(Some(0), |n| n.checked_add(1))
+    {
+        return Ok(Rank::Legacy(n));
+    }
+    Ok(Rank::between(state.max_key.as_deref(), None, new_card)?)
+}
+
 impl CardStore for WriteContext<'_> {
     fn card_in_container_group(&mut self, card: &CardSnapshot) -> CommandResult<bool> {
         if card.deletion_groups.is_empty() {
             return Ok(false);
         }
+        let (graph, index) = self.read().space(&card.space)?;
         Ok(deletion::has_container_group(
-            self.read().document(&card.space)?,
+            graph,
+            index,
             &card.deletion_groups,
         )?)
     }
@@ -424,29 +500,16 @@ impl CardStore for WriteContext<'_> {
         command: &str,
     ) -> CommandResult<CardSnapshot> {
         let result = (|| -> StorageResult<_> {
-            if !self
-                .read()
-                .document(&p.space)?
-                .get_all(ROOT, key(&p.card))?
-                .is_empty()
-                || domain_projections(self.read().document(&p.space)?)?.contains_key(&key(&p.card))
+            let (graph, index) = self.read().space(&p.space)?;
+            if !graph.get_all(ROOT, key(&p.card))?.is_empty()
+                || index.has_domain_root(&key(&p.card))
             {
                 return Err(CommandError {
                     code: ErrorCode::StaleState,
                 }
                 .into());
             }
-            let position = crate::ordering::append(
-                self.cards(&p.space)?
-                    .into_iter()
-                    .filter(|c| c.columns.contains(&p.column))
-                    .flat_map(|c| {
-                        c.positions
-                            .into_iter()
-                            .map(move |rank| (c.card.clone(), rank))
-                    }),
-                &p.card,
-            )?;
+            let position = column_append_rank(graph, index, &p.column, &p.card)?;
             self.edit(&p.space, |doc| {
                 let object = doc.put_object(ROOT, key(&p.card), ObjType::Map)?;
                 doc.put(&object, "format", "zedone.card.v1")?;
@@ -472,37 +535,34 @@ impl CardStore for WriteContext<'_> {
         Ok(self.checked(result)?)
     }
     fn card_snapshot(&mut self, space: &str, card: &str) -> CommandResult<CardSnapshot> {
-        self.space_snapshot(space)?;
-        let graph = self.read().document(space)?;
-        let projections = domain_projections(graph)?;
-        let tags = crate::tags::snapshots(graph, space, &projections)?;
-        Ok(snapshot(graph, space, card, &projections, &tags)?)
+        self.space_state(space)?;
+        let (graph, index) = self.read().space(space)?;
+        let tags = crate::tags::snapshots(graph, index, space)?;
+        Ok(snapshot(graph, index, space, card, &tags)?)
     }
     fn cards(&mut self, space: &str) -> CommandResult<Vec<CardSnapshot>> {
-        self.space_snapshot(space)?;
-        let graph = self.read().document(space)?;
-        let projections = domain_projections(graph)?;
-        Ok(snapshots(graph, space, &projections)?)
+        self.space_state(space)?;
+        let (graph, index) = self.read().space(space)?;
+        Ok(snapshots(graph, index, space)?)
     }
     fn card_history(&mut self, space: &str, card: &str) -> CommandResult<CardHistory> {
         self.card_snapshot(space, card)?;
         Ok(self.card_histories(space, &[card.into()])?.remove(0))
     }
     fn card_histories(&mut self, space: &str, cards: &[String]) -> CommandResult<Vec<CardHistory>> {
-        self.space_snapshot(space)?;
-        let graph = self.read().document(space)?;
-        let projections = history_projections(graph)?;
+        self.space_state(space)?;
+        let (graph, index) = self.read().space(space)?;
         cards
             .iter()
             .map(|card| {
                 let object = object(graph, card)?;
-                let projection = projections.get(&key(card)).ok_or_else(invalid)?;
+                let digest = index.history_root_digest(&key(card)).ok_or_else(invalid)?;
                 Ok(CardHistory {
                     space: space.into(),
                     card: card.clone(),
                     versions: history(graph, &object)?,
                     next: None,
-                    version: state_version(&("card.history.v1", space, card), projection)?,
+                    version: state_version(&("card.history.v1", space, card), &digest)?,
                 })
             })
             .collect()
@@ -516,9 +576,9 @@ impl CardStore for WriteContext<'_> {
                 return Ok(());
             }
             self.finish_pending_text(&p.space, &p.card)?;
-            let graph = self.read().document(&p.space)?;
+            let (graph, index) = self.read().space(&p.space)?;
             let object = object(graph, &p.card)?;
-            let sequence = next_sequence(graph, &p.card)?;
+            let sequence = next_sequence(index, &p.card)?;
             let history = map(graph, &object, "history")?;
             self.edit(&p.space, |doc| {
                 if before.titles.len() > 1 {

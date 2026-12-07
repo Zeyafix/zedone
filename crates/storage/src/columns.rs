@@ -1,10 +1,10 @@
 use crate::{
-    StorageError, StorageResult, WriteContext,
-    spaces::{domain_projections, valid_group},
+    StorageError, StorageResult, WriteContext, space_index::SpaceIndex, spaces::valid_group,
     state_version,
 };
 use automerge::{Automerge, ObjId, ObjType, ROOT, ReadDoc, transaction::Transactable};
-use std::collections::BTreeMap;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap};
 use zedone_core::{
     cards::CardSnapshot,
     columns::{ColumnSnapshot, ColumnStore},
@@ -42,29 +42,6 @@ pub(crate) fn known_root(key: &str) -> bool {
         || key.strip_prefix("card:").is_some_and(valid_id)
         || key.strip_prefix("tag:").is_some_and(valid_id)
 }
-type Projection = BTreeMap<String, serde_json::Value>;
-struct Scope<'a> {
-    unknown: BTreeMap<&'a str, &'a Projection>,
-    known_content: bool,
-    cards: crate::cards::Memberships<'a>,
-    snapshots: Vec<CardSnapshot>,
-}
-fn scope<'a>(
-    graph: &Automerge,
-    space: &str,
-    projections: &'a BTreeMap<String, Projection>,
-) -> StorageResult<Scope<'a>> {
-    Ok(Scope {
-        unknown: projections
-            .iter()
-            .filter(|(key, _)| !known_root(key))
-            .map(|(key, value)| (key.as_str(), value))
-            .collect(),
-        known_content: graph.keys(ROOT).all(|key| known_root(&key)),
-        cards: crate::cards::memberships(projections)?,
-        snapshots: crate::cards::snapshots(graph, space, projections)?,
-    })
-}
 pub(crate) fn object(graph: &Automerge, column: &str) -> StorageResult<ObjId> {
     let values = graph.get_all(ROOT, key(column))?;
     if values.is_empty() {
@@ -91,37 +68,43 @@ pub(crate) fn strings(graph: &Automerge, object: &ObjId, key: &str) -> StorageRe
     values.dedup();
     Ok(values)
 }
-fn snapshot(
+
+fn known_content(graph: &Automerge, index: &SpaceIndex) -> bool {
+    !index.has_unknown_roots() || graph.keys(ROOT).all(|key| known_root(&key))
+}
+
+struct ColumnHeader {
+    object: ObjId,
+    names: Vec<String>,
+    lifecycle: Vec<String>,
+    positions: Vec<zedone_core::ordering::Rank>,
+    inherited: bool,
+}
+
+fn build_snapshot(
     graph: &Automerge,
+    index: &SpaceIndex,
     space: &str,
     column: &str,
-    projection: &Projection,
-    scope: &Scope<'_>,
+    col_digest: [u8; 32],
+    members: Vec<CardSnapshot>,
+    header: ColumnHeader,
 ) -> StorageResult<ColumnSnapshot> {
-    let object = object(graph, column)?;
-    if strings(graph, &object, "format")? != ["zedone.column.v1"] {
-        return Err(invalid());
-    }
-    let names = strings(graph, &object, "name")?;
-    let mut lifecycle = strings(graph, &object, "lifecycle")?;
-    if lifecycle
-        .iter()
-        .any(|s| s != "active" && s != "purged" && !valid_group(s))
-    {
-        return Err(invalid());
-    }
-    let late_arrival = lifecycle == ["active"]
-        && crate::cards::deletion::activated_across_purge(graph, &object, &ROOT)?;
-    if late_arrival {
-        lifecycle.push("purged".into());
-    }
+    let unknown_digest = index.unknown_digest();
+    let space_known_content = known_content(graph, index);
+    let ColumnHeader {
+        object,
+        names,
+        lifecycle,
+        positions,
+        inherited,
+    } = header;
     let active = lifecycle == ["active"];
     let concurrent = lifecycle.len() != 1;
     let lifecycle_has_active =
         active || concurrent && lifecycle.iter().any(|value| value == "active");
     let deletion_groups: Vec<_> = lifecycle.into_iter().filter(|s| s != "active").collect();
-    let positions = crate::ordering::ranks(graph, &object)?;
-    let supported = scope.known_content
+    let supported = space_known_content
         && graph.keys(&object).all(|k| {
             matches!(
                 k.as_str(),
@@ -133,23 +116,6 @@ fn snapshot(
                     | crate::recovery_flags::CONFLICT
             )
         });
-    let inherited = graph.get_all(ROOT, "lifecycle")?.iter().any(|(value, _)| {
-        value
-            .as_str()
-            .is_some_and(|group| deletion_groups.iter().any(|own| own == group))
-    });
-    let members: Vec<_> = scope
-        .snapshots
-        .iter()
-        .filter(|c| {
-            c.columns.iter().any(|id| id == column)
-                || !inherited
-                    && c.deletion_groups
-                        .iter()
-                        .any(|group| group != "purged" && deletion_groups.contains(group))
-        })
-        .cloned()
-        .collect();
     let empty = supported
         && !members
             .iter()
@@ -161,8 +127,9 @@ fn snapshot(
         }
         .into());
     }
-    let restored_conflict = crate::recovery_flags::active(
+    let restored_conflict = crate::recovery_flags::active_indexed(
         graph,
+        index,
         &object,
         crate::recovery_flags::CONFLICT,
         "lifecycle",
@@ -174,27 +141,41 @@ fn snapshot(
     } else if purge_conflict
         || concurrent
         || !inherited
-            && crate::cards::deletion::has_independent_column_change(graph, &object, &members)?
+            && crate::cards::deletion::has_independent_column_change(
+                graph, index, &object, &members,
+            )?
     {
         SpaceState::Conflicted
     } else {
         SpaceState::Trashed
     };
-    let version = if let Some(cards) = scope.cards.get(column) {
-        state_version(
-            &("column.v1", space, column),
-            &(
-                projection,
-                &scope.unknown,
-                cards,
-                members
-                    .iter()
-                    .map(|c| (&c.card, c.version))
-                    .collect::<Vec<_>>(),
-            ),
-        )?
+    let version = if let Some(card_roots) = index.column_membership_roots(column) {
+        let mut hasher = Sha256::new();
+        hasher.update(b"zedone.column-members.v1");
+        hasher.update(col_digest);
+        hasher.update(unknown_digest);
+        hasher.update((card_roots.len() as u64).to_le_bytes());
+        for root in card_roots {
+            hasher.update((root.len() as u64).to_le_bytes());
+            hasher.update(root.as_bytes());
+            let d = index.domain_root_digest(root).unwrap_or([0u8; 32]);
+            hasher.update(d);
+        }
+        hasher.update((members.len() as u64).to_le_bytes());
+        for c in &members {
+            hasher.update((c.card.len() as u64).to_le_bytes());
+            hasher.update(c.card.as_bytes());
+            hasher.update(c.version.0);
+        }
+        let digest: [u8; 32] = hasher.finalize().into();
+        state_version(&("column.v1", space, column), &digest)?
     } else {
-        state_version(&("column.v1", space, column), &(projection, &scope.unknown))?
+        let mut hasher = Sha256::new();
+        hasher.update(b"zedone.column.v1");
+        hasher.update(col_digest);
+        hasher.update(unknown_digest);
+        let digest: [u8; 32] = hasher.finalize().into();
+        state_version(&("column.v1", space, column), &digest)?
     };
     let version = if state == SpaceState::Conflicted {
         state_version(
@@ -217,23 +198,183 @@ fn snapshot(
     })
 }
 
-pub(crate) fn snapshots(graph: &Automerge, space: &str) -> StorageResult<Vec<ColumnSnapshot>> {
-    let projections = domain_projections(graph)?;
-    let scope = scope(graph, space, &projections)?;
+fn read_header(graph: &Automerge, index: &SpaceIndex, column: &str) -> StorageResult<ColumnHeader> {
+    let object = object(graph, column)?;
+    if strings(graph, &object, "format")? != ["zedone.column.v1"] {
+        return Err(invalid());
+    }
+    let names = strings(graph, &object, "name")?;
+    let mut lifecycle = strings(graph, &object, "lifecycle")?;
+    if lifecycle
+        .iter()
+        .any(|s| s != "active" && s != "purged" && !valid_group(s))
+    {
+        return Err(invalid());
+    }
+    let late_arrival = lifecycle == ["active"]
+        && crate::cards::deletion::activated_across_purge(graph, index, &object, &ROOT)?;
+    if late_arrival {
+        lifecycle.push("purged".into());
+    }
+    let positions = crate::ordering::ranks(graph, &object)?;
+    let inherited = graph.get_all(ROOT, "lifecycle")?.iter().any(|(value, _)| {
+        value
+            .as_str()
+            .is_some_and(|group| group != "active" && lifecycle.iter().any(|own| own == group))
+    });
+    Ok(ColumnHeader {
+        object,
+        names,
+        lifecycle,
+        positions,
+        inherited,
+    })
+}
+
+fn single_snapshot(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    space: &str,
+    column: &str,
+) -> StorageResult<ColumnSnapshot> {
+    index.check_memberships_valid()?;
+    let header = read_header(graph, index, column)?;
+    let active = header.lifecycle == ["active"];
+    let needs_group_scan = !active && !header.inherited;
+    let members = if !needs_group_scan {
+        let mut list = Vec::new();
+        if let Some(roots) = index.column_membership_roots(column) {
+            let tags = crate::tags::snapshots(graph, index, space)?;
+            for root in roots {
+                if let Some(card_id) = root.strip_prefix("card:") {
+                    if graph.get_all(ROOT, root)?.is_empty() {
+                        continue;
+                    }
+                    match crate::cards::snapshot(graph, index, space, card_id, &tags) {
+                        Ok(card) => {
+                            if card.columns.iter().any(|id| id == column) {
+                                list.push(card);
+                            }
+                        }
+                        Err(StorageError::Rejected(CommandError {
+                            code: ErrorCode::NotFound,
+                        })) => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
+        }
+        list
+    } else {
+        let all_cards = crate::cards::snapshots(graph, index, space)?;
+        let deletion_groups: Vec<&str> = header
+            .lifecycle
+            .iter()
+            .map(String::as_str)
+            .filter(|s| *s != "active")
+            .collect();
+        all_cards
+            .into_iter()
+            .filter(|c| {
+                c.columns.iter().any(|id| id == column)
+                    || c.deletion_groups
+                        .iter()
+                        .any(|group| group != "purged" && deletion_groups.contains(&group.as_str()))
+            })
+            .collect()
+    };
+    let col_digest = index.domain_root_digest(&key(column)).unwrap_or([0u8; 32]);
+    build_snapshot(graph, index, space, column, col_digest, members, header)
+}
+
+pub(crate) fn column_state_indexed(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    space: &str,
+    column: &str,
+) -> StorageResult<SpaceState> {
+    let header = read_header(graph, index, column)?;
+    let restored_conflict = crate::recovery_flags::active_indexed(
+        graph,
+        index,
+        &header.object,
+        crate::recovery_flags::CONFLICT,
+        "lifecycle",
+    )?;
+    if restored_conflict {
+        return Ok(SpaceState::Conflicted);
+    }
+    if header.lifecycle == ["active"] {
+        return Ok(SpaceState::Active);
+    }
+    Ok(single_snapshot(graph, index, space, column)?.state)
+}
+
+pub(crate) fn snapshots_with_cards(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    space: &str,
+    all_cards: &[CardSnapshot],
+) -> StorageResult<Vec<ColumnSnapshot>> {
+    index.check_memberships_valid()?;
+
+    let mut by_column: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut by_group: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (idx, card) in all_cards.iter().enumerate() {
+        for col in &card.columns {
+            by_column.entry(col.as_str()).or_default().push(idx);
+        }
+        for group in &card.deletion_groups {
+            if group != "purged" {
+                by_group.entry(group.as_str()).or_default().push(idx);
+            }
+        }
+    }
+
+    let roots: Vec<String> = if !index.has_unknown_roots() {
+        index.column_roots().iter().cloned().collect()
+    } else {
+        graph.keys(ROOT).collect()
+    };
+
     let mut result = Vec::new();
-    for root in graph.keys(ROOT) {
+    for root in roots {
         if let Some(column) = root.strip_prefix("column:") {
             if !valid_id(column) {
                 return Err(invalid());
             }
-            match snapshot(
-                graph,
-                space,
-                column,
-                projections.get(&root).ok_or_else(invalid)?,
-                &scope,
-            ) {
-                Ok(column) => result.push(column),
+            if !index.has_unknown_roots() && graph.get_all(ROOT, &root)?.is_empty() {
+                continue;
+            }
+            let col_digest = index.domain_root_digest(&root).ok_or_else(invalid)?;
+            let header = read_header(graph, index, column)?;
+            let active = header.lifecycle == ["active"];
+            let members = if active || header.inherited {
+                by_column
+                    .get(column)
+                    .map(|indices| indices.iter().map(|&i| all_cards[i].clone()).collect())
+                    .unwrap_or_default()
+            } else {
+                let mut selected: BTreeMap<usize, ()> = BTreeMap::new();
+                if let Some(indices) = by_column.get(column) {
+                    for &i in indices {
+                        selected.insert(i, ());
+                    }
+                }
+                for group in &header.lifecycle {
+                    if group != "active"
+                        && group != "purged"
+                        && let Some(indices) = by_group.get(group.as_str())
+                    {
+                        for &i in indices {
+                            selected.insert(i, ());
+                        }
+                    }
+                }
+                selected.into_keys().map(|i| all_cards[i].clone()).collect()
+            };
+            match build_snapshot(graph, index, space, column, col_digest, members, header) {
+                Ok(col) => result.push(col),
                 Err(StorageError::Rejected(CommandError {
                     code: ErrorCode::NotFound,
                 })) => {}
@@ -243,6 +384,16 @@ pub(crate) fn snapshots(graph: &Automerge, space: &str) -> StorageResult<Vec<Col
     }
     Ok(result)
 }
+
+pub(crate) fn snapshots(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    space: &str,
+) -> StorageResult<Vec<ColumnSnapshot>> {
+    let cards = crate::cards::snapshots(graph, index, space)?;
+    snapshots_with_cards(graph, index, space, &cards)
+}
+
 impl ColumnStore for WriteContext<'_> {
     fn create_column(
         &mut self,
@@ -251,26 +402,51 @@ impl ColumnStore for WriteContext<'_> {
         name: &str,
     ) -> CommandResult<ColumnSnapshot> {
         let result = (|| -> StorageResult<_> {
-            if !self
-                .read()
-                .document(space)?
-                .get_all(ROOT, key(column))?
-                .is_empty()
-                || domain_projections(self.read().document(space)?)?.contains_key(&key(column))
+            let (graph, index) = self.read().space(space)?;
+            if !graph.get_all(ROOT, key(column))?.is_empty() || index.has_domain_root(&key(column))
             {
                 return Err(CommandError {
                     code: ErrorCode::StaleState,
                 }
                 .into());
             }
-            let position = crate::ordering::append(
-                self.columns(space)?.into_iter().flat_map(|c| {
-                    c.positions
-                        .into_iter()
-                        .map(move |rank| (c.column.clone(), rank))
-                }),
-                column,
-            )?;
+            let roots: Vec<String> = if !index.has_unknown_roots() {
+                index.column_roots().iter().cloned().collect()
+            } else {
+                graph.keys(ROOT).collect()
+            };
+            let mut items = Vec::new();
+            for root in roots {
+                if let Some(col_id) = root.strip_prefix("column:") {
+                    if !valid_id(col_id) {
+                        return Err(invalid());
+                    }
+                    if !index.has_unknown_roots() && graph.get_all(ROOT, &root)?.is_empty() {
+                        continue;
+                    }
+                    let header = read_header(graph, index, col_id)?;
+                    if header.lifecycle.iter().any(|v| v == "purged")
+                        && !header.lifecycle.iter().any(|v| v == "active")
+                    {
+                        match single_snapshot(graph, index, space, col_id) {
+                            Ok(col) => {
+                                for rank in col.positions {
+                                    items.push((col.column.clone(), rank));
+                                }
+                            }
+                            Err(StorageError::Rejected(CommandError {
+                                code: ErrorCode::NotFound,
+                            })) => {}
+                            Err(error) => return Err(error),
+                        }
+                    } else {
+                        for rank in header.positions {
+                            items.push((col_id.to_owned(), rank));
+                        }
+                    }
+                }
+            }
+            let position = crate::ordering::append(items.into_iter(), column)?;
             self.edit(space, |doc| {
                 let object = doc.put_object(ROOT, key(column), ObjType::Map)?;
                 doc.put(&object, "format", "zedone.column.v1")?;
@@ -284,22 +460,19 @@ impl ColumnStore for WriteContext<'_> {
         Ok(self.checked(result)?)
     }
     fn column_snapshot(&mut self, space: &str, column: &str) -> CommandResult<ColumnSnapshot> {
-        self.space_snapshot(space)?;
-        let graph = self.read().document(space)?;
-        let projections = domain_projections(graph)?;
-        let scope = scope(graph, space, &projections)?;
-        Ok(snapshot(
-            graph,
-            space,
-            column,
-            projections.get(&key(column)).unwrap_or(&BTreeMap::new()),
-            &scope,
-        )?)
+        self.space_state(space)?;
+        let (graph, index) = self.read().space(space)?;
+        Ok(single_snapshot(graph, index, space, column)?)
+    }
+    fn column_state(&mut self, space: &str, column: &str) -> CommandResult<SpaceState> {
+        self.space_state(space)?;
+        let (graph, index) = self.read().space(space)?;
+        Ok(column_state_indexed(graph, index, space, column)?)
     }
     fn columns(&mut self, space: &str) -> CommandResult<Vec<ColumnSnapshot>> {
-        self.space_snapshot(space)?;
-        let graph = self.read().document(space)?;
-        Ok(snapshots(graph, space)?)
+        self.space_state(space)?;
+        let (graph, index) = self.read().space(space)?;
+        Ok(snapshots(graph, index, space)?)
     }
 
     fn rename_column(&mut self, space: &str, column: &str, name: &str) -> CommandResult<()> {

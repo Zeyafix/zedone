@@ -264,8 +264,8 @@ fn active(state: SpaceState) -> CommandResult<()> {
     }
 }
 pub(crate) fn parents(tx: &mut impl CardStore, space: &str, column: &str) -> CommandResult<()> {
-    active(tx.space_snapshot(space)?.state)?;
-    active(tx.column_snapshot(space, column)?.state)
+    active(tx.space_state(space)?)?;
+    active(tx.column_state(space, column)?)
 }
 fn required(space: &str, permission: SpacePermission) -> [RequiredAccess<'_>; 1] {
     [RequiredAccess::Space {

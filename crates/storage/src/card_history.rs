@@ -68,9 +68,9 @@ impl WriteContext<'_> {
         description: &str,
         replace_text: bool,
     ) -> StorageResult<()> {
-        let graph = self.read().document(space)?;
+        let (graph, index) = self.read().space(space)?;
         let object = cards::object(graph, card)?;
-        let sequence = cards::next_sequence(graph, card)?;
+        let sequence = cards::next_sequence(index, card)?;
         let history = cards::map(graph, &object, "history")?;
         self.edit(space, |doc| {
             if replace_text {

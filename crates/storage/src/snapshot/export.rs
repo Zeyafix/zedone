@@ -32,7 +32,8 @@ pub(crate) fn capture_export(
     )?;
     let mut graph = automerge::Automerge::new();
     graph.apply_changes(snapshot.changes.iter().cloned())?;
-    if crate::spaces::snapshot(&graph, &space, true)?
+    let mut index = crate::space_index::SpaceIndex::from_graph(&graph)?;
+    if crate::spaces::snapshot_indexed(&graph, &index, &space, true)?
         .contents
         .is_none()
     {
@@ -67,7 +68,7 @@ pub(crate) fn capture_export(
     for row in rows {
         let (card, id, title, description) = row?;
         let object = cards::object(&graph, &card)?;
-        let sequence = cards::next_sequence(&graph, &card)?;
+        let sequence = cards::next_sequence(&index, &card)?;
         let history = cards::map(&graph, &object, "history")?;
         if !graph.get_all(&history, &id)?.is_empty() {
             return Err(StorageError::InvalidDatabase);
@@ -75,6 +76,7 @@ pub(crate) fn capture_export(
         let mut tx = graph.transaction();
         cards::append_version(&mut tx, &history, &id, sequence, &title, &description)?;
         let (hash, _) = tx.commit();
+        index.sync_with_graph(&graph)?;
         let change = graph
             .get_change_by_hash(&hash.ok_or(StorageError::InvalidDatabase)?)
             .ok_or(StorageError::InvalidDatabase)?;

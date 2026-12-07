@@ -1,5 +1,5 @@
 use super::{column_object, invalid, map};
-use crate::StorageResult;
+use crate::{StorageResult, space_index::SpaceIndex};
 use automerge::{
     Automerge, ObjId, ROOT, ReadDoc,
     legacy::{Change, Key, ObjectId, OpId},
@@ -15,10 +15,14 @@ fn decoded_id(object: &ObjId) -> ObjectId {
 
 pub(crate) fn has_independent_change(
     graph: &Automerge,
+    index: &SpaceIndex,
     object: &ObjId,
     lifecycle: Option<&str>,
     matches: impl Fn(&Change) -> bool,
 ) -> StorageResult<bool> {
+    if index.is_single_actor() {
+        return Ok(false);
+    }
     let boundary = graph
         .get_all(object, "lifecycle")?
         .into_iter()
@@ -73,9 +77,13 @@ pub(crate) const PURGE_BOUNDARY: &str = "purge_boundary";
 
 pub(crate) fn activated_across_purge(
     graph: &Automerge,
+    index: &SpaceIndex,
     descendant: &ObjId,
     ancestor: &ObjId,
 ) -> StorageResult<bool> {
+    if !index.has_purge_boundary() {
+        return Ok(false);
+    }
     let boundary = graph
         .get_all(ancestor, PURGE_BOUNDARY)?
         .into_iter()
@@ -89,32 +97,56 @@ pub(crate) fn activated_across_purge(
     if boundary.is_empty() {
         return Ok(false);
     }
+    if index.is_single_actor() {
+        return Ok(false);
+    }
     let activations = graph
         .get_all(descendant, "lifecycle")?
         .into_iter()
         .filter(|(value, _)| value.as_str() == Some("active"))
         .map(|(_, op)| graph.hash_for_opid(&op).ok_or_else(invalid))
         .collect::<StorageResult<HashSet<_>>>()?;
+    if let Some(found) = index.has_independent_in_set(&boundary, &activations) {
+        return Ok(found);
+    }
     find_independent_change(graph, boundary, |hash| Ok(activations.contains(hash)))
 }
 
 pub(super) fn has_independent_edit(
     graph: &Automerge,
+    index: &SpaceIndex,
     card: &ObjId,
     lifecycle: Option<&str>,
 ) -> StorageResult<bool> {
-    let assignments = decoded_id(&map(graph, card, "tags")?);
+    if index.is_single_actor() {
+        return Ok(false);
+    }
     let id = decoded_id(card);
-    has_independent_change(graph, card, lifecycle, |change| {
-        card_changed(change, &id, &assignments)
+    let boundary = graph
+        .get_all(card, "lifecycle")?
+        .into_iter()
+        .filter(|(value, _)| lifecycle.is_none_or(|state| value.as_str() == Some(state)))
+        .map(|(_, operation)| graph.hash_for_opid(&operation).ok_or_else(invalid))
+        .collect::<StorageResult<Vec<_>>>()?;
+    if let Some(found) = index.has_independent_card_edit(&id, &boundary) {
+        return Ok(found);
+    }
+    let assignments = decoded_id(&map(graph, card, "tags")?);
+    find_independent_change(graph, boundary, |hash| {
+        let change = graph.get_change_by_hash(hash).ok_or_else(invalid)?.decode();
+        Ok(card_changed(&change, &id, &assignments))
     })
 }
 
 pub(crate) fn has_independent_column_change(
     graph: &Automerge,
+    index: &SpaceIndex,
     column: &ObjId,
     cards: &[zedone_core::cards::CardSnapshot],
 ) -> StorageResult<bool> {
+    if index.is_single_actor() {
+        return Ok(false);
+    }
     let column_id = decoded_id(column);
     let members = cards
         .iter()
@@ -126,7 +158,7 @@ pub(crate) fn has_independent_column_change(
             ))
         })
         .collect::<StorageResult<Vec<_>>>()?;
-    has_independent_change(graph, column, None, |change| {
+    has_independent_change(graph, index, column, None, |change| {
         change.operations.iter().any(|operation| {
             operation.obj == column_id
                 && matches!(&operation.key, Key::Map(field) if matches!(field.as_str(), "name" | "position"))
@@ -152,7 +184,11 @@ fn card_changed(change: &Change, card: &ObjectId, assignments: &ObjectId) -> boo
     })
 }
 
-pub(super) fn has_container_group(graph: &Automerge, lifecycle: &[String]) -> StorageResult<bool> {
+pub(super) fn has_container_group(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    lifecycle: &[String],
+) -> StorageResult<bool> {
     let matches_group = |object: &ObjId| -> StorageResult<bool> {
         Ok(graph
             .get_all(object, "lifecycle")?
@@ -165,6 +201,17 @@ pub(super) fn has_container_group(graph: &Automerge, lifecycle: &[String]) -> St
     };
     if matches_group(&ROOT)? {
         return Ok(true);
+    }
+    if !index.has_unknown_roots() {
+        for root in index.column_roots() {
+            if let Some(column) = root.strip_prefix("column:")
+                && !graph.get_all(ROOT, root)?.is_empty()
+                && matches_group(&column_object(graph, column)?)?
+            {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
     }
     for root in graph.keys(ROOT) {
         if let Some(column) = root.strip_prefix("column:")

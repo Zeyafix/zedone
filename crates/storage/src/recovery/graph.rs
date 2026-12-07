@@ -161,7 +161,8 @@ fn marker(graph: &mut Automerge, object: &ObjId, field: &str, value: bool) -> St
 fn preserve_conflicts(graph: &mut Automerge, source: &Automerge, space: &str) -> StorageResult<()> {
     use crate::recovery_flags::{CONFLICT, RETIRED_TAG};
     use zedone_core::spaces::SpaceState;
-    let desired = crate::spaces::snapshot(source, space, true)?;
+    let source_index = crate::space_index::SpaceIndex::from_graph(source)?;
+    let desired = crate::spaces::snapshot_indexed(source, &source_index, space, true)?;
     marker(
         graph,
         &ROOT,
@@ -200,7 +201,7 @@ fn preserve_conflicts(graph: &mut Automerge, source: &Automerge, space: &str) ->
         }
         marker(graph, &object, CONFLICT, card.deletion_conflict)?;
     }
-    let tags = crate::tags::snapshots(source, space, &crate::spaces::domain_projections(source)?)?;
+    let tags = crate::tags::snapshots(source, &source_index, space)?;
     let roots: Vec<_> = graph
         .keys(ROOT)
         .filter(|key| key.starts_with("tag:"))
@@ -221,11 +222,21 @@ fn preserve_conflicts(graph: &mut Automerge, source: &Automerge, space: &str) ->
     }
     for card in &contents.cards {
         let source_object = crate::cards::object(source, &card.card)?;
-        let desired = crate::tags::convergence::merged_assignments(source, &source_object, &tags)?;
+        let desired = crate::tags::convergence::merged_assignments(
+            source,
+            &source_index,
+            &source_object,
+            &tags,
+        )?;
         let object = crate::cards::object(graph, &card.card)?;
-        let current_tags =
-            crate::tags::snapshots(graph, space, &crate::spaces::domain_projections(graph)?)?;
-        let actual = crate::tags::convergence::merged_assignments(graph, &object, &current_tags)?;
+        let graph_index = crate::space_index::SpaceIndex::from_graph(graph)?;
+        let current_tags = crate::tags::snapshots(graph, &graph_index, space)?;
+        let actual = crate::tags::convergence::merged_assignments(
+            graph,
+            &graph_index,
+            &object,
+            &current_tags,
+        )?;
         let assignments = crate::cards::map(graph, &object, "tags")?;
         for (tag, values) in desired {
             if actual.get(&tag) != Some(&values) {

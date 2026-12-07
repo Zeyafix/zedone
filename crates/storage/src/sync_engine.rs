@@ -250,7 +250,10 @@ impl WriteContext<'_> {
             }
             self.apply_changes(space, changes)?;
         }
-        let snapshot = crate::spaces::snapshot(self.read().document(space)?, space, true)?;
+        let snapshot = {
+            let (graph, index) = self.read().space(space)?;
+            crate::spaces::snapshot_indexed(graph, index, space, true)?
+        };
         if snapshot.contents.is_none() {
             return Err(invalid());
         }
@@ -305,10 +308,13 @@ impl WriteContext<'_> {
             } else {
                 self.accept_sync_changes(space, changes)?;
             }
-            if crate::spaces::snapshot(self.read().document(space)?, space, true)?
-                .contents
-                .is_none()
-            {
+            let has_contents = {
+                let (graph, index) = self.read().space(space)?;
+                crate::spaces::snapshot_indexed(graph, index, space, true)?
+                    .contents
+                    .is_some()
+            };
+            if !has_contents {
                 return Err(invalid());
             }
             self.set_peer_state(

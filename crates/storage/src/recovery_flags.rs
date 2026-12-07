@@ -1,7 +1,24 @@
-use crate::{StorageError, StorageResult};
+use crate::{StorageError, StorageResult, space_index::SpaceIndex};
 use automerge::{Automerge, ObjId, ReadDoc};
 pub(crate) const CONFLICT: &str = "restored_conflict";
 pub(crate) const RETIRED_TAG: &str = "retired_by_restore";
+
+pub(crate) fn active_indexed(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    object: &ObjId,
+    marker: &str,
+    field: &str,
+) -> StorageResult<bool> {
+    if marker == CONFLICT && !index.has_recovery_conflict() {
+        return Ok(false);
+    }
+    if marker == RETIRED_TAG && !index.has_retired_tag() {
+        return Ok(false);
+    }
+    active(graph, object, marker, field)
+}
+
 pub(crate) fn active(
     graph: &Automerge,
     object: &ObjId,

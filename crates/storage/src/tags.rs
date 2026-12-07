@@ -1,11 +1,12 @@
 use crate::{
     StorageError, StorageResult, WriteContext,
     columns::{strings, valid_id},
-    spaces::domain_projections,
+    space_index::SpaceIndex,
     state_version,
 };
 use automerge::{Automerge, ObjId, ObjType, ROOT, ReadDoc, transaction::Transactable};
-use std::collections::BTreeMap;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use zedone_core::{
     cards::CardStore,
     command::CommandResult,
@@ -19,7 +20,6 @@ mod name_groups;
 #[cfg(test)]
 mod tests;
 
-type Projection = BTreeMap<String, serde_json::Value>;
 fn invalid() -> StorageError {
     StorageError::InvalidDatabase
 }
@@ -107,45 +107,19 @@ fn raw(graph: &Automerge, tag: &str) -> StorageResult<()> {
 
 pub(crate) fn snapshots(
     graph: &Automerge,
+    index: &SpaceIndex,
     space: &str,
-    projections: &BTreeMap<String, Projection>,
 ) -> StorageResult<BTreeMap<String, TagSnapshot>> {
-    let groups = convergence::groups(graph)?;
+    if !index.has_tags() && !index.has_unknown_roots() {
+        return Ok(BTreeMap::new());
+    }
+    let groups = convergence::groups(graph, index)?;
     if groups.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let name_groups = name_groups::groups(graph, &groups, projections)?;
-    let mut links = BTreeMap::<String, BTreeMap<String, Projection>>::new();
-    for root in graph.keys(ROOT) {
-        if let Some(card) = root.strip_prefix("card:") {
-            let object = crate::cards::object(graph, card)?;
-            let (map, assignments) = assignments(graph, &object)?;
-            let assignment_map = map.to_string();
-            for (tag, _) in assignments {
-                if !groups.iter().any(|g| g.ids.contains(&tag)) {
-                    continue;
-                }
-                let projection = projections.get(&root).ok_or_else(invalid)?;
-                let related = projection
-                    .iter()
-                    .filter(|(_, op)| {
-                        op["obj"].as_str() == Some(assignment_map.as_str()) && op["key"] == tag
-                    })
-                    .map(|(id, op)| (id.clone(), op.clone()))
-                    .collect();
-                links.entry(tag).or_default().insert(root.clone(), related);
-            }
-        }
-    }
-    let unknown: BTreeMap<_, _> = projections
-        .iter()
-        .filter(|(k, _)| !crate::columns::known_root(k))
-        .collect();
-    let names: BTreeMap<_, _> = groups
-        .iter()
-        .flat_map(|g| &g.ids)
-        .map(|id| Ok((id, projections.get(&key(id)).ok_or_else(invalid)?)))
-        .collect::<StorageResult<_>>()?;
+    let name_groups = name_groups::groups(graph, index, &groups)?;
+    let unknown_digest = index.unknown_digest();
+    let all_tags_digest = index.all_tags_digest();
     let mut result = BTreeMap::new();
     for raw in &groups {
         let tag = &raw.ids[0];
@@ -165,16 +139,34 @@ pub(crate) fn snapshots(
         } else {
             TagState::Active
         };
-        let projection: BTreeMap<_, _> = raw
-            .ids
-            .iter()
-            .map(|id| Ok((id, projections.get(&key(id)).ok_or_else(invalid)?)))
-            .collect::<StorageResult<_>>()?;
-        let links: BTreeMap<_, _> = raw.ids.iter().map(|id| (id, links.get(id))).collect();
-        let version = state_version(
-            &("tag.v1", space, tag),
-            &(projection, links, &unknown, &names),
-        )?;
+        let mut hasher = Sha256::new();
+        hasher.update(b"zedone.tag-state.v1");
+        hasher.update((raw.ids.len() as u64).to_le_bytes());
+        for id in &raw.ids {
+            hasher.update((id.len() as u64).to_le_bytes());
+            hasher.update(id.as_bytes());
+            let d = index.domain_root_digest(&key(id)).ok_or_else(invalid)?;
+            hasher.update(d);
+            if let Some(cards) = index.card_tag_links(id) {
+                hasher.update((cards.len() as u64).to_le_bytes());
+                for (card_root, ops) in cards {
+                    hasher.update((card_root.len() as u64).to_le_bytes());
+                    hasher.update(card_root.as_bytes());
+                    hasher.update((ops.len() as u64).to_le_bytes());
+                    for (op_id, op_hash) in ops {
+                        hasher.update((op_id.len() as u64).to_le_bytes());
+                        hasher.update(op_id.as_bytes());
+                        hasher.update(op_hash);
+                    }
+                }
+            } else {
+                hasher.update(0u64.to_le_bytes());
+            }
+        }
+        hasher.update(unknown_digest);
+        hasher.update(all_tags_digest);
+        let state_digest: [u8; 32] = hasher.finalize().into();
+        let version = state_version(&("tag.v1", space, tag), &state_digest)?;
         let snapshot = TagSnapshot {
             space: space.into(),
             tag: tag.clone(),
@@ -192,7 +184,7 @@ pub(crate) fn snapshots(
             result.insert(id.clone(), snapshot.clone());
         }
     }
-    let blocked: std::collections::BTreeSet<_> = result
+    let blocked: BTreeSet<_> = result
         .values()
         .filter(|t| t.state == TagState::Conflicted)
         .flat_map(|t| t.name_group.iter().cloned())
@@ -207,8 +199,8 @@ pub(crate) fn snapshots(
 
 impl TagStore for WriteContext<'_> {
     fn resolve_tag_deletion(&mut self, space: &str, tag: &str, keep: bool) -> CommandResult<()> {
-        let graph = self.read().document(space)?;
-        let objects = convergence::aliases(graph, tag)?
+        let (graph, index) = self.read().space(space)?;
+        let objects = convergence::aliases(graph, index, tag)?
             .iter()
             .map(|id| object(graph, id))
             .collect::<StorageResult<Vec<_>>>()?;
@@ -222,8 +214,8 @@ impl TagStore for WriteContext<'_> {
     }
     fn tag_name_group(&mut self, space: &str, tag: &str) -> CommandResult<Vec<TagSnapshot>> {
         let snapshot = self.tag_snapshot(space, tag)?;
-        let graph = self.read().document(space)?;
-        let groups = convergence::groups(graph)?;
+        let (graph, index) = self.read().space(space)?;
+        let groups = convergence::groups(graph, index)?;
         if snapshot.name_group.is_empty()
             || groups
                 .iter()
@@ -233,7 +225,7 @@ impl TagStore for WriteContext<'_> {
                 code: ErrorCode::Conflict,
             });
         }
-        let snapshots = snapshots(graph, space, &domain_projections(graph)?)?;
+        let snapshots = snapshots(graph, index, space)?;
         Ok(snapshot
             .name_group
             .iter()
@@ -245,11 +237,11 @@ impl TagStore for WriteContext<'_> {
         space: &str,
         names: &[zedone_core::tag_names::TagNameChoice],
     ) -> CommandResult<()> {
-        let graph = self.read().document(space)?;
+        let (graph, index) = self.read().space(space)?;
         let objects = names
             .iter()
             .map(|n| {
-                convergence::aliases(graph, &n.tag)?
+                convergence::aliases(graph, index, &n.tag)?
                     .iter()
                     .map(|id| object(graph, id))
                     .collect::<StorageResult<Vec<_>>>()
@@ -271,14 +263,17 @@ impl TagStore for WriteContext<'_> {
         card: &str,
     ) -> CommandResult<Vec<zedone_core::tag_assignments::TagAssignment>> {
         self.card_snapshot(space, card)?;
-        let graph = self.read().document(space)?;
-        let tags = snapshots(graph, space, &domain_projections(graph)?)?;
-        Ok(
-            convergence::merged_assignments(graph, &crate::cards::object(graph, card)?, &tags)?
-                .into_iter()
-                .map(|(tag, values)| zedone_core::tag_assignments::TagAssignment { tag, values })
-                .collect(),
-        )
+        let (graph, index) = self.read().space(space)?;
+        let tags = snapshots(graph, index, space)?;
+        Ok(convergence::merged_assignments(
+            graph,
+            index,
+            &crate::cards::object(graph, card)?,
+            &tags,
+        )?
+        .into_iter()
+        .map(|(tag, values)| zedone_core::tag_assignments::TagAssignment { tag, values })
+        .collect())
     }
     fn create_tag(&mut self, p: &CreateTag) -> CommandResult<TagSnapshot> {
         let result = (|| -> StorageResult<_> {
@@ -305,25 +300,25 @@ impl TagStore for WriteContext<'_> {
         Ok(self.checked(result)?)
     }
     fn tag_snapshot(&mut self, space: &str, tag: &str) -> CommandResult<TagSnapshot> {
-        self.space_snapshot(space)?;
-        let graph = self.read().document(space)?;
+        self.space_state(space)?;
+        let (graph, index) = self.read().space(space)?;
         object(graph, tag)?;
-        Ok(snapshots(graph, space, &domain_projections(graph)?)?
+        Ok(snapshots(graph, index, space)?
             .remove(tag)
             .ok_or_else(invalid)?)
     }
     fn tags(&mut self, space: &str) -> CommandResult<Vec<TagSnapshot>> {
-        self.space_snapshot(space)?;
-        let graph = self.read().document(space)?;
-        Ok(snapshots(graph, space, &domain_projections(graph)?)?
+        self.space_state(space)?;
+        let (graph, index) = self.read().space(space)?;
+        Ok(snapshots(graph, index, space)?
             .into_iter()
             .filter(|(id, tag)| *id == tag.tag)
             .map(|(_, tag)| tag)
             .collect())
     }
     fn rename_tag(&mut self, space: &str, tag: &str, name: &str) -> CommandResult<()> {
-        let graph = self.read().document(space)?;
-        let objects = convergence::aliases(graph, tag)?
+        let (graph, index) = self.read().space(space)?;
+        let objects = convergence::aliases(graph, index, tag)?
             .iter()
             .map(|id| object(graph, id))
             .collect::<StorageResult<Vec<_>>>()?;
@@ -336,15 +331,34 @@ impl TagStore for WriteContext<'_> {
     }
     fn delete_tag(&mut self, space: &str, tag: &str) -> CommandResult<()> {
         let result = (|| -> StorageResult<_> {
-            let graph = self.read().document(space)?;
-            let aliases = convergence::aliases(graph, tag)?;
+            let (graph, index) = self.read().space(space)?;
+            let aliases = convergence::aliases(graph, index, tag)?;
             let objects = aliases
                 .iter()
                 .map(|id| object(graph, id))
                 .collect::<StorageResult<Vec<_>>>()?;
+            let mut candidate_cards = BTreeSet::new();
+            if !index.has_unknown_roots() {
+                for alias in &aliases {
+                    if let Some(cards) = index.card_tag_links(alias) {
+                        for root in cards.keys() {
+                            candidate_cards.insert(root.clone());
+                        }
+                    }
+                }
+            } else {
+                for root in graph.keys(ROOT) {
+                    if root.starts_with("card:") {
+                        candidate_cards.insert(root);
+                    }
+                }
+            }
             let mut maps = Vec::new();
-            for root in graph.keys(ROOT) {
+            for root in candidate_cards {
                 if let Some(card) = root.strip_prefix("card:") {
+                    if graph.get_all(ROOT, &root)?.is_empty() {
+                        continue;
+                    }
                     let card = crate::cards::object(graph, card)?;
                     let (map, assignments) = assignments(graph, &card)?;
                     if aliases
@@ -370,10 +384,10 @@ impl TagStore for WriteContext<'_> {
         Ok(self.checked(result)?)
     }
     fn set_card_tag(&mut self, p: &SetCardTag) -> CommandResult<()> {
-        let graph = self.read().document(&p.space)?;
+        let (graph, index) = self.read().space(&p.space)?;
         let card = crate::cards::object(graph, &p.card)?;
         let map = assignments(graph, &card)?.0;
-        let aliases = convergence::aliases(graph, &p.tag)?;
+        let aliases = convergence::aliases(graph, index, &p.tag)?;
         Ok(self.edit(&p.space, |doc| {
             for alias in aliases {
                 doc.delete(&map, alias.as_str())?;

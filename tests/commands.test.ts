@@ -63,13 +63,16 @@ test("a slow staged import can confirm on its first attempt", async () => {
   }
 });
 
-test("space restoration waits for the extended reply before retrying", async () => {
+test.each([
+  ["space.trash", "trashed"],
+  ["space.restore", "active"],
+] as const)("%s waits for the extended reply before retrying", async (operation, state) => {
   const { store } = fixture();
   const space = newSpaceId();
-  const id = await prepare("2".repeat(32), "space.restore", { space, expected: Array(32).fill(1) }, store);
+  const id = await prepare("2".repeat(32), operation, { space, expected: Array(32).fill(1) }, store);
   const response: Response = {
     status: "ok", replayed: false,
-    result: { space, names: ["Board"], state: "active", deletion_groups: [], empty: true, version: Array(32).fill(2) },
+    result: { space, names: ["Board"], state, deletion_groups: [], empty: true, version: Array(32).fill(2) },
   };
   const timeout = spyOn(globalThis, "setTimeout");
   try {

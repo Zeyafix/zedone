@@ -84,25 +84,16 @@ async fn tls_command_with_delayed_reply(
 }
 
 #[tokio::test]
-async fn space_restore_confirms_after_standard_tls_deadline_and_replays_after_restart() {
+async fn space_trash_and_restore_confirm_after_standard_tls_deadline_and_replay_after_restart() {
     let (dir, storage, service, admin) = super::cards::setup_cards().await;
     let secret = key(&admin);
     let created = post(&service, "card.create", &super::cards::creation(), &secret).await;
     assert_eq!(created["status"], "ok");
     let before = call(&service, &secret, 2, "space.read", json!({"space": sid(1)})).await;
-    let trashed = call(
-        &service,
-        &secret,
+    let trash = request(
         3,
         "space.trash",
         json!({"space": sid(1), "expected": before["result"]["version"]}),
-    )
-    .await;
-    assert_eq!(trashed["result"]["state"], "trashed");
-    let restore = request(
-        4,
-        "space.restore",
-        json!({"space": sid(1), "expected": trashed["result"]["version"]}),
     );
     let reader = Arc::new(PendingAccess::generate().unwrap());
     let (a, r) = (admin.clone(), reader.clone());
@@ -118,10 +109,37 @@ async fn space_restore_confirms_after_standard_tls_deadline_and_replays_after_re
         })
         .await
         .unwrap();
+    let denied = post(&service, "space.trash", &trash, &key(&reader)).await;
+    assert_eq!(denied["error"]["code"], "access_denied");
+    assert_eq!(
+        call(&service, &secret, 4, "space.read", json!({"space": sid(1)})).await["result"],
+        before["result"],
+    );
+
+    let trashed = serde_json::to_value(
+        tls_command_with_delayed_reply(&service, &admin, "space.trash", &trash)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(trashed["status"], "ok");
+    assert_eq!(trashed["replayed"], false);
+    assert_eq!(trashed["result"]["space"], sid(1));
+    assert_eq!(trashed["result"]["state"], "trashed");
+    assert_eq!(
+        trashed["result"]["contents"]["cards"][0]["state"],
+        "trashed"
+    );
+
+    let restore = request(
+        5,
+        "space.restore",
+        json!({"space": sid(1), "expected": trashed["result"]["version"]}),
+    );
     let denied = post(&service, "space.restore", &restore, &key(&reader)).await;
     assert_eq!(denied["error"]["code"], "access_denied");
     assert_eq!(
-        call(&service, &secret, 5, "space.read", json!({"space": sid(1)})).await["result"],
+        call(&service, &secret, 6, "space.read", json!({"space": sid(1)})).await["result"],
         trashed["result"],
     );
 
@@ -138,7 +156,7 @@ async fn space_restore_confirms_after_standard_tls_deadline_and_replays_after_re
     let card = call(
         &service,
         &secret,
-        6,
+        7,
         "card.read",
         json!({"space": sid(1), "card": sid(3)}),
     )
@@ -148,9 +166,17 @@ async fn space_restore_confirms_after_standard_tls_deadline_and_replays_after_re
     }
 
     storage.shutdown().await.unwrap();
+    let replay = cli(&dir, &secret, "space.trash", &trash);
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["result"], trashed["result"]);
     let replay = cli(&dir, &secret, "space.restore", &restore);
     assert_eq!(replay["replayed"], true);
     assert_eq!(replay["result"], restored["result"]);
+    let read = request(8, "space.read", json!({"space": sid(1)}));
+    assert_eq!(
+        cli(&dir, &secret, "space.read", &read)["result"],
+        restored["result"]
+    );
 }
 
 #[tokio::test]

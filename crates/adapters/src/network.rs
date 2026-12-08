@@ -4,14 +4,35 @@ use crate::{
 };
 use axum::{Router, body::Bytes};
 use http_body_util::{BodyExt, Full, Limited};
+use hyper::{
+    body::Incoming,
+    service::{Service as _, service_fn},
+};
 use hyper_util::{rt::TokioIo, service::TowerToHyperService};
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::oneshot,
+    sync::{Notify, oneshot},
     task::{JoinHandle, JoinSet},
+    time::{Instant, timeout, timeout_at},
 };
-use zedone_core::{error::ErrorCode, wire::CommandResponse};
+use tokio_rustls::TlsAcceptor;
+use zedone_core::{
+    command::Command, error::ErrorCode, snapshots::ImportSpace, wire::CommandResponse,
+};
+
+const CONNECTION_TIMEOUT: Duration = Duration::from_secs(15);
+const COMMAND_RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
+const IMPORT_RESPONSE_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Default)]
+pub(crate) struct ImportBodyReceived(Arc<Notify>);
+
+impl ImportBodyReceived {
+    pub(crate) fn notify(&self) {
+        self.0.notify_one();
+    }
+}
 
 pub async fn connect(address: SocketAddr) -> Result<TcpStream, ErrorCode> {
     tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(address))
@@ -98,7 +119,8 @@ pub async fn command(
     key: &[u8],
     body: &[u8],
 ) -> Result<CommandResponse<serde_json::Value>, ErrorCode> {
-    if body.len() > crate::request_limit(path.strip_prefix("/v1/commands/").unwrap_or(""))
+    let operation = path.strip_prefix("/v1/commands/").unwrap_or("");
+    if body.len() > crate::request_limit(operation)
         || !path.starts_with("/v1/")
         || path.contains(['\r', '\n', '?', '#'])
     {
@@ -125,7 +147,12 @@ pub async fn command(
         .header("connection", "close")
         .body(Full::new(Bytes::copy_from_slice(body)))
         .map_err(|_| ErrorCode::InvalidRequest)?;
-    tokio::time::timeout(Duration::from_secs(10), async {
+    let response_timeout = if operation == ImportSpace::NAME {
+        IMPORT_RESPONSE_TIMEOUT
+    } else {
+        COMMAND_RESPONSE_TIMEOUT
+    };
+    timeout(response_timeout, async {
         let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
             .await
             .map_err(|_| ErrorCode::OutcomeUnknown)?;
@@ -137,14 +164,11 @@ pub async fn command(
             if response.status() != hyper::StatusCode::OK {
                 return Err(ErrorCode::OutcomeUnknown);
             }
-            let bytes = Limited::new(
-                response.into_body(),
-                crate::response_limit(path.strip_prefix("/v1/commands/").unwrap_or("")),
-            )
-            .collect()
-            .await
-            .map_err(|_| ErrorCode::OutcomeUnknown)?
-            .to_bytes();
+            let bytes = Limited::new(response.into_body(), crate::response_limit(operation))
+                .collect()
+                .await
+                .map_err(|_| ErrorCode::OutcomeUnknown)?
+                .to_bytes();
             serde_json::from_slice(&bytes).map_err(|_| ErrorCode::OutcomeUnknown)
         };
         let (result, _) = tokio::join!(send, connection);
@@ -180,15 +204,7 @@ impl SecureListener {
                     accepted = listener.accept() => {
                         let Ok((stream, _)) = accepted else { break };
                         if tasks.len() >= 8 { continue; }
-                        let acceptor = acceptor.clone();
-                        let router = router.clone();
-                        tasks.spawn(async move {
-                            let _ = tokio::time::timeout(Duration::from_secs(15), async {
-                                let Ok(tls) = channel::accept(&acceptor, stream).await else { return };
-                                let _ = hyper::server::conn::http1::Builder::new().keep_alive(false).max_buf_size(8192)
-                                    .serve_connection(TokioIo::new(tls), TowerToHyperService::new(router)).await;
-                            }).await;
-                        });
+                        tasks.spawn(serve_connection(stream, acceptor.clone(), router.clone()));
                     }
                 }
             }
@@ -209,10 +225,39 @@ impl SecureListener {
         }
     }
 }
+
 impl Drop for SecureListener {
     fn drop(&mut self) {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
+    }
+}
+
+async fn serve_connection(stream: TcpStream, acceptor: TlsAcceptor, router: Router) {
+    let deadline = Instant::now() + CONNECTION_TIMEOUT;
+    let Ok(Ok(tls)) = timeout_at(deadline, channel::accept(&acceptor, stream)).await else {
+        return;
+    };
+    let import_body = ImportBodyReceived::default();
+    let router = TowerToHyperService::new(router);
+    let service = service_fn(|mut request: hyper::Request<Incoming>| {
+        request.extensions_mut().insert(import_body.clone());
+        router.call(request)
+    });
+    let connection = hyper::server::conn::http1::Builder::new()
+        .keep_alive(false)
+        .max_buf_size(8192)
+        .serve_connection(TokioIo::new(tls), service);
+    tokio::pin!(connection);
+    let import_received = timeout_at(deadline, async {
+        tokio::select! {
+            _ = import_body.0.notified() => true,
+            _ = &mut connection => false,
+        }
+    })
+    .await;
+    if matches!(import_received, Ok(true)) {
+        let _ = timeout(IMPORT_RESPONSE_TIMEOUT, connection).await;
     }
 }

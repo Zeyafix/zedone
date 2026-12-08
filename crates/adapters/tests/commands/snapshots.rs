@@ -539,22 +539,46 @@ async fn staged_upload_and_summary_list_work_across_http_ipc_cli_and_tls() {
         .await
         .unwrap();
     let pin = identity.fingerprint();
-    let listener = network::SecureListener::start(
-        "127.0.0.1:0".parse().unwrap(),
-        Arc::new(identity),
-        http::router(service.clone()),
-    )
-    .await
-    .unwrap();
-    let replayed = network::command(
-        listener.address,
-        pin,
-        "/v1/commands/space.import",
-        admin.credential().0,
-        import_body.as_bytes(),
-    )
-    .await
-    .unwrap();
+    let dispatch_finished = Arc::new(tokio::sync::Notify::new());
+    let release_response = Arc::new(tokio::sync::Notify::new());
+    let router = http::router(service.clone()).layer(axum::middleware::from_fn({
+        let dispatch_finished = dispatch_finished.clone();
+        let release_response = release_response.clone();
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let dispatch_finished = dispatch_finished.clone();
+            let release_response = release_response.clone();
+            async move {
+                let response = next.run(request).await;
+                dispatch_finished.notify_one();
+                release_response.notified().await;
+                response
+            }
+        }
+    }));
+    let listener =
+        network::SecureListener::start("127.0.0.1:0".parse().unwrap(), Arc::new(identity), router)
+            .await
+            .unwrap();
+    let credential = admin.credential();
+    let (replayed, ()) = tokio::join!(
+        network::command(
+            listener.address,
+            pin,
+            "/v1/commands/space.import",
+            credential.0,
+            import_body.as_bytes(),
+        ),
+        async {
+            tokio::time::timeout(Duration::from_secs(10), dispatch_finished.notified())
+                .await
+                .unwrap();
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(16)).await;
+            tokio::time::resume();
+            release_response.notify_one();
+        },
+    );
+    let replayed = replayed.unwrap();
     assert_eq!(
         serde_json::to_value(replayed).unwrap(),
         json!({"status": "ok", "replayed": true, "result": imported["result"]})

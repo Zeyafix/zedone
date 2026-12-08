@@ -1,13 +1,15 @@
 use axum::{
     Json, Router,
-    body::{Body, to_bytes},
+    body::to_bytes,
     extract::{Path, Request, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::post,
 };
 use zedone_core::{
+    command::Command,
     error::{CommandError, ErrorCode},
+    snapshots::ImportSpace,
     wire::CommandResponse,
 };
 
@@ -59,11 +61,12 @@ async fn dispatch(
     let Ok(Path(operation)) = operation else {
         return failure(ErrorCode::InvalidRequest);
     };
-    let (parts, body) = request.into_parts();
-    command(service, parts.headers, body, &operation).await
+    command(service, request, &operation).await
 }
 
-async fn command(state: HttpState, headers: HeaderMap, body: Body, operation: &str) -> Response {
+async fn command(state: HttpState, request: Request, operation: &str) -> Response {
+    let (parts, body) = request.into_parts();
+    let headers = parts.headers;
     let origins = headers.get_all("origin").iter().collect::<Vec<_>>();
     if (!origins.is_empty()
         && (origins.len() != 1 || origins[0].to_str().ok() != state.browser_origin.as_deref()))
@@ -91,6 +94,11 @@ async fn command(state: HttpState, headers: HeaderMap, body: Body, operation: &s
     let Ok(body) = to_bytes(body, crate::request_limit(operation)).await else {
         return failure(ErrorCode::InvalidRequest);
     };
+    if operation == ImportSpace::NAME
+        && let Some(received) = parts.extensions.get::<crate::network::ImportBodyReceived>()
+    {
+        received.notify();
+    }
     if let Some(maintenance) = state.maintenance {
         if matches!(
             operation,

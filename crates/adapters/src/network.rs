@@ -21,7 +21,7 @@ use zedone_core::{
     command::Command,
     error::ErrorCode,
     snapshots::ImportSpace,
-    spaces::{ListSpaces, RestoreSpace},
+    spaces::{ListSpaces, RestoreSpace, TrashSpace},
     wire::CommandResponse,
 };
 
@@ -32,7 +32,7 @@ const EXTENDED_RESPONSE_TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) fn has_extended_response_timeout(operation: &str) -> bool {
     matches!(
         operation,
-        ImportSpace::NAME | ListSpaces::NAME | RestoreSpace::NAME
+        ImportSpace::NAME | ListSpaces::NAME | RestoreSpace::NAME | TrashSpace::NAME
     )
 }
 

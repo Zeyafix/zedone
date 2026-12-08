@@ -5,7 +5,7 @@ export type { Operation, Response } from "../api/validate-response.js";
 type Schemas = components["schemas"];
 
 export function commandResponseTimeout(operation: Operation): number {
-  return operation === "space.import" || operation === "space.list" ? 60_000 : 10_000;
+  return operation === "space.import" || operation === "space.list" || operation === "space.restore" ? 60_000 : 10_000;
 }
 
 export interface Intention { readonly subject: string; readonly operation: Operation; readonly body: string }

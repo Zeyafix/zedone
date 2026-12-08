@@ -63,6 +63,24 @@ test("a slow staged import can confirm on its first attempt", async () => {
   }
 });
 
+test("space restoration waits for the extended reply before retrying", async () => {
+  const { store } = fixture();
+  const space = newSpaceId();
+  const id = await prepare("2".repeat(32), "space.restore", { space, expected: Array(32).fill(1) }, store);
+  const response: Response = {
+    status: "ok", replayed: false,
+    result: { space, names: ["Board"], state: "active", deletion_groups: [], empty: true, version: Array(32).fill(2) },
+  };
+  const timeout = spyOn(globalThis, "setTimeout");
+  try {
+    expect(await new CommandClient(store, async () => response).deliver(id)).toEqual({ status: "completed", response });
+    expect(timeout.mock.calls.map(([, delay]) => delay)).toEqual([60_000]);
+    expect(await store.load(id)).toBeUndefined();
+  } finally {
+    timeout.mockRestore();
+  }
+});
+
 test("invitation codes stay outside intentions and snapshots with operation-specific validation", async () => {
   expect(Array.from(createHash("sha256").update("zedone/invitation-code/v1\0").update(Buffer.alloc(32,0x11)).digest())).toEqual([160,43,110,0,83,115,85,137,83,155,78,186,49,97,211,197,156,4,80,67,192,21,58,56,239,144,188,212,105,92,114,175]);
   const {invitation, code, verifier}=await newInvitation();

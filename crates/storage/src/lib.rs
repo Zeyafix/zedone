@@ -1,5 +1,6 @@
 pub mod access;
 pub mod access_session;
+pub(crate) mod archive_stage;
 pub mod backup_catalog;
 pub mod backup_io;
 mod card_history;
@@ -166,6 +167,7 @@ impl Storage {
                         connection.path().ok_or(StorageError::Unavailable)?,
                     ))?;
                     document::install_cache_triggers(&connection)?;
+                    let _ = archive_stage::cleanup_on_startup(&connection);
                     Ok(connection)
                 })();
                 let mut connection = match initialized {
@@ -297,8 +299,12 @@ impl Storage {
                 cache.clear();
                 return Err(StorageError::OutcomeUnknown);
             }
+            let cleanup_uploads = flushed.cleanup_uploads;
             cache.commit_flushed(connection, flushed, gen_before, gen_after);
             checkpoint(Stage::AfterCommit).map_err(|_| StorageError::OutcomeUnknown)?;
+            if cleanup_uploads {
+                let _ = archive_stage::cleanup_consumed(connection);
+            }
             Ok(result)
         })
         .await
@@ -333,11 +339,25 @@ impl Storage {
                 cache.clear();
                 return Err(StorageError::OutcomeUnknown);
             }
+            let cleanup_uploads = flushed.cleanup_uploads;
             cache.commit_flushed(connection, flushed, gen_before, gen_after);
             checkpoint(Stage::AfterCommit).map_err(|_| StorageError::OutcomeUnknown)?;
+            if cleanup_uploads {
+                let _ = archive_stage::cleanup_consumed(connection);
+            }
             Ok(result)
         })
         .await
+    }
+
+    pub async fn cleanup_consumed_uploads(&self) -> StorageResult<()> {
+        self.transact(|ctx| archive_stage::cleanup_consumed(ctx.connection()))
+            .await
+    }
+
+    pub async fn cleanup_incomplete_uploads(&self) -> StorageResult<()> {
+        self.transact(|ctx| archive_stage::cleanup_incomplete(ctx.connection()))
+            .await
     }
 
     pub async fn shutdown(self) -> StorageResult<()> {

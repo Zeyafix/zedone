@@ -99,12 +99,12 @@ async fn command(state: HttpState, headers: HeaderMap, body: Body, operation: &s
             return respond(maintenance.dispatch(operation, &body, key).await);
         }
         if let Some(service) = maintenance.service() {
-            return respond(service.dispatch(operation, &body, key).await);
+            return respond_json(service.dispatch_json(operation, &body, key).await);
         }
         return failure(ErrorCode::Unavailable);
     }
     match state.service {
-        Some(service) => respond(service.dispatch(operation, &body, key).await),
+        Some(service) => respond_json(service.dispatch_json(operation, &body, key).await),
         None => failure(ErrorCode::Unavailable),
     }
 }
@@ -120,6 +120,18 @@ fn respond(response: CommandResponse<serde_json::Value>) -> Response {
             ("x-content-type-options", "nosniff"),
         ],
         Json(response),
+    )
+        .into_response()
+}
+fn respond_json(body: String) -> Response {
+    (
+        StatusCode::OK,
+        [
+            ("content-type", "application/json"),
+            ("cache-control", "no-store"),
+            ("x-content-type-options", "nosniff"),
+        ],
+        body,
     )
         .into_response()
 }

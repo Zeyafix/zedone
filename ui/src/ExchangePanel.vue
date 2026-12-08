@@ -27,7 +27,7 @@ async function inspect(){
 }
 async function refresh(){await work(async()=>{
   await loadPending();
-  const [local,requests,saved]=await Promise.all([read("space.list",{include_trashed:false}),read("pairing.list",{after:null}),deviceCall<SessionStatus>("session.status")]);
+  const [local,requests,saved]=await Promise.all([read("space.list",{include_trashed:false,include_contents:false}),read("pairing.list",{after:null}),deviceCall<SessionStatus>("session.status")]);
   if(!alive)return;spaces.value=local.spaces;pairings.value=requests.entries;peerNext.value=requests.next??null;session.value=saved;
   if(!pairing.value)pairing.value=peers.value[0]?.id??"";
   if(!space.value)space.value=local.spaces[0]?.space??"";

@@ -180,6 +180,74 @@
         ]
       }
     },
+    "/v1/commands/archive.upload.abort": {
+      "post": {
+        "tags": [
+          "snapshots"
+        ],
+        "operationId": "archive_upload_abort",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandRequest_AbortArchiveUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse_AbortedArchiveUpload"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access_key": []
+          }
+        ]
+      }
+    },
+    "/v1/commands/archive.upload.write": {
+      "post": {
+        "tags": [
+          "snapshots"
+        ],
+        "operationId": "archive_upload_write",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandRequest_WriteArchiveUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse_ArchiveUploadStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access_key": []
+          }
+        ]
+      }
+    },
     "/v1/commands/backups.catalog": {
       "post": {
         "tags": [
@@ -3311,6 +3379,34 @@
   },
   "components": {
     "schemas": {
+      "AbortArchiveUpload": {
+        "type": "object",
+        "required": [
+          "upload"
+        ],
+        "properties": {
+          "upload": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AbortedArchiveUpload": {
+        "type": "object",
+        "required": [
+          "upload",
+          "deleted"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "upload": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "AccessList": {
         "type": "object",
         "required": [
@@ -3428,6 +3524,34 @@
         "properties": {
           "kind": {
             "$ref": "#/components/schemas/AdministrationKind"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ArchiveUploadStatus": {
+        "type": "object",
+        "required": [
+          "upload",
+          "bytes",
+          "finalized"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "finalized": {
+            "type": "boolean"
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "upload": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -4353,6 +4477,43 @@
           },
           "status": {
             "$ref": "#/components/schemas/ErrorStatus"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CommandRequest_AbortArchiveUpload": {
+        "type": "object",
+        "description": "Preserve this entire request, including the ID, for every delivery of an\nintention. New intentions require new client-generated cryptographic IDs.\nConcrete command types define all targets, parameters and original versions.\nThe Value specialization in OpenAPI describes only this envelope, not an\nimplemented operation or a substitute for concrete command validation.",
+        "required": [
+          "id",
+          "operation",
+          "parameters"
+        ],
+        "properties": {
+          "id": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "maxItems": 16,
+            "minItems": 16
+          },
+          "operation": {
+            "type": "string"
+          },
+          "parameters": {
+            "type": "object",
+            "required": [
+              "upload"
+            ],
+            "properties": {
+              "upload": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
@@ -5528,13 +5689,20 @@
           },
           "parameters": {
             "type": "object",
-            "required": [
-              "archive"
-            ],
             "properties": {
               "archive": {
                 "type": "string",
                 "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
+              },
+              "upload": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/StagedArchive"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "additionalProperties": false
@@ -6347,6 +6515,12 @@
               "include_trashed"
             ],
             "properties": {
+              "include_contents": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
               "include_trashed": {
                 "type": "boolean"
               }
@@ -9199,6 +9373,69 @@
         },
         "additionalProperties": false
       },
+      "CommandRequest_WriteArchiveUpload": {
+        "type": "object",
+        "description": "Preserve this entire request, including the ID, for every delivery of an\nintention. New intentions require new client-generated cryptographic IDs.\nConcrete command types define all targets, parameters and original versions.\nThe Value specialization in OpenAPI describes only this envelope, not an\nimplemented operation or a substitute for concrete command validation.",
+        "required": [
+          "id",
+          "operation",
+          "parameters"
+        ],
+        "properties": {
+          "id": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "maxItems": 16,
+            "minItems": 16
+          },
+          "operation": {
+            "type": "string"
+          },
+          "parameters": {
+            "type": "object",
+            "required": [
+              "upload",
+              "offset",
+              "chunk",
+              "final"
+            ],
+            "properties": {
+              "chunk": {
+                "type": "string",
+                "maxLength": 2097152
+              },
+              "final": {
+                "type": "boolean"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "upload": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "CommandResponse_AbortedArchiveUpload": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/CommandSuccess_AbortedArchiveUpload"
+          },
+          {
+            "$ref": "#/components/schemas/CommandFailure"
+          }
+        ],
+        "description": "Transport JSON is explicitly tagged, never Rust Result's Ok/Err encoding.\nA success confirms the original completion, not the current object state.\nConstruct success only AFTER the storage transaction commits. Cancellation,\na lost response or uncertain commit must never be converted to success."
+      },
       "CommandResponse_AccessList": {
         "oneOf": [
           {
@@ -9214,6 +9451,17 @@
         "oneOf": [
           {
             "$ref": "#/components/schemas/CommandSuccess_AccessSnapshot"
+          },
+          {
+            "$ref": "#/components/schemas/CommandFailure"
+          }
+        ],
+        "description": "Transport JSON is explicitly tagged, never Rust Result's Ok/Err encoding.\nA success confirms the original completion, not the current object state.\nConstruct success only AFTER the storage transaction commits. Cancellation,\na lost response or uncertain commit must never be converted to success."
+      },
+      "CommandResponse_ArchiveUploadStatus": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/CommandSuccess_ArchiveUploadStatus"
           },
           {
             "$ref": "#/components/schemas/CommandFailure"
@@ -9628,6 +9876,39 @@
         ],
         "description": "Transport JSON is explicitly tagged, never Rust Result's Ok/Err encoding.\nA success confirms the original completion, not the current object state.\nConstruct success only AFTER the storage transaction commits. Cancellation,\na lost response or uncertain commit must never be converted to success."
       },
+      "CommandSuccess_AbortedArchiveUpload": {
+        "type": "object",
+        "required": [
+          "status",
+          "result",
+          "replayed"
+        ],
+        "properties": {
+          "replayed": {
+            "type": "boolean"
+          },
+          "result": {
+            "type": "object",
+            "required": [
+              "upload",
+              "deleted"
+            ],
+            "properties": {
+              "deleted": {
+                "type": "boolean"
+              },
+              "upload": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "status": {
+            "$ref": "#/components/schemas/SuccessStatus"
+          }
+        },
+        "additionalProperties": false
+      },
       "CommandSuccess_AccessList": {
         "type": "object",
         "required": [
@@ -9707,6 +9988,51 @@
               },
               "version": {
                 "$ref": "#/components/schemas/StateVersion"
+              }
+            },
+            "additionalProperties": false
+          },
+          "status": {
+            "$ref": "#/components/schemas/SuccessStatus"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CommandSuccess_ArchiveUploadStatus": {
+        "type": "object",
+        "required": [
+          "status",
+          "result",
+          "replayed"
+        ],
+        "properties": {
+          "replayed": {
+            "type": "boolean"
+          },
+          "result": {
+            "type": "object",
+            "required": [
+              "upload",
+              "bytes",
+              "finalized"
+            ],
+            "properties": {
+              "bytes": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "finalized": {
+                "type": "boolean"
+              },
+              "sha256": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "upload": {
+                "type": "string"
               }
             },
             "additionalProperties": false
@@ -11985,13 +12311,20 @@
       },
       "ImportSpace": {
         "type": "object",
-        "required": [
-          "archive"
-        ],
         "properties": {
           "archive": {
             "type": "string",
             "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
+          },
+          "upload": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StagedArchive"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -12394,6 +12727,12 @@
           "include_trashed"
         ],
         "properties": {
+          "include_contents": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "include_trashed": {
             "type": "boolean"
           }
@@ -14476,6 +14815,28 @@
         },
         "additionalProperties": false
       },
+      "StagedArchive": {
+        "type": "object",
+        "required": [
+          "upload",
+          "bytes",
+          "sha256"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "upload": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "StateVersion": {
         "type": "array",
         "items": {
@@ -15109,6 +15470,33 @@
           },
           "version": {
             "$ref": "#/components/schemas/StateVersion"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WriteArchiveUpload": {
+        "type": "object",
+        "required": [
+          "upload",
+          "offset",
+          "chunk",
+          "final"
+        ],
+        "properties": {
+          "chunk": {
+            "type": "string",
+            "maxLength": 2097152
+          },
+          "final": {
+            "type": "boolean"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "upload": {
+            "type": "string"
           }
         },
         "additionalProperties": false

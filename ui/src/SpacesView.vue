@@ -209,7 +209,7 @@ async function refreshWith(seeded: Space[] | undefined) {
   try {
     const spaceId = selected.value;
     if (!spaceId) {
-      const listSpaces = seeded ?? (await read("space.list", { include_trashed: true })).spaces;
+      const listSpaces = seeded ?? (await read("space.list", { include_trashed: true, include_contents: false })).spaces;
       if (current !== generation) return;
       spaces.value = listSpaces;
       space.value = undefined;

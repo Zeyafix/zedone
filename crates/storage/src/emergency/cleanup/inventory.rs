@@ -160,6 +160,17 @@ pub(super) fn prepare(e: &Emergency, state: &State, work: &mut Work) -> StorageR
             .collect::<Vec<_>>();
         files.extend(["local-session.json".into(), "host-namespace-v1".into()]);
         add_files(work, root, files, "working_data", false)?;
+        if let Some((uploads_dir, upload_files)) =
+            crate::archive_stage::cleanup_inventory(&e.source)?
+        {
+            add_files(work, &uploads_dir, upload_files, "working_data", true)?;
+            if let Some(dir_name) = uploads_dir.file_name().and_then(|s| s.to_str()) {
+                work.directories.push(Directory {
+                    root: text(root)?,
+                    relative: vec![dir_name.to_owned()],
+                });
+            }
+        }
         let namespace = root.join("host-namespace-v1");
         work.namespace = if backup_io::exists(&namespace)? {
             Some(

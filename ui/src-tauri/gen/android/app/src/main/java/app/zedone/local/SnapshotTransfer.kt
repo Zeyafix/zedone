@@ -10,7 +10,7 @@ internal class SnapshotTransfer(
   private val input: InputStream? = null,
   private val output: OutputStream? = null,
 ) {
-  companion object { const val CHUNK_BYTES = 64 * 1024 }
+  companion object { const val CHUNK_BYTES = 256 * 1024 }
   var offset = 0
     private set
   private var ended = false

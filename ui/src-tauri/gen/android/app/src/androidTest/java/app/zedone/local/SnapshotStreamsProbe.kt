@@ -18,7 +18,7 @@ fun verifySnapshotStreams(instrumentation: Instrumentation) {
     }
     val limit = 128 * 1024 * 1024
     var peak = 0L
-    for (size in listOf(1, 65536, 65537, 18 * 1024 * 1024, limit)) {
+    for (size in listOf(1, SnapshotTransfer.CHUNK_BYTES, SnapshotTransfer.CHUNK_BYTES + 1, 18 * 1024 * 1024, limit)) {
       var read = 0
       var inputClosed = false
       var outputClosed = false
@@ -67,7 +67,7 @@ fun verifySnapshotStreams(instrumentation: Instrumentation) {
     check(reader.read(0).archive == "007fff"); reader.close(false)
     fails { reader.read(3) }
     val writer = SnapshotTransfer(2, output = java.io.ByteArrayOutputStream())
-    for (hex in listOf("", "0", "FF", "zz", "000000", "00".repeat(65537))) fails { writer.write(0, hex) }
+    for (hex in listOf("", "0", "FF", "zz", "000000", "00".repeat(SnapshotTransfer.CHUNK_BYTES + 1))) fails { writer.write(0, hex) }
     fails { writer.write(1, "00") }
     check(writer.write(0, "00ff") == 2)
     fails { writer.write(0, "00") }; fails { writer.write(2, "00") }

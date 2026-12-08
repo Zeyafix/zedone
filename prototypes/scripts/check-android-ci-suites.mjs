@@ -72,7 +72,7 @@ assert.deepEqual(jobs.strategy.matrix.suite.filter(suite => suite.startsWith("pa
 assert.equal(jobs.strategy["fail-fast"], false);
 for (const suite of suites) {
   const budget = runInNewContext(jobs["timeout-minutes"].replace(/^\$\{\{\s*|\s*\}\}$/g, ""), { matrix: { suite } });
-  assert.equal(budget, suite === "product-native" ? 25 : 15);
+  assert.equal(budget, ["product-native", "product-arm64"].includes(suite) ? 25 : 15);
 }
 const enabled = (step, suite) => runInNewContext(step.if || "true", { matrix: { suite }, startsWith: (value, prefix) => value.startsWith(prefix) });
 const arm64ShellBuilds = jobs.steps.filter(step => step.run?.includes("bun scripts/build-ui-android.mjs aarch64"));
@@ -366,5 +366,5 @@ for (const index of [0, 1, 2, 3, 4]) for (const failure of [{ exitCode: 23 }, { 
   assert.ok(result.error); assert.equal(result.exit, undefined);
   assert.equal(result.calls.length, index + 1, "A failed suite must prevent a successful aggregate");
 }
-console.log("Android CI routing: full/default/native compatibility, independent UI/paired APK suites, exact ABI job ownership, CI-only production APK bootstrap, empty/valid/invalid file manifests, all runtime/negative checks, 25m product-native/15m other budgets, strict aggregate, invalid input, child failures and signals passed.");
+console.log("Android CI routing: full/default/native compatibility, independent UI/paired APK suites, exact ABI job ownership, CI-only production APK bootstrap, empty/valid/invalid file manifests, all runtime/negative checks, 25m product-native and product-arm64/15m other budgets, strict aggregate, invalid input, child failures and signals passed.");
 await import('./check-ci-tool-caches.mjs');

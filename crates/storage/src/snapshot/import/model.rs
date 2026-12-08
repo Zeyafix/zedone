@@ -23,6 +23,26 @@ pub(crate) struct Schema {
     objects: HashMap<ObjectId, Kind>,
     definitions: BTreeSet<(Kind, String)>,
     references: BTreeSet<(Kind, String)>,
+    track_refs: bool,
+}
+
+impl Schema {
+    pub(crate) fn new_collecting() -> Self {
+        Self {
+            objects: HashMap::new(),
+            definitions: BTreeSet::new(),
+            references: BTreeSet::new(),
+            track_refs: true,
+        }
+    }
+
+    pub(crate) fn finish_collection(&mut self) -> StorageResult<()> {
+        self.check_references()?;
+        self.definitions.clear();
+        self.references.clear();
+        self.track_refs = false;
+        Ok(())
+    }
 }
 
 fn id(value: &str, map: &mut impl FnMut(&str) -> StorageResult<String>) -> StorageResult<String> {
@@ -120,7 +140,7 @@ impl Schema {
                             let mapped = id(original, map)?;
                             *key = format!("{prefix}{mapped}").into();
                             child = Some(kind);
-                            if matches!(op.action, OpType::Make(ObjType::Map)) {
+                            if self.track_refs && matches!(op.action, OpType::Make(ObjType::Map)) {
                                 self.definitions.insert((kind, original.into()));
                             }
                             break;
@@ -135,7 +155,9 @@ impl Schema {
                 }
                 Kind::Assignments => {
                     *key = id(&field, map)?.into();
-                    self.references.insert((Kind::Tag, field.clone()));
+                    if self.track_refs {
+                        self.references.insert((Kind::Tag, field.clone()));
+                    }
                 }
                 _ => {}
             }
@@ -205,7 +227,9 @@ impl Schema {
             }
             "column" => {
                 let original = value.as_str().ok_or_else(invalid)?;
-                self.references.insert((Kind::Column, original.into()));
+                if self.track_refs {
+                    self.references.insert((Kind::Column, original.into()));
+                }
                 *value = id(original, map)?.into();
             }
             "position" => {
@@ -223,7 +247,9 @@ impl Schema {
                 let mut place: CardPlacement =
                     serde_json::from_str(value.as_str().ok_or_else(invalid)?)
                         .map_err(|_| invalid())?;
-                self.references.insert((Kind::Column, place.column.clone()));
+                if self.track_refs {
+                    self.references.insert((Kind::Column, place.column.clone()));
+                }
                 place.column = id(&place.column, map)?;
                 rank(&mut place.rank, map)?;
                 *value = serde_json::to_string(&place).map_err(|_| invalid())?.into();
@@ -281,16 +307,39 @@ fn known(parent: Kind, field: &str) -> bool {
 }
 
 pub(crate) fn validate(graph: &Automerge, space: &str) -> StorageResult<()> {
+    let index = crate::space_index::SpaceIndex::from_graph(graph).map_err(|_| invalid())?;
+    validate_indexed(graph, &index, space)
+}
+
+pub(crate) fn validate_indexed(
+    graph: &Automerge,
+    index: &crate::space_index::SpaceIndex,
+    space: &str,
+) -> StorageResult<()> {
     if !crate::columns::valid_id(space) {
         return Err(invalid());
     }
-    let snapshot = crate::spaces::snapshot(graph, space, true).map_err(|_| invalid())?;
-    if snapshot.contents.is_none() {
+    if !crate::spaces::has_supported_contents(graph, index).map_err(|_| invalid())? {
         return Err(invalid());
     }
+    crate::spaces::snapshot_summary_indexed(graph, index, space, true).map_err(|_| invalid())?;
+    index.check_memberships_valid().map_err(|_| invalid())?;
+    let tag_map = crate::tags::snapshots(graph, index, space).map_err(|_| invalid())?;
     use automerge::ReadDoc;
     for root in graph.keys(automerge::ROOT) {
-        if let Some(card) = root.strip_prefix("card:") {
+        if let Some(column) = root.strip_prefix("column:") {
+            crate::columns::validate_column(graph, index, column).map_err(|_| invalid())?;
+        } else if let Some(card) = root.strip_prefix("card:") {
+            if !crate::columns::valid_id(card) {
+                return Err(invalid());
+            }
+            match crate::cards::snapshot(graph, index, space, card, &tag_map) {
+                Ok(_) => {}
+                Err(crate::StorageError::Rejected(zedone_core::error::CommandError {
+                    code: zedone_core::error::ErrorCode::NotFound,
+                })) => {}
+                Err(_) => return Err(invalid()),
+            }
             let object = crate::cards::object(graph, card).map_err(|_| invalid())?;
             crate::cards::history(graph, &object).map_err(|_| invalid())?;
         }

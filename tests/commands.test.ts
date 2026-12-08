@@ -1,5 +1,5 @@
-import { test, expect } from "bun:test";
-import { CommandClient, prepare, newSpaceId, newColumnId, newCardId, newTagId, newAccessCredential, newInvitation, httpTransport, ipcTransport, webIntentionStore, type Response, type IntentionStore } from "../client/commands";
+import { test, expect, spyOn } from "bun:test";
+import { CommandClient, prepare, newSpaceId, newColumnId, newCardId, newTagId, newUploadId, newAccessCredential, newInvitation, httpTransport, ipcTransport, webIntentionStore, type Response, type IntentionStore } from "../client/commands";
 import { createHash } from "node:crypto";
 import validateResponse from "../api/validate-response.js";
 
@@ -37,6 +37,30 @@ test("space transfer retains large import intentions and validates operation-spe
   expect(validateResponse({status:"ok",replayed:false,result:{archive}},"space.import")).toBe(false);
   expect(validateResponse({status:"ok",replayed:false,result:{space}},"space.export")).toBe(false);
   await expect(prepare(subject,"space.create",{space,name:archive},store)).rejects.toThrow("invalid_request");
+});
+
+test("a slow staged import can confirm on its first attempt", async () => {
+  const { store } = fixture();
+  const space = newSpaceId();
+  const id = await prepare("2".repeat(32), "space.import", {
+    upload: { upload: newUploadId(), bytes: 101_261_932, sha256: "3".repeat(64) },
+  }, store);
+  const response: Response = { status: "ok", replayed: false, result: { space } };
+  let attempts = 0;
+  const client = new CommandClient(store, async () => {
+    attempts++;
+    return response;
+  });
+
+  const timeout = spyOn(globalThis, "setTimeout");
+  try {
+    expect(await client.deliver(id)).toEqual({ status: "completed", response });
+    expect(attempts).toBe(1);
+    expect(timeout.mock.calls.map(([, delay]) => delay)).toEqual([60_000]);
+    expect(await store.load(id)).toBeUndefined();
+  } finally {
+    timeout.mockRestore();
+  }
 });
 
 test("invitation codes stay outside intentions and snapshots with operation-specific validation", async () => {

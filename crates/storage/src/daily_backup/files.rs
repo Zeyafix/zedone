@@ -45,21 +45,44 @@ pub(super) fn capture(
     directory(&root)?;
     g.folder_initialized = true;
     crate::backup_catalog::writable(c)?;
-    let (_, bytes) =
-        crate::snapshot::export::capture_export_encoded(c, space.into(), date, LIMITS)?;
     let id = format!("{}{}", prefix(g, space), &io::random_id()?[..16]);
     let path = root.join(&id);
     io::mkdir(&path)?;
-    io::write(&path.join(restore_backup::ARCHIVE), &bytes, true)?;
+    let (bytes_len, digest) =
+        io::write_stream(&path.join(restore_backup::ARCHIVE), true, |writer| {
+            crate::snapshot::export::export_to_writer(c, space.into(), date, LIMITS, writer)
+        })?;
     let reference = Reference {
         id,
         space: space.into(),
         created_at_unix_ms: date,
-        bytes: bytes.len(),
-        digest: Sha256::digest(&bytes).into(),
+        bytes: bytes_len,
+        digest,
     };
-    read(c, &reference)?;
+    verify(c, &reference)?;
     Ok(reference)
+}
+
+pub(super) fn verify(c: &Connection, r: &Reference) -> StorageResult<()> {
+    let file = path(c, r)?.join(restore_backup::ARCHIVE);
+    if r.bytes == 0 || r.bytes > MAX_ARCHIVE_BYTES {
+        return Err(invalid());
+    }
+    let mut reader = io::open_reader(&file, r.bytes)?;
+    crate::snapshot::verify_stream(
+        &mut reader,
+        r.bytes as u64,
+        &r.digest,
+        &r.space,
+        r.created_at_unix_ms,
+        LIMITS,
+    )
+    .map_err(|_| invalid())?;
+    let mut trailing = [0u8; 1];
+    if matches!(std::io::Read::read(&mut reader, &mut trailing), Ok(n) if n > 0) {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 pub(super) fn read(c: &Connection, r: &Reference) -> StorageResult<Vec<u8>> {
@@ -86,7 +109,7 @@ fn commit(c: &Connection, r: &Reference) -> StorageResult<()> {
     if io::exists(&marker)? && io::read(&marker, 4096)? == bytes {
         return Ok(());
     }
-    read(c, r)?;
+    verify(c, r)?;
     io::write(&marker, &bytes, false)
 }
 
@@ -135,7 +158,7 @@ pub(super) fn cleanup(c: &Connection) -> StorageResult<()> {
         if !s.obsolete.is_empty()
             && let Some(last) = s.files.last()
         {
-            read(c, last)?;
+            verify(c, last)?;
         }
         for r in &s.obsolete {
             let path = root.join(&r.id);

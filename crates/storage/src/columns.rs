@@ -198,6 +198,26 @@ fn build_snapshot(
     })
 }
 
+pub(crate) fn validate_column(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    column: &str,
+) -> StorageResult<()> {
+    if !valid_id(column) {
+        return Err(invalid());
+    }
+    let header = read_header(graph, index, column)?;
+    index.domain_root_digest(&key(column)).ok_or_else(invalid)?;
+    let _ = crate::recovery_flags::active_indexed(
+        graph,
+        index,
+        &header.object,
+        crate::recovery_flags::CONFLICT,
+        "lifecycle",
+    )?;
+    Ok(())
+}
+
 fn read_header(graph: &Automerge, index: &SpaceIndex, column: &str) -> StorageResult<ColumnHeader> {
     let object = object(graph, column)?;
     if strings(graph, &object, "format")? != ["zedone.column.v1"] {

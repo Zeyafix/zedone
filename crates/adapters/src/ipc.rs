@@ -1,12 +1,9 @@
 use crate::Service;
 
 pub async fn invoke(service: &Service, operation: &str, request: &str, credential: &str) -> String {
-    serde_json::to_string(
-        &service
-            .dispatch(operation, request.as_bytes(), credential)
-            .await,
-    )
-    .expect("JSON response contains only serializable Rust data")
+    service
+        .dispatch_json(operation, request.as_bytes(), credential)
+        .await
 }
 
 #[cfg(all(target_os = "android", feature = "tauri"))]

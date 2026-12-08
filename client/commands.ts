@@ -49,7 +49,12 @@ export async function prepare<O extends Operation>(subject: string, operation: O
   const { bytes, id } = randomId();
   if (await store.load(id)) throw new Error("unavailable");
   const body = JSON.stringify({ id: Array.from(bytes), operation, parameters });
-  if (new TextEncoder().encode(body).byteLength > (["space.import", "space.recovery.restore", "space.recovery.inspect_missing", "space.recovery.restore_missing"].includes(operation) ? archiveByteLimit * 2 + 65536 : 65536)) throw new Error("invalid_request");
+  const limit = ["space.import", "space.recovery.restore", "space.recovery.inspect_missing", "space.recovery.restore_missing"].includes(operation)
+    ? archiveByteLimit * 2 + 65536
+    : operation === "archive.upload.write"
+      ? 2 * 1024 * 1024 + 65536
+      : 65536;
+  if (new TextEncoder().encode(body).byteLength > limit) throw new Error("invalid_request");
   await store.save(id, Object.freeze({ subject, operation, body }));
   return id;
 }
@@ -69,6 +74,8 @@ export function newCardId(): string { return randomId().id; }
 
 export function newTagId(): string { return randomId().id; }
 
+export function newUploadId(): string { return randomId().id; }
+
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 export class CommandClient {
   constructor(private readonly store: IntentionStore, private readonly transport: Transport) {}
@@ -76,6 +83,7 @@ export class CommandClient {
   async deliver(id: string): Promise<Delivery> {
     const intention = await this.store.load(id);
     if (!intention) throw new Error("missing_intention");
+    const timeoutMs = intention.operation === "space.import" ? 60_000 : 10_000;
     let previous: Response | undefined;
     for (const [index, delay] of [0, 250, 1000].entries()) {
       if (delay) await pause(delay);
@@ -83,7 +91,7 @@ export class CommandClient {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const timeout = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => { controller.abort(); reject(new Error("outcome_unknown")); }, 10_000);
+          timer = setTimeout(() => { controller.abort(); reject(new Error("outcome_unknown")); }, timeoutMs);
         });
         const response = await Promise.race([this.transport(intention, controller.signal), timeout]);
         if (!validateResponse(response, intention.operation)) throw new Error("outcome_unknown");

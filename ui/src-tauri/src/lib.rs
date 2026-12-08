@@ -160,6 +160,28 @@ impl Shell {
             None
         }
     }
+    pub async fn dispatch_json(&self, operation: &str, body: &[u8], key: &str) -> String {
+        if matches!(
+            operation,
+            "maintenance.execute" | "installation.cleanup" | "installation.setup"
+        ) && let Some(value) = &self.maintenance
+        {
+            return serde_json::to_string(&value.dispatch(operation, body, key).await)
+                .expect("serializable response");
+        }
+        if let Some(service) = self.current_service() {
+            return service.dispatch_json(operation, body, key).await;
+        }
+        serde_json::to_string(
+            &zedone_core::wire::CommandResponse::<serde_json::Value>::from(Err(
+                zedone_core::error::CommandError {
+                    code: zedone_core::error::ErrorCode::Unavailable,
+                },
+            )),
+        )
+        .expect("serializable error response")
+    }
+
     pub async fn dispatch(
         &self,
         operation: &str,
@@ -236,14 +258,17 @@ pub async fn open_shell_with_backup_default(
         )
         .await
         {
-            Ok(storage) => match storage.recover_editing_sessions().await {
-                Ok(()) => Some(Service::new(storage).with_daily_backups()),
-                Err(error) => {
-                    failure = Some(format!("{error}"));
-                    let _ = storage.shutdown().await;
-                    None
+            Ok(storage) => {
+                let _ = storage.cleanup_incomplete_uploads().await;
+                match storage.recover_editing_sessions().await {
+                    Ok(()) => Some(Service::new(storage).with_daily_backups()),
+                    Err(error) => {
+                        failure = Some(format!("{error}"));
+                        let _ = storage.shutdown().await;
+                        None
+                    }
                 }
-            },
+            }
             Err(error) => {
                 failure = Some(format!("{error}"));
                 None
@@ -321,16 +346,13 @@ async fn zedone_command(
     credential: String,
 ) -> Result<tauri::ipc::Response, ()> {
     Ok(tauri::ipc::Response::new(
-        serde_json::to_string(
-            &state
-                .dispatch(
-                    &invocation.operation,
-                    invocation.request.as_bytes(),
-                    &credential,
-                )
-                .await,
-        )
-        .expect("serializable response"),
+        state
+            .dispatch_json(
+                &invocation.operation,
+                invocation.request.as_bytes(),
+                &credential,
+            )
+            .await,
     ))
 }
 

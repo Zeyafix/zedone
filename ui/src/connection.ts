@@ -33,7 +33,7 @@ export async function checkConnection(signal: AbortSignal): Promise<ConnectionCh
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     const intention: Intention = {
       subject: session.subject, operation: "space.list",
-      body: JSON.stringify({ id: Array.from(bytes), operation: "space.list", parameters: { include_trashed: true } }),
+      body: JSON.stringify({ id: Array.from(bytes), operation: "space.list", parameters: { include_trashed: true, include_contents: false } }),
     };
     const result = await localTransport()(intention, signal);
     if (!validateResponse(result, "space.list")) return { status: "unavailable" };

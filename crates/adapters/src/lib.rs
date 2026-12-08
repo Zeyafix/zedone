@@ -36,7 +36,7 @@ use zedone_core::{
     placements::{self, InspectCardPlacements, ResolveCardPlacement},
     replay::Execution,
     search::{self, SearchCards},
-    snapshots::{self, ExportSpace, ImportSpace},
+    snapshots::{self, AbortArchiveUpload, ExportSpace, ImportSpace, WriteArchiveUpload},
     spaces::{
         self, CreateSpace, ListSpaces, ReadSpace, RenameSpace, ResolveSpaceDeletion,
         ResolveSpaceName, RestoreSpace, TrashSpace,
@@ -51,6 +51,8 @@ use zedone_storage::Storage;
 
 pub const MAX_REQUEST_BYTES: usize = 64 * 1024;
 pub const MAX_EXCHANGE_BYTES: usize = 3 * 1024 * 1024;
+pub const MAX_ARCHIVE_UPLOAD_JSON_BYTES: usize =
+    snapshots::MAX_ARCHIVE_UPLOAD_CHUNK_BYTES * 2 + MAX_REQUEST_BYTES;
 pub const MAX_ARCHIVE_JSON_BYTES: usize = snapshots::MAX_ARCHIVE_BYTES * 2 + MAX_REQUEST_BYTES;
 
 pub fn request_limit(operation: &str) -> usize {
@@ -62,6 +64,8 @@ pub fn request_limit(operation: &str) -> usize {
             | "space.recovery.restore_missing"
     ) {
         MAX_ARCHIVE_JSON_BYTES
+    } else if operation == "archive.upload.write" {
+        MAX_ARCHIVE_UPLOAD_JSON_BYTES
     } else if operation == "sync.push" {
         MAX_EXCHANGE_BYTES
     } else {
@@ -174,6 +178,19 @@ impl Service {
         body: &[u8],
         key: &str,
     ) -> CommandResponse<Value> {
+        self.dispatch_as::<ToValue>(operation, body, key).await
+    }
+
+    pub async fn dispatch_json(&self, operation: &str, body: &[u8], key: &str) -> String {
+        self.dispatch_as::<ToJson>(operation, body, key).await
+    }
+
+    async fn dispatch_as<O: DispatchOutput>(
+        &self,
+        operation: &str,
+        body: &[u8],
+        key: &str,
+    ) -> O::Output {
         let invalid = || CommandError {
             code: ErrorCode::InvalidRequest,
         };
@@ -187,7 +204,7 @@ impl Service {
                 let build = self.updates.as_ref().map_or_else(updates::package_build, |u| u.build.clone());
                 let result = self.storage.update_command(secret.to_vec(), request, build).await.map_err(CommandError::from)?;
                 if let Some(worker) = &self.updates { worker.notify(); }
-                return value(result);
+                return O::encode(result);
             }
             if operation.starts_with("space.backups.") {
                 self.storage.initialize_daily_backups().await.map_err(CommandError::from)?;
@@ -214,7 +231,7 @@ impl Service {
                             }
                             CommandError::from(error)
                         })?;
-                    value(execution)
+                    O::encode(execution)
                 }};
             }
             match operation {
@@ -259,6 +276,8 @@ impl Service {
                 UnlinkPairing::NAME => run!(UnlinkPairing, pending::unlink),
                 ExportSpace::NAME => run!(ExportSpace, snapshots::export),
                 ImportSpace::NAME => run!(ImportSpace, snapshots::import),
+                WriteArchiveUpload::NAME => run!(WriteArchiveUpload, snapshots::write_upload),
+                AbortArchiveUpload::NAME => run!(AbortArchiveUpload, snapshots::abort_upload),
                 CreateSpace::NAME => run!(CreateSpace, spaces::create),
                 ReadSpace::NAME => run!(ReadSpace, spaces::read),
                 ListSpaces::NAME => run!(ListSpaces, spaces::list),
@@ -333,6 +352,7 @@ impl Service {
                 let _ = self.storage.cleanup_daily_backups().await;
             }
             if !operation.starts_with("backups.")
+                && !operation.starts_with("archive.upload.")
                 && !operation.ends_with(".read")
                 && !operation.ends_with(".inspect")
                 && !operation.ends_with(".list")
@@ -350,11 +370,45 @@ impl Service {
                 worker.notify();
             }
         }
-        result.into()
+        O::finish(result)
     }
 }
 
 use zedone_core::command::Command;
+trait DispatchOutput {
+    type Output;
+    fn encode<T: serde::Serialize>(execution: Execution<T>) -> Result<Self::Output, CommandError>;
+    fn finish(result: Result<Self::Output, CommandError>) -> Self::Output;
+}
+
+struct ToValue;
+impl DispatchOutput for ToValue {
+    type Output = CommandResponse<Value>;
+    fn encode<T: serde::Serialize>(execution: Execution<T>) -> Result<Self::Output, CommandError> {
+        Ok(Ok(value(execution)?).into())
+    }
+    fn finish(result: Result<Self::Output, CommandError>) -> Self::Output {
+        result.unwrap_or_else(|error| Err(error).into())
+    }
+}
+
+struct ToJson;
+impl DispatchOutput for ToJson {
+    type Output = String;
+    fn encode<T: serde::Serialize>(execution: Execution<T>) -> Result<Self::Output, CommandError> {
+        let response: CommandResponse<T> = Ok(execution).into();
+        serde_json::to_string(&response).map_err(|_| CommandError {
+            code: ErrorCode::OutcomeUnknown,
+        })
+    }
+    fn finish(result: Result<Self::Output, CommandError>) -> Self::Output {
+        result.unwrap_or_else(|error| {
+            serde_json::to_string(&CommandResponse::<Value>::from(Err(error)))
+                .expect("JSON error response is serializable")
+        })
+    }
+}
+
 fn value<T: serde::Serialize>(execution: Execution<T>) -> Result<Execution<Value>, CommandError> {
     Ok(Execution {
         result: serde_json::to_value(execution.result).map_err(|_| CommandError {

@@ -1,13 +1,16 @@
+use std::io::Cursor;
+
 use zedone_core::{
     command::CommandResult,
     error::{CommandError, ErrorCode},
     snapshots::{
-        ImportedSpace, MAX_ARCHIVE_BYTES, MAX_ARCHIVE_CHANGES, SnapshotStore, SpaceArchive,
+        AbortedArchiveUpload, ArchiveUploadStatus, ImportedSpace, MAX_ARCHIVE_BYTES,
+        MAX_ARCHIVE_CHANGES, SnapshotStore, SpaceArchive, StagedArchive, WriteArchiveUpload,
     },
 };
 
 use super::{SnapshotLimits, export::capture_export};
-use crate::{StorageError, StorageResult, WriteContext};
+use crate::{StorageError, StorageResult, WriteContext, archive_stage};
 
 const LIMITS: SnapshotLimits = SnapshotLimits {
     max_bytes: MAX_ARCHIVE_BYTES,
@@ -62,15 +65,64 @@ impl SnapshotStore for WriteContext<'_> {
                         .map_err(|_| StorageError::Unavailable)
                 })
                 .collect::<StorageResult<Vec<_>>>()?;
-            let imported = self.import_snapshot(&bytes, LIMITS)?;
+            let mut cursor = Cursor::new(bytes.as_slice());
+            let space =
+                self.import_snapshot_stream(&mut cursor, bytes.len() as u64, None, LIMITS)?;
             self.connection().execute(
                 "INSERT INTO access_spaces VALUES (?1, ?2, 1)",
-                (subject, &imported.space),
+                (subject, &space),
             )?;
-            Ok(ImportedSpace {
-                space: imported.space,
-            })
+            Ok(ImportedSpace { space })
         })();
+        Ok(self.checked(result)?)
+    }
+
+    fn import_staged_space(
+        &mut self,
+        upload: &StagedArchive,
+        subject: &str,
+    ) -> CommandResult<ImportedSpace> {
+        let result = (|| -> StorageResult<_> {
+            let (mut file, expected_sha256) =
+                archive_stage::open_for_import(self.connection(), upload, subject)?;
+            let space = self.import_snapshot_stream(
+                &mut file,
+                upload.bytes,
+                Some(&expected_sha256),
+                LIMITS,
+            )?;
+            drop(file);
+            self.connection().execute(
+                "INSERT INTO access_spaces VALUES (?1, ?2, 1)",
+                (subject, &space),
+            )?;
+            archive_stage::mark_consumed(self.connection(), &upload.upload, subject)?;
+            self.mark_cleanup_uploads();
+            Ok(ImportedSpace { space })
+        })();
+        Ok(self.checked(result)?)
+    }
+
+    fn write_archive_upload(
+        &mut self,
+        request: &WriteArchiveUpload,
+        subject: &str,
+    ) -> CommandResult<ArchiveUploadStatus> {
+        let result = archive_stage::write_upload(self.connection(), request, subject);
+        Ok(self.checked(result)?)
+    }
+
+    fn abort_archive_upload(
+        &mut self,
+        upload: &str,
+        subject: &str,
+    ) -> CommandResult<AbortedArchiveUpload> {
+        let result = archive_stage::abort_upload(self.connection(), upload, subject);
+        if let Ok(ref aborted) = result
+            && aborted.deleted
+        {
+            self.mark_cleanup_uploads();
+        }
         Ok(self.checked(result)?)
     }
 }

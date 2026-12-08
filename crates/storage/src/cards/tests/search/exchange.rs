@@ -178,7 +178,8 @@ async fn verify(left: &Storage, right: &Storage, access: &PendingAccess, remaini
         access,
         spaces::list,
         spaces::ListSpaces {
-            include_trashed: false
+            include_trashed: false,
+            include_contents: None,
         }
     );
     assert_eq!(list.spaces.len(), 2);

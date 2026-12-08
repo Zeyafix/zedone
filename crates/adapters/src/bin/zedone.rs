@@ -92,7 +92,7 @@ async fn run() -> Result<CommandResponse<serde_json::Value>, ErrorCode> {
     if args[5] == "updates.execute" {
         service.settle_updates().await;
     }
-    if !args[5].starts_with("backups.") {
+    if !args[5].starts_with("backups.") && !args[5].starts_with("archive.upload.") {
         service.flush_daily_backups().await;
     }
     let _ = service.storage_shutdown().await;
@@ -291,6 +291,7 @@ async fn listen() -> Result<(), ErrorCode> {
         let storage = zedone_storage::Storage::open(path)
             .await
             .map_err(|_| ErrorCode::Unavailable)?;
+        let _ = storage.cleanup_incomplete_uploads().await;
         storage
             .recover_editing_sessions()
             .await

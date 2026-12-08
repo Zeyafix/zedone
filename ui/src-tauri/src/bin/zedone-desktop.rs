@@ -15,9 +15,15 @@ fn run() -> zedone_shell::desktop::Result<()> {
             println!("{}", serde_json::to_string(&package)?);
             return Ok(());
         }
-        let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA unavailable")?;
-        args =
-            zedone_shell::installation::arguments(&args, &package, std::path::Path::new(&local))?;
+        let executable = std::env::current_exe()?;
+        let root = zedone_shell::installation::installation_root(&executable, &package)?;
+        let wrapped = zedone_shell::installation::arguments(&args, &root)?;
+        #[cfg(windows)]
+        if let Some(status) = zedone_shell::installation::scoped_process(&executable, &root, &args)?
+        {
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        args = wrapped;
         let directory = std::path::Path::new(&args[1]);
         if args.get(2).is_some_and(|value| value == "--prepare-update") {
             return tokio::runtime::Builder::new_current_thread()
@@ -49,17 +55,24 @@ fn run() -> zedone_shell::desktop::Result<()> {
             .block_on(zedone_shell::desktop::try_control_arguments(&args))
             .map(|_| ());
     }
-    if args.len() != 2 || args[0] != "--data-directory" {
+    let open_browser = args.len() == 2;
+    if !(open_browser || args.len() == 3 && args[2] == "--no-browser")
+        || args[0] != "--data-directory"
+    {
         return Err("expected --data-directory PATH".into());
     }
     let directory = std::path::PathBuf::from(&args[1]);
     #[cfg(windows)]
-    return zedone_shell::tray::run(directory);
+    return zedone_shell::tray::run(directory, open_browser);
     #[cfg(not(windows))]
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(zedone_shell::desktop::launch(&directory, true, |_| {}))
+        .block_on(zedone_shell::desktop::launch(
+            &directory,
+            open_browser,
+            |_| {},
+        ))
 }
 
 #[cfg(target_os = "android")]

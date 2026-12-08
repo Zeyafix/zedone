@@ -18,7 +18,7 @@ enum UserEvent {
     Action(Action),
     Finished(std::result::Result<(), String>),
 }
-pub fn run(directory: PathBuf) -> desktop::Result<()> {
+pub fn run(directory: PathBuf, open_browser: bool) -> desktop::Result<()> {
     let title =
         crate::installation::package()?.map_or_else(|| "ZeDone".to_owned(), |p| p.identity.name);
     let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -30,7 +30,7 @@ pub fn run(directory: PathBuf) -> desktop::Result<()> {
             .map_err(|e| e.to_string())
             .and_then(|runtime| {
                 runtime
-                    .block_on(desktop::launch(&directory, true, |app| {
+                    .block_on(desktop::launch(&directory, open_browser, |app| {
                         let _ = proxy
                             .send_event(UserEvent::Ready(app, tokio::runtime::Handle::current()));
                     }))

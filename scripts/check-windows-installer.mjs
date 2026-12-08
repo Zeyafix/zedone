@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, cpSync, rmSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync } from "node:fs";
 import { resolve, join, relative, isAbsolute } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
@@ -15,38 +15,44 @@ assert.ok(relative(resolve(root,"docs/reports"),report) && !relative(resolve(roo
 assert.equal(existsSync(report),false,"Use a new report directory");
 mkdirSync(report,{recursive:true});
 const channels=JSON.parse(readFileSync(join(root,"packaging/windows/channels.json"),"utf8"));
-const local=process.env.LOCALAPPDATA;
-assert.ok(local && isAbsolute(local));
-const programs=Object.fromEntries(Object.entries(channels).map(([name,c])=>[name,resolve(local,"Programs/ZeDone",c.directory)]));
-const data=Object.fromEntries(Object.entries(channels).map(([name,c])=>[name,resolve(local,"ZeDone",c.directory)]));
+const programs=Object.fromEntries(Object.entries(channels).map(([name,c])=>[name,join(report,`Selected ${c.directory}`)]));
+const data=Object.fromEntries(Object.keys(channels).map(name=>[name,join(programs[name],"Data")]));
+const temp=join(report,"tmp");
+const local=join(report,"unused-local-app-data");
+mkdirSync(temp);
+const env={...process.env,TMP:temp,TEMP:temp,TMPDIR:temp,SQLITE_TMPDIR:temp,LOCALAPPDATA:local};
 const binary=name=>join(programs[name],"zedone-desktop.exe");
 const digest=file=>createHash("sha256").update(readFileSync(file)).digest("hex");
 const events=[];
 let browser, hosts=new Map(), sequence=40;
 function record(event) { events.push(event);writeFileSync(join(report,"events.json"),JSON.stringify(events,null,2));console.log(event); }
 function sync(program,args) {
-  return spawnSync(program,args,{cwd:root,encoding:"utf8",windowsHide:true,timeout:90000});
+  return spawnSync(program,args,{cwd:root,env,encoding:"utf8",windowsHide:true,timeout:90000});
 }
 function cli(name,...args) { return sync(binary(name),args); }
 function info(name) { const result=cli(name,"--installation-info");assert.equal(result.status,0);return JSON.parse(result.stdout); }
 function status(name) { const result=cli(name,"--control","status");assert.equal(result.status,0);return JSON.parse(result.stdout); }
-async function processRun(program,args,label) {
-  const child=spawn(program,args,{cwd:root,windowsHide:true,stdio:["ignore","pipe","pipe"]});
+async function processRun(program,args,label,cwd=root) {
+  const child=spawn(program,args,{cwd,env,windowsHide:true,stdio:["ignore","pipe","pipe"]});
   const stdout=[],stderr=[];
   child.stdout.on("data",b=>stdout.push(b)); child.stderr.on("data",b=>stderr.push(b));
   const code=await new Promise((accept,reject)=>{child.on("error",reject);child.on("close",accept);});
   writeFileSync(join(report,`${label}.stdout.log`),Buffer.concat(stdout));writeFileSync(join(report,`${label}.stderr.log`),Buffer.concat(stderr));
   return code;
 }
-async function install(file,label,expected=0,extra=[]) {
-  const result=await processRun(resolve(file),["/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART",`/LOG=${join(report,label+".inno.log")}`,...extra],label);
+async function install(file,label,directory,expected=0) {
+  const options=directory?[`/DIR=${directory}`,"/LOG"]:[];
+  const result=await processRun(resolve(file),["/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART",...options],label);
   if(expected===0)assert.equal(result,0,label);else assert.notEqual(result,0,label);
 }
 async function uninstall(name,label,expected=0) {
-  await install(join(programs[name],"unins000.exe"),label,expected);
+  const path=programs[name];
+  assert.ok(existsSync(join(path,"Uninstall.cmd")));
+  const result=await processRun("cmd.exe",["/d","/c",".\\Uninstall.cmd","/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"],label,path);
+  if(expected===0)assert.equal(result,0,label);else assert.notEqual(result,0,label);
 }
 async function start(name) {
-  const child=spawn(binary(name),[],{cwd:root,windowsHide:true,stdio:["ignore","pipe","pipe"]});
+  const child=spawn(binary(name),["--no-browser"],{cwd:programs[name],env,windowsHide:true,stdio:["ignore","pipe","pipe"]});
   let output="";const errors=[];
   child.stdout.on("data",b=>{output+=b;});child.stderr.on("data",b=>errors.push(b));
   const exited=new Promise((accept,reject)=>{child.on("error",reject);child.on("exit",accept);});
@@ -66,7 +72,7 @@ async function command(name,operation,parameters) {
 }
 const profile=join(report,"browser-profile");
 async function pageFor(name) {
-  browser=await chromium.launchPersistentContext(profile,{headless:true});
+  browser=await chromium.launchPersistentContext(profile,{headless:true,env});
   const page=await browser.newPage();await page.goto(`http://127.0.0.1:${channels[name].http_port}`);
   await page.getByRole("heading",{name:"Доступ подтверждён",exact:true}).waitFor();assert.equal(await page.title(),channels[name].name);return page;
 }
@@ -78,62 +84,65 @@ async function pending(page,title) {
   await dialog.getByRole("button",{name:"Создать пространство",exact:true}).click();
   await dialog.getByRole("alert").filter({hasText:"Результат неизвестен"}).waitFor();
   assert.equal(bodies.length,3);assert.equal(new Set(bodies).size,1);
-  const stored=await page.evaluate(()=>Object.fromEntries(Object.entries(localStorage)));
-  await browser.close();browser=undefined;return {title,body:bodies[0],stored};
+  await browser.close();browser=undefined;return {title,body:bodies[0]};
 }
 async function replay(saved) {
   const page=await pageFor("nightly");
-  assert.deepEqual(await page.evaluate(()=>Object.fromEntries(Object.entries(localStorage))),saved.stored);
+  await page.getByRole("heading",{name:"Незавершённые действия",exact:true}).waitFor();
   const bodies=[];await page.route("**/v1/commands/space.create",route=>{bodies.push(route.request().postData());return route.continue();});
   await page.getByRole("button",{name:"Проверить результат",exact:true}).click();
   await page.getByRole("heading",{name:"Незавершённые действия",exact:true}).waitFor({state:"hidden"});
   assert.deepEqual(bodies,[saved.body]);assert.equal(await page.getByRole("link",{name:saved.title,exact:true}).count(),1);
-  assert.equal(await page.evaluate(()=>localStorage.length),0);
   await browser.close();browser=undefined;
 }
 for(const name of Object.keys(channels)) {
   assert.equal(existsSync(programs[name]),false,`Refusing an existing ${name} installation`);
   assert.equal(existsSync(data[name]),false,`Refusing existing ${name} data`);
 }
-let complete=false;
+let failure;
 try {
   for(const name of Object.keys(channels)) {
     const seed=join(report,`seed-${name}`);const prepared=sync(resolve(values.fixture),["--prepare",seed]);assert.equal(prepared.status,0);
     mkdirSync(data[name],{recursive:true});
     for(const file of ["zedone.sqlite","local-session.json"])cpSync(join(seed,file),join(data[name],file));
-    writeFileSync(join(data[name],"retained-backup.bin"),randomBytes(256));
+    mkdirSync(join(programs[name],"Backups"));
+    writeFileSync(join(programs[name],"Backups","retained-backup.bin"),randomBytes(256));
   }
-  const backupHashes=Object.fromEntries(Object.keys(channels).map(name=>[name,digest(join(data[name],"retained-backup.bin"))]));
-  await install(values.initial,"wrong-directory",1,[`/DIR=${programs.stable}`]);
-  assert.equal(existsSync(programs.nightly),false);assert.equal(existsSync(programs.stable),false);
-  await install(values.initial,"initial");await install(values.stable,"stable");
+  const backupFile=name=>join(programs[name],"Backups","retained-backup.bin");
+  const backupHashes=Object.fromEntries(Object.keys(channels).map(name=>[name,digest(backupFile(name))]));
+  await install(values.initial,"missing-directory",null,1);
+  assert.equal(existsSync(binary("nightly")),false);
+  await install(values.initial,"initial",programs.nightly);await install(values.stable,"stable",programs.stable);
+  const stableHash=digest(binary("stable"));
+  await install(values.initial,"wrong-channel-directory",programs.stable,1);
+  assert.equal(digest(binary("stable")),stableHash);
   const before=info("nightly"),stableInfo=info("stable");assert.equal(before.channel,"nightly");assert.equal(stableInfo.channel,"stable");
-  record("Initial per-user installations succeeded; an explicit foreign directory was refused.");
+  record("Explicit directories were accepted and missing or foreign channel directories were refused.");
   const nightlyUrl=await start("nightly");await start("stable");
-  for(const name of Object.keys(channels)) {
-    const registration=sync("pwsh",["-NoProfile","-NonInteractive","-File",join(root,"scripts/check-windows-package-registration.ps1"),"-Channel",name]);
-    writeFileSync(join(report,`${name}-registration.log`),registration.stdout+registration.stderr);assert.equal(registration.status,0,"Per-user registration/shortcut check failed");
-  }
-  record("Non-elevated account, HKCU-only registration and actual Start menu shortcut re-open passed for both channels.");
+  assert.equal(existsSync(local),false,"The packages used LOCALAPPDATA");
+  for(const name of Object.keys(channels)) assert.ok(existsSync(join(programs[name],"Uninstall.cmd")));
+  record("Both packages used only their selected data directories and provided local uninstall launchers.");
   const spaces=Object.fromEntries(Object.keys(channels).map(name=>[name,randomBytes(16).toString("hex")]));
   for(const name of Object.keys(channels))await command(name,"space.create",{space:spaces[name],name:`Installer ${name}`});
   let page=await pageFor("nightly");const saved=await pending(page,"Pending across installer update");
-  page=await pageFor("stable");assert.equal(await page.evaluate(()=>localStorage.length),0);
+  page=await pageFor("stable");
+  await page.getByRole("link",{name:"Installer stable",exact:true}).waitFor();
+  assert.equal(await page.getByRole("heading",{name:"Незавершённые действия",exact:true}).count(),0);
   assert.equal(await page.getByRole("link",{name:"Installer nightly",exact:true}).count(),0);
   await browser.close();browser=undefined;
   record("Both hosts ran with distinct origins and data; the stable browser saw no nightly queue.");
-  await install(values.update,"upgrade");await waitStopped("nightly");
+  await install(values.update,"upgrade",programs.nightly);await waitStopped("nightly");
   assert.notEqual(info("nightly").version,before.version);assert.equal(status("stable").stopping,false);
   assert.equal(await start("nightly"),nightlyUrl);await replay(saved);
   assert.deepEqual((await command("nightly","space.read",{space:spaces.nightly})).names,["Installer nightly"]);
   record("Upgrade drained the running host, preserved data/origin/queue and replayed the exact saved command once.");
-  const updatedHash=digest(binary("nightly"));await install(values.initial,"downgrade",1);assert.equal(digest(binary("nightly")),updatedHash);
+  const updatedHash=digest(binary("nightly"));await install(values.initial,"downgrade",programs.nightly,1);assert.equal(digest(binary("nightly")),updatedHash);
   const programMarker=join(programs.nightly,"installation.ini"),originalMarker=readFileSync(programMarker);
-  try {writeFileSync(programMarker,"[Package]\r\nChannel=stable\r\n");await install(values.update,"foreign-program-identity",1);assert.equal(hosts.get("nightly").child.exitCode,null);assert.equal(digest(binary("nightly")),updatedHash);}
+  try {writeFileSync(programMarker,"[Package]\r\nChannel=stable\r\n");await install(values.update,"foreign-program-identity",programs.nightly,1);assert.equal(hosts.get("nightly").child.exitCode,null);assert.equal(digest(binary("nightly")),updatedHash);}
   finally {writeFileSync(programMarker,originalMarker);}
   const ownerPath=join(data.nightly,"zedone.sqlite.maintenance/owner.json"),owner=readFileSync(ownerPath);
   try {
-    writeFileSync(ownerPath,"invalid");await install(values.update,"denied-update",1);await uninstall("nightly","denied-uninstall",1);
+    writeFileSync(ownerPath,"invalid");await install(values.update,"denied-update",programs.nightly,1);await uninstall("nightly","denied-uninstall",1);
     assert.equal(digest(binary("nightly")),updatedHash);assert.equal(hosts.get("nightly").child.exitCode,null);
   } finally {writeFileSync(ownerPath,owner);}
   assert.equal(status("nightly").stopping,false);
@@ -142,40 +151,35 @@ try {
   await uninstall("nightly","uninstall-running");await waitStopped("nightly");
   assert.equal(existsSync(binary("nightly")),false);assert.equal(status("stable").stopping,false);
   const retainedDb=digest(join(data.nightly,"zedone.sqlite"));
-  assert.equal(digest(join(data.nightly,"retained-backup.bin")),backupHashes.nightly);
-  await install(values.initial,"downgrade-after-uninstall",1);
-  await install(values.update,"reinstall");assert.equal(digest(join(data.nightly,"zedone.sqlite")),retainedDb);
+  assert.equal(digest(backupFile("nightly")),backupHashes.nightly);
+  await install(values.initial,"downgrade-after-uninstall",programs.nightly,1);
+  await install(values.update,"reinstall",programs.nightly);assert.equal(digest(join(data.nightly,"zedone.sqlite")),retainedDb);
   assert.equal(await start("nightly"),nightlyUrl);await replay(reinstallPending);
   assert.deepEqual((await command("nightly","space.read",{space:spaces.nightly})).names,["Installer nightly"]);
   assert.deepEqual((await command("stable","space.read",{space:spaces.stable})).names,["Installer stable"]);
-  for(const name of Object.keys(channels))assert.equal(digest(join(data[name],"retained-backup.bin")),backupHashes[name]);
+  for(const name of Object.keys(channels))assert.equal(digest(backupFile(name)),backupHashes[name]);
   record("Uninstall/reinstall retained database bytes, channel version, backup sentinel and browser queue; the other channel kept running.");
-  complete=true;
+} catch(error) {
+  failure=error;
+  throw error;
 } finally {
-  await browser?.close();
+  const cleanupErrors=[];
+  try { await browser?.close(); }
+  catch(error) { cleanupErrors.push(error); }
   for(const name of Object.keys(channels)) {
-    if(existsSync(binary(name))) {
-      await stop(name);await uninstall(name,`cleanup-${name}`);
-      assert.equal(existsSync(binary(name)),false);
-    }
-    if(existsSync(join(data[name],"host-namespace-v1")))assert.equal(sync(resolve(values.fixture),["--cleanup-devices",data[name]]).status,0,"OS secret cleanup failed");
-  }
-  if(complete) {
-    for(const name of Object.keys(channels)) {
-      const expected=resolve(local,"ZeDone",channels[name].directory);
-      assert.equal(data[name],expected);assert.equal(realpathSync(data[name]).toLowerCase(),expected.toLowerCase());
-      const destination=join(report,`retained-${name}`);assert.equal(existsSync(destination),false);
-      const deadline=Date.now()+10000;
-      for(;;) {
-        try {readFileSync(join(data[name],"zedone.update.lock"));break;}
-        catch(error) {if(Date.now()>=deadline)throw error;await new Promise(r=>setTimeout(r,50));}
+    try {
+      if(existsSync(binary(name))) {
+        await stop(name);await uninstall(name,`cleanup-${name}`);
+        assert.equal(existsSync(binary(name)),false);
       }
-      cpSync(data[name],destination,{recursive:true,errorOnExist:true,force:false});
-      const files=dir=>readdirSync(dir,{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).map(e=>relative(dir,join(e.parentPath,e.name))).sort();
-      const sourceFiles=files(data[name]);assert.deepEqual(files(destination),sourceFiles);
-      for(const file of sourceFiles)assert.equal(digest(join(data[name],file)),digest(join(destination,file)));
-      rmSync(expected,{recursive:true});
+      if(existsSync(join(data[name],"host-namespace-v1")))assert.equal(sync(resolve(values.fixture),["--cleanup-devices",data[name]]).status,0,"OS secret cleanup failed");
+    } catch(error) {
+      cleanupErrors.push(error);
     }
-    record("Test programs were uninstalled, fixture OS secrets removed, and byte-verified synthetic data archived under docs/reports.");
+  }
+  if(cleanupErrors.length)throw new AggregateError(failure?[failure,...cleanupErrors]:cleanupErrors,"Installation verification and cleanup");
+  if(!failure) {
+    assert.equal(existsSync(local),false);
+    record("Test programs were uninstalled and data stayed in the selected test directories.");
   }
 }

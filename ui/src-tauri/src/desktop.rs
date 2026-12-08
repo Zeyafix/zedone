@@ -199,7 +199,11 @@ pub async fn launch_with_browser(
                 if matches!(
                     tokio::time::timeout(
                         deadline.saturating_duration_since(std::time::Instant::now()),
-                        control(directory, Action::Open, None)
+                        control(
+                            directory,
+                            if open { Action::Open } else { Action::Status },
+                            None
+                        )
                     )
                     .await,
                     Ok(Ok(_))

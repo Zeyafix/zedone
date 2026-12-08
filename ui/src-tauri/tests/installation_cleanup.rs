@@ -205,16 +205,13 @@ async fn existing_outputs_invalid_flags_and_changed_review_cannot_overwrite_or_b
 }
 
 #[test]
-fn installed_cleanup_arguments_keep_the_compiled_channel_directory_and_require_explicit_ack() {
+fn installed_cleanup_arguments_keep_the_selected_directory_and_require_explicit_ack() {
     let root = tempfile::tempdir().unwrap();
-    let package = zedone_shell::installation::parse_package("nightly", "0.1.0.2")
-        .unwrap()
-        .unwrap();
     let args = preview(&root.path().join("plan.ini"), "1", "1");
-    let wrapped = zedone_shell::installation::arguments(&args, &package, root.path()).unwrap();
+    let wrapped = zedone_shell::installation::arguments(&args, root.path()).unwrap();
     assert_eq!(
         wrapped[1],
-        zedone_shell::installation::data_directory(root.path(), &package)
+        zedone_shell::installation::data_directory(root.path())
             .unwrap()
             .into_os_string()
     );
@@ -226,7 +223,6 @@ fn installed_cleanup_arguments_keep_the_compiled_channel_directory_and_require_e
                 "--result".into(),
                 "out.ini".into()
             ],
-            &package,
             root.path()
         )
         .is_err()
@@ -240,7 +236,6 @@ fn installed_cleanup_arguments_keep_the_compiled_channel_directory_and_require_e
                 "--result".into(),
                 "out.ini".into()
             ],
-            &package,
             root.path()
         )
         .is_err()

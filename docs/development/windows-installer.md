@@ -46,8 +46,9 @@ P08.06 включает полный текст лицензии и сторон
 параметры канала. Dirty SHA не заменяет commit проверенного выпуска.
 Окружение package channel/version/target-dir/encoded rust flags восстанавливается при выходе.
 Результаты по умолчанию находятся в ignored `docs/reports/windows-packages`.
-Бинарник в `payload/` использует тот же канал и каталог, что EXE-установщик;
-это не переносимая установка с выбираемым каталогом данных.
+EXE-установщик запрашивает абсолютный каталог и запускает в нём вложенный
+Inno Setup. Бинарник в `payload/` предназначен для установленной раскладки
+с соответствующим `installation.ini`.
 
 P08.02.4/ADR-0094: [`[Dirs]`](https://jrsoftware.org/inno-setup/documentation/topic_dirssection.htm)
 создаёт `{app}\Backups`. Штатное удаление каталога выполняется только для
@@ -65,13 +66,18 @@ default и политика копий. Проверка только `exists` �
 
 Идентичности каналов определяются только `packaging/windows/channels.json`.
 Четыре постоянных компонента версии не переопределяют эти идентичности.
-Ярлыки и регистрация удаления создаются только для текущего пользователя;
-каталог установки фиксирован, переданный чужой `/DIR` отклоняется.
+Интерактивный EXE запрашивает папку до запуска мастера, тихая установка
+требует `/DIR=`. `Data`, `Backups`, `Temp` и `Uninstall.cmd` находятся
+в выбранной папке. Мастер не создаёт ярлык в меню «Пуск» и не регистрирует
+деинсталлятор в Windows. Для удаления запустите `Uninstall.cmd` в папке
+установки. Папка другого канала или старой раскладки отклоняется.
 Обновление/удаление используют общий owner CLI и exclusive update handle.
 Принудительного завершения, Restart Manager и замены после перезагрузки нет.
 Сохранённая версия канала запрещает downgrade и после удаления программы.
 
 ```powershell
+cargo build --manifest-path ui/src-tauri/Cargo.toml --locked --offline --example shell-fixture
+
 bun scripts/check-windows-installer.mjs `
   --initial 'PATH\ZeDone-nightly-0.1.0.1-windows-x64.exe' `
   --update 'PATH\ZeDone-nightly-0.1.0.2-windows-x64.exe' `
@@ -88,12 +94,9 @@ bun scripts/check-windows-installer.mjs `
 синтетический файловый sentinel, а не доказательство восстановления снимка.
 Реальные миграции и копии подтверждаются своей матрицей P07.
 
-После успеха программы удаляются штатно, fixture OS secrets очищаются,
-синтетические данные архивируются с проверкой каждого файла по SHA-256
-и только затем убираются из тестовых каталогов профиля. При отказе
-неизвестные/предыдущие данные не очищаются. Логи и session files приватны,
-остаются в ignored reports. Встроенная проверка регистрации подтверждает
-настоящий запуск ярлыка, per-user регистрацию и отсутствие HKLM-записей.
+Программы удаляются через `Uninstall.cmd`, учётные данные тестовых
+экземпляров очищаются из хранилища Windows. Синтетические данные, логи
+и файлы сеансов остаются в новых тестовых папках внутри ignored reports.
 Этот runner на машине
 разработчика не заменяет проверку без SDK на чистой Windows-системе.
 
@@ -138,5 +141,5 @@ cargo clippy --manifest-path ui/src-tauri/Cargo.toml --locked --offline --all-ta
 bun test ./tests/source-comments.test.mjs
 ```
 
-Решение — [ADR-0088](../architecture/decisions/0088-windows-channel-installation.md),
-результаты — [EV-174](../agent/verification/EV-174-windows-installer.md).
+Явная папка установки описана в [ADR-0099](../architecture/decisions/0099-explicit-windows-installation-root.md).
+Проверки новой раскладки ведутся в [EV-208](../agent/verification/EV-208-explicit-windows-directory.md).

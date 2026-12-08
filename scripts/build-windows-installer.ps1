@@ -26,8 +26,15 @@ $previousChannel = $env:ZEDONE_PACKAGE_CHANNEL
 $previousVersion = $env:ZEDONE_PACKAGE_VERSION
 $previousTarget = $env:CARGO_TARGET_DIR
 $previousFlags = $env:CARGO_ENCODED_RUSTFLAGS
+$previousPayload = $env:ZEDONE_INNO_PAYLOAD
+$previousTemp = $env:TEMP
+$previousTmp = $env:TMP
 Push-Location $repository
 try {
+    $buildTemp = Join-Path $buildRoot 'tmp'
+    New-Item -ItemType Directory -Path $buildTemp | Out-Null
+    $env:TEMP = $buildTemp
+    $env:TMP = $buildTemp
     $env:ZEDONE_PACKAGE_CHANNEL = $Channel
     $env:ZEDONE_PACKAGE_VERSION = $Version
     Invoke-Checked bun @('install', '--frozen-lockfile')
@@ -52,6 +59,8 @@ try {
     if ($LASTEXITCODE -ne 0 -or $information.channel -ne $Channel -or $information.version -ne $Version -or $information.identity.app_id -ne $identity.app_id -or $information.identity.http_port -ne $identity.http_port) { throw 'Compiled package identity mismatch.' }
     Invoke-Checked $compilerPath @('/Qp', "/DPackageId=$($identity.app_id)", "/DPackageName=$($identity.name)", "/DChannelDirectory=$($identity.directory)", "/DPackageChannel=$Channel", "/DPackageVersion=$Version", "/DSourceRoot=$repository", "/DPayloadDirectory=$payload", "/DOutputDirectory=$buildRoot", (Join-Path $repository 'packaging/windows/zedone.iss'))
     $installer = Join-Path $buildRoot "ZeDone-$Channel-$Version-windows-x64.exe"
+    $env:ZEDONE_INNO_PAYLOAD = Join-Path $buildRoot 'zedone-setup-payload.exe'
+    Invoke-Checked rustc @('--edition=2024', '--target=x86_64-pc-windows-msvc', '-C', 'target-feature=+crt-static', '-C', 'link-arg=/Brepro', '-C', 'link-arg=/INCREMENTAL:NO', '-O', '-o', $installer, 'packaging/windows/setup.rs')
     $receipt = [ordered]@{
         channel = $Channel
         version = $Version
@@ -75,5 +84,8 @@ finally {
     $env:ZEDONE_PACKAGE_VERSION = $previousVersion
     $env:CARGO_TARGET_DIR = $previousTarget
     $env:CARGO_ENCODED_RUSTFLAGS = $previousFlags
+    $env:ZEDONE_INNO_PAYLOAD = $previousPayload
+    $env:TEMP = $previousTemp
+    $env:TMP = $previousTmp
     Pop-Location
 }

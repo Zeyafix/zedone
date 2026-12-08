@@ -29,6 +29,130 @@ async fn call(service: &Service, secret: &str, id: u8, op: &str, p: Value) -> Va
     post(service, op, &request(id, op, p), secret).await
 }
 
+async fn tls_command_with_delayed_reply(
+    service: &Service,
+    admin: &PendingAccess,
+    operation: &str,
+    request: &str,
+) -> Result<CommandResponse<Value>, zedone_core::error::ErrorCode> {
+    let identity = channel::create_identity(&MemoryIdentity::default())
+        .await
+        .unwrap();
+    let pin = identity.fingerprint();
+    let dispatch_finished = Arc::new(tokio::sync::Notify::new());
+    let release_response = Arc::new(tokio::sync::Notify::new());
+    let router = http::router(service.clone()).layer(axum::middleware::from_fn({
+        let dispatch_finished = dispatch_finished.clone();
+        let release_response = release_response.clone();
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let dispatch_finished = dispatch_finished.clone();
+            let release_response = release_response.clone();
+            async move {
+                let response = next.run(request).await;
+                dispatch_finished.notify_one();
+                release_response.notified().await;
+                response
+            }
+        }
+    }));
+    let listener =
+        network::SecureListener::start("127.0.0.1:0".parse().unwrap(), Arc::new(identity), router)
+            .await
+            .unwrap();
+    let path = format!("/v1/commands/{operation}");
+    let credential = admin.credential();
+    let (response, ()) = tokio::join!(
+        network::command(
+            listener.address,
+            pin,
+            &path,
+            credential.0,
+            request.as_bytes(),
+        ),
+        async {
+            tokio::time::timeout(Duration::from_secs(10), dispatch_finished.notified())
+                .await
+                .unwrap();
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(16)).await;
+            tokio::time::resume();
+            release_response.notify_one();
+        },
+    );
+    listener.shutdown().await;
+    response
+}
+
+#[tokio::test]
+async fn space_restore_confirms_after_standard_tls_deadline_and_replays_after_restart() {
+    let (dir, storage, service, admin) = super::cards::setup_cards().await;
+    let secret = key(&admin);
+    let created = post(&service, "card.create", &super::cards::creation(), &secret).await;
+    assert_eq!(created["status"], "ok");
+    let before = call(&service, &secret, 2, "space.read", json!({"space": sid(1)})).await;
+    let trashed = call(
+        &service,
+        &secret,
+        3,
+        "space.trash",
+        json!({"space": sid(1), "expected": before["result"]["version"]}),
+    )
+    .await;
+    assert_eq!(trashed["result"]["state"], "trashed");
+    let restore = request(
+        4,
+        "space.restore",
+        json!({"space": sid(1), "expected": trashed["result"]["version"]}),
+    );
+    let reader = Arc::new(PendingAccess::generate().unwrap());
+    let (a, r) = (admin.clone(), reader.clone());
+    storage
+        .timed_transact(move |ctx, clock| {
+            ctx.issue_access(
+                &a.credential(),
+                clock,
+                &r,
+                &GrantScope::Spaces(BTreeMap::from([(sid(1), SpacePermission::Read)])),
+                None,
+            )
+        })
+        .await
+        .unwrap();
+    let denied = post(&service, "space.restore", &restore, &key(&reader)).await;
+    assert_eq!(denied["error"]["code"], "access_denied");
+    assert_eq!(
+        call(&service, &secret, 5, "space.read", json!({"space": sid(1)})).await["result"],
+        trashed["result"],
+    );
+
+    let restored = serde_json::to_value(
+        tls_command_with_delayed_reply(&service, &admin, "space.restore", &restore)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(restored["status"], "ok");
+    assert_eq!(restored["replayed"], false);
+    assert_eq!(restored["result"]["space"], sid(1));
+    assert_eq!(restored["result"]["state"], "active");
+    let card = call(
+        &service,
+        &secret,
+        6,
+        "card.read",
+        json!({"space": sid(1), "card": sid(3)}),
+    )
+    .await;
+    for field in ["card", "columns", "titles", "descriptions", "state"] {
+        assert_eq!(card["result"][field], created["result"][field]);
+    }
+
+    storage.shutdown().await.unwrap();
+    let replay = cli(&dir, &secret, "space.restore", &restore);
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["result"], restored["result"]);
+}
+
 #[tokio::test]
 async fn transfer_keeps_one_archive_and_one_import_across_transports_and_restart() {
     let (dir, storage, service, admin) = super::cards::setup_cards().await;
@@ -535,50 +659,9 @@ async fn staged_upload_and_summary_list_work_across_http_ipc_cli_and_tls() {
             .exists()
     );
 
-    let identity = channel::create_identity(&MemoryIdentity::default())
+    let replayed = tls_command_with_delayed_reply(&service, &admin, "space.import", &import_body)
         .await
         .unwrap();
-    let pin = identity.fingerprint();
-    let dispatch_finished = Arc::new(tokio::sync::Notify::new());
-    let release_response = Arc::new(tokio::sync::Notify::new());
-    let router = http::router(service.clone()).layer(axum::middleware::from_fn({
-        let dispatch_finished = dispatch_finished.clone();
-        let release_response = release_response.clone();
-        move |request: axum::extract::Request, next: axum::middleware::Next| {
-            let dispatch_finished = dispatch_finished.clone();
-            let release_response = release_response.clone();
-            async move {
-                let response = next.run(request).await;
-                dispatch_finished.notify_one();
-                release_response.notified().await;
-                response
-            }
-        }
-    }));
-    let listener =
-        network::SecureListener::start("127.0.0.1:0".parse().unwrap(), Arc::new(identity), router)
-            .await
-            .unwrap();
-    let credential = admin.credential();
-    let (replayed, ()) = tokio::join!(
-        network::command(
-            listener.address,
-            pin,
-            "/v1/commands/space.import",
-            credential.0,
-            import_body.as_bytes(),
-        ),
-        async {
-            tokio::time::timeout(Duration::from_secs(10), dispatch_finished.notified())
-                .await
-                .unwrap();
-            tokio::time::pause();
-            tokio::time::advance(Duration::from_secs(16)).await;
-            tokio::time::resume();
-            release_response.notify_one();
-        },
-    );
-    let replayed = replayed.unwrap();
     assert_eq!(
         serde_json::to_value(replayed).unwrap(),
         json!({"status": "ok", "replayed": true, "result": imported["result"]})
@@ -617,6 +700,5 @@ async fn staged_upload_and_summary_list_work_across_http_ipc_cli_and_tls() {
     let spaces = list_summary["result"]["spaces"].as_array().unwrap();
     assert_eq!(spaces.len(), 2);
     assert!(spaces.iter().all(|item| item.get("contents").is_none()));
-    listener.shutdown().await;
     storage.shutdown().await.unwrap();
 }

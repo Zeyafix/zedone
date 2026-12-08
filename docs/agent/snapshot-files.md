@@ -62,6 +62,8 @@ invalid_request без новой копии. Файл и исходник не 
 
 Обратные действия над копией — прежние правки, `space.trash`/`space.restore`
 с актуальной version. Они не затрагивают исходник и другие импорты.
+Для `space.restore` общий клиент ждёт до 60 с на попытку. При потере ответа
+повторяйте прежний запрос с тем же ID, чтобы получить сохранённый результат.
 Договор — [ADR-0076](../architecture/decisions/0076-authorized-space-transfer.md),
 проверки — [EV-149](verification/EV-149-authorized-space-transfer.md).
 

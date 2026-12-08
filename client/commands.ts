@@ -4,6 +4,10 @@ import validateResponse, { archiveByteLimit, operations, type Operation, type Pa
 export type { Operation, Response } from "../api/validate-response.js";
 type Schemas = components["schemas"];
 
+export function commandResponseTimeout(operation: Operation): number {
+  return operation === "space.import" || operation === "space.list" ? 60_000 : 10_000;
+}
+
 export interface Intention { readonly subject: string; readonly operation: Operation; readonly body: string }
 export interface IntentionStore {
   save(id: string, intention: Intention): Promise<void>;
@@ -83,7 +87,7 @@ export class CommandClient {
   async deliver(id: string): Promise<Delivery> {
     const intention = await this.store.load(id);
     if (!intention) throw new Error("missing_intention");
-    const timeoutMs = intention.operation === "space.import" ? 60_000 : 10_000;
+    const timeoutMs = commandResponseTimeout(intention.operation);
     let previous: Response | undefined;
     for (const [index, delay] of [0, 250, 1000].entries()) {
       if (delay) await pause(delay);

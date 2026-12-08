@@ -7,9 +7,7 @@ use axum::{
     routing::post,
 };
 use zedone_core::{
-    command::Command,
     error::{CommandError, ErrorCode},
-    snapshots::ImportSpace,
     wire::CommandResponse,
 };
 
@@ -94,8 +92,10 @@ async fn command(state: HttpState, request: Request, operation: &str) -> Respons
     let Ok(body) = to_bytes(body, crate::request_limit(operation)).await else {
         return failure(ErrorCode::InvalidRequest);
     };
-    if operation == ImportSpace::NAME
-        && let Some(received) = parts.extensions.get::<crate::network::ImportBodyReceived>()
+    if crate::network::has_extended_response_timeout(operation)
+        && let Some(received) = parts
+            .extensions
+            .get::<crate::network::ExtendedResponseBodyReceived>()
     {
         received.notify();
     }

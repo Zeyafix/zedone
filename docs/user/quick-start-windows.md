@@ -28,7 +28,7 @@ ZeDone пока находится в разработке. Готового п�
 2. Один раз подготовьте отдельную тестовую установку:
 
    ```powershell
-   .\target\debug\examples\shell-fixture.exe --prepare "$env:LOCALAPPDATA\ZeDone\Demo"
+   .\target\debug\examples\shell-fixture.exe --prepare "$PWD\docs\reports\windows-demo\Data"
    ```
 
    Дождитесь завершения без ошибки. Эта служебная программа создаёт тестовую
@@ -41,7 +41,7 @@ ZeDone пока находится в разработке. Готового п�
 3. Запустите ZeDone:
 
    ```powershell
-   .\target\debug\serve-shell.exe --data-directory "$env:LOCALAPPDATA\ZeDone\Demo"
+   .\target\debug\serve-shell.exe --data-directory "$PWD\docs\reports\windows-demo\Data"
    ```
 
 4. Терминал выведет адрес вида `http://127.0.0.1:54321`.
@@ -70,7 +70,7 @@ ZeDone пока находится в разработке. Готового п�
 Адрес сохраняется: прежнюю вкладку можно обновить после запуска сервера.
 Пространства и колонки сохраняются в той же локальной базе.
 
-Тестовые данные находятся в `%LOCALAPPDATA%\ZeDone\Demo`. Не передавайте
+Тестовые данные находятся в `docs/reports/windows-demo/Data` от корня проекта. Не передавайте
 содержимое этой папки другим людям: вместе с базой там хранится локальный доступ.
 Чтобы полностью удалить тестовую установку, сначала остановите сервер,
 затем удалите только эту папку через Проводник. Это удалит её данные без восстановления.
@@ -87,9 +87,9 @@ ZeDone пока находится в разработке. Готового п�
 Из PowerShell доступны те же действия:
 
 ```powershell
-.\target\debug\zedone-desktop.exe --data-directory "$env:LOCALAPPDATA\ZeDone\Demo" --control status
-.\target\debug\zedone-desktop.exe --data-directory "$env:LOCALAPPDATA\ZeDone\Demo" --control open
-.\target\debug\zedone-desktop.exe --data-directory "$env:LOCALAPPDATA\ZeDone\Demo" --control stop
+.\target\debug\zedone-desktop.exe --data-directory "$PWD\docs\reports\windows-demo\Data" --control status
+.\target\debug\zedone-desktop.exe --data-directory "$PWD\docs\reports\windows-demo\Data" --control open
+.\target\debug\zedone-desktop.exe --data-directory "$PWD\docs\reports\windows-demo\Data" --control stop
 ```
 
 Используйте тот каталог, который подготовили ранее. Прикладной ключ агента

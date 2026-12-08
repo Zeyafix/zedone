@@ -9,9 +9,11 @@ AppVersion={#PackageVersion}
 AppVerName={#PackageName} {#PackageVersion}
 AppPublisher=ZeDone
 AppPublisherURL=https://github.com/Zeyafix/zedone
-DefaultDirName={localappdata}\Programs\ZeDone\{#ChannelDirectory}
+DefaultDirName={src}
 UsePreviousAppDir=no
 DisableDirPage=yes
+CreateUninstallRegKey=no
+UpdateUninstallLogAppName=no
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=
@@ -19,7 +21,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 OutputDir={#OutputDirectory}
-OutputBaseFilename=ZeDone-{#PackageChannel}-{#PackageVersion}-windows-x64
+OutputBaseFilename=zedone-setup-payload
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -67,6 +69,7 @@ russian.CleanupUnknown=Неучтённые члены, обнаруженные
 
 [Dirs]
 Name: "{app}\Backups"
+Name: "{app}\Temp"
 
 [Files]
 Source: "{#PayloadDirectory}\zedone-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion notimestamp
@@ -74,9 +77,7 @@ Source: "{#SourceRoot}\LICENSE"; DestDir: "{app}"; Flags: notimestamp
 Source: "{#SourceRoot}\packaging\legal\CC-BY-NC-SA-4.0.txt"; DestDir: "{app}\legal"; Flags: notimestamp
 Source: "{#SourceRoot}\packaging\legal\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}\legal"; Flags: notimestamp
 Source: "{#SourceRoot}\packaging\legal\ANDROID-SERVICES.txt"; DestDir: "{app}\legal"; Flags: notimestamp
-
-[Icons]
-Name: "{userprograms}\{#PackageName}"; Filename: "{app}\zedone-desktop.exe"; WorkingDir: "{app}"
+Source: "{#SourceRoot}\packaging\windows\Uninstall.cmd"; DestDir: "{app}"; Flags: ignoreversion notimestamp uninsneveruninstall
 
 [INI]
 Filename: "{app}\installation.ini"; Section: "Package"; Key: "Channel"; String: "{#PackageChannel}"; Flags: uninsdeleteentry uninsdeletesectionifempty
@@ -86,7 +87,7 @@ Filename: "{app}\installation.ini"; Section: "Package"; Key: "Version"; String: 
 Type: files; Name: "{app}\installation.ini"
 
 [Run]
-Filename: "{app}\zedone-desktop.exe"; Description: "{cm:LaunchProgram,{#PackageName}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\zedone-desktop.exe"; Description: "{cm:LaunchProgram,{#PackageName}}"; Flags: nowait postinstall skipifsilent unchecked
 
 [Code]
 var
@@ -103,14 +104,24 @@ function CreateFileW(Name: String; Access, Share: LongWord; Security: LongWord;
 function CloseHandle(Handle: THandle): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
 
-function DataDirectory: String;
-begin
-  Result := ExpandConstant('{localappdata}\ZeDone\{#ChannelDirectory}');
-end;
-
 function InstallDirectory: String;
 begin
-  Result := ExpandConstant('{localappdata}\Programs\ZeDone\{#ChannelDirectory}');
+  Result := ExpandConstant('{app}');
+end;
+
+function DataDirectory: String;
+begin
+  Result := InstallDirectory + '\Data';
+end;
+
+function IsChosenDirectory(EnvironmentName: String): Boolean;
+var
+  Expected: String;
+begin
+  Expected := GetEnv(EnvironmentName);
+  Result := (Expected <> '') and (CompareText(
+    RemoveBackslashUnlessRoot(ExpandFileName(InstallDirectory)),
+    RemoveBackslashUnlessRoot(ExpandFileName(Expected))) = 0);
 end;
 
 procedure ReleaseUpdateLock;
@@ -163,12 +174,15 @@ var
   InstalledVersion, NewVersion: Int64;
 begin
   Result := '';
-  if CompareText(RemoveBackslashUnlessRoot(ExpandFileName(ExpandConstant('{app}'))),
-    RemoveBackslashUnlessRoot(ExpandFileName(InstallDirectory))) <> 0 then begin
-    Result := 'This channel must use its own per-user installation directory.';
+  if not IsChosenDirectory('ZEDONE_INSTALL_ROOT') then begin
+    Result := 'Start the ZeDone installer and choose the installation directory.';
     exit;
   end;
   Marker := DataDirectory + '\zedone.package.ini';
+  if FileExists(InstallDirectory + '\zedone-desktop.exe') and not FileExists(Marker) then begin
+    Result := 'This installation uses a different data layout. Choose a new directory and restore an explicitly selected backup.';
+    exit;
+  end;
   if FileExists(Marker) then begin
     PreviousChannel := GetIniString('Package', 'Channel', '', Marker);
     PreviousVersion := GetIniString('Package', 'Version', '', Marker);
@@ -385,6 +399,12 @@ function InitializeUninstall: Boolean;
 var
   Error, StatusFile, Phase: String;
 begin
+  if not IsChosenDirectory('ZEDONE_UNINSTALL_ROOT') then begin
+    Result := False;
+    if not UninstallSilent then
+      MsgBox('Start Uninstall.cmd in this installation directory.', mbError, MB_OK);
+    exit;
+  end;
   Error := LockForUpdate;
   Result := Error = '';
   if not Result and not UninstallSilent then

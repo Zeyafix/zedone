@@ -5,6 +5,10 @@
 [ADR-0087](0087-desktop-application-control.md). Результаты —
 [EV-174](../../agent/verification/EV-174-windows-installer.md).
 
+Уточнение от 2026-12-07 о явно выбранном корне и локальных путях Windows
+поставки описано в [ADR-0099](0099-explicit-windows-installation-root.md).
+Ниже описан исходный вариант установки.
+
 `packaging/windows/channels.json` — единственный источник AppId, видимого
 имени, суффикса каталогов и HTTP-порта stable/nightly. PowerShell сборка,
 Vite title и Rust host читают тот же файл. Канал/четырёхкомпонентная версия

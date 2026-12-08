@@ -230,6 +230,177 @@ pub fn write(path: &Path, bytes: &[u8], create: bool) -> StorageResult<()> {
     sync(path.parent().ok_or(StorageError::Unavailable)?)
 }
 
+struct ExternalWriter<'a> {
+    path: &'a Path,
+    offset: u64,
+    buf: Vec<u8>,
+}
+
+impl<'a> ExternalWriter<'a> {
+    fn new(path: &'a Path) -> Self {
+        Self {
+            path,
+            offset: 0,
+            buf: Vec::with_capacity(65536),
+        }
+    }
+
+    fn flush_chunk(&mut self) -> std::io::Result<()> {
+        if self.buf.is_empty() {
+            return Ok(());
+        }
+        let len = self.buf.len() as u64;
+        append(self.path, self.offset, &self.buf)
+            .map_err(|_| std::io::Error::other("backup append failed"))?;
+        self.offset = self
+            .offset
+            .checked_add(len)
+            .ok_or_else(|| std::io::Error::other("backup offset overflow"))?;
+        self.buf.clear();
+        Ok(())
+    }
+}
+
+impl Write for ExternalWriter<'_> {
+    fn write(&mut self, mut input: &[u8]) -> std::io::Result<usize> {
+        let total = input.len();
+        while !input.is_empty() {
+            let space = 65536 - self.buf.len();
+            let take = input.len().min(space);
+            self.buf.extend_from_slice(&input[..take]);
+            input = &input[take..];
+            if self.buf.len() == 65536 {
+                self.flush_chunk()?;
+            }
+        }
+        Ok(total)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.flush_chunk()
+    }
+}
+
+pub(crate) fn write_stream<R>(
+    path: &Path,
+    create: bool,
+    work: impl FnOnce(&mut dyn Write) -> StorageResult<R>,
+) -> StorageResult<R> {
+    if let Some(reply) = external(path, if create { "create" } else { "write" }, Some(&[]), 0) {
+        reply?;
+        let mut writer = ExternalWriter::new(path);
+        let result = work(&mut writer)?;
+        io(writer.flush())?;
+        return Ok(result);
+    }
+    if !create && exists(path)? && !io(fs::symlink_metadata(path))?.file_type().is_file() {
+        return Err(StorageError::InvalidDatabase);
+    }
+    let mut file = io(fs::OpenOptions::new()
+        .write(true)
+        .create_new(create)
+        .create(!create)
+        .truncate(!create)
+        .open(path))?;
+    let result = {
+        let mut writer = std::io::BufWriter::with_capacity(65536, &mut file);
+        let result = work(&mut writer)?;
+        io(writer.flush())?;
+        result
+    };
+    io(file.sync_all())?;
+    sync(path.parent().ok_or(StorageError::Unavailable)?)?;
+    Ok(result)
+}
+
+pub(crate) enum BackupReader {
+    File(fs::File),
+    External {
+        path: std::path::PathBuf,
+        len: u64,
+        pos: u64,
+        cached_offset: u64,
+        cached: Vec<u8>,
+    },
+}
+
+impl Read for BackupReader {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::File(file) => file.read(out),
+            Self::External {
+                path,
+                pos,
+                cached_offset,
+                cached,
+                ..
+            } => {
+                if out.is_empty() {
+                    return Ok(0);
+                }
+                if *pos < *cached_offset || *pos >= *cached_offset + cached.len() as u64 {
+                    let fetched = chunk(path, *pos)
+                        .map_err(|_| std::io::Error::other("backup chunk read failed"))?;
+                    *cached_offset = *pos;
+                    *cached = fetched;
+                    if cached.is_empty() {
+                        return Ok(0);
+                    }
+                }
+                let start = (*pos - *cached_offset) as usize;
+                let avail = cached.len() - start;
+                let n = out.len().min(avail);
+                out[..n].copy_from_slice(&cached[start..start + n]);
+                *pos += n as u64;
+                Ok(n)
+            }
+        }
+    }
+}
+
+impl std::io::Seek for BackupReader {
+    fn seek(&mut self, from: std::io::SeekFrom) -> std::io::Result<u64> {
+        match self {
+            Self::File(file) => file.seek(from),
+            Self::External { len, pos, .. } => {
+                let target = match from {
+                    std::io::SeekFrom::Start(offset) => offset as i128,
+                    std::io::SeekFrom::End(delta) => *len as i128 + delta as i128,
+                    std::io::SeekFrom::Current(delta) => *pos as i128 + delta as i128,
+                };
+                if target < 0 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "negative seek",
+                    ));
+                }
+                *pos = target as u64;
+                Ok(*pos)
+            }
+        }
+    }
+}
+
+pub(crate) fn open_reader(path: &Path, expected_len: usize) -> StorageResult<BackupReader> {
+    if path.to_str().is_some_and(|text| text.starts_with("saf-")) {
+        if !exists(path)? {
+            return Err(StorageError::InvalidDatabase);
+        }
+        return Ok(BackupReader::External {
+            path: path.to_path_buf(),
+            len: expected_len as u64,
+            pos: 0,
+            cached_offset: 0,
+            cached: Vec::new(),
+        });
+    }
+    let meta = io(fs::symlink_metadata(path))?;
+    if !meta.file_type().is_file() || meta.len() != expected_len as u64 {
+        return Err(StorageError::InvalidDatabase);
+    }
+    Ok(BackupReader::File(io(fs::File::open(path))?))
+}
+
 pub fn remove_file(path: &Path) -> StorageResult<()> {
     if !exists(path)? {
         return Ok(());

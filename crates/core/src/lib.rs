@@ -44,7 +44,7 @@ use utoipa::OpenApi;
         invitations::create, invitations::inspect, invitations::cancel, invitations::list,
         pairing::inspect, pairing::cancel, pairing::list, pairing::confirm, pairing::reject, pairing::unlink,
         sync::inspect, sync::select, sync::pause, sync::catalog, sync::pull, sync::push,
-        spaces::create, spaces::read, spaces::list, spaces::rename, snapshots::export, snapshots::import,
+        spaces::create, spaces::read, spaces::list, spaces::rename, snapshots::export, snapshots::import, snapshots::write_upload, snapshots::abort_upload,
         recovery::inspect, recovery::restore, recovery::read_backup, recovery::pause,
         recovery::missing::inspect, recovery::missing::restore,
         spaces::trash, spaces::restore, spaces::resolve_name, spaces::resolve_deletion,

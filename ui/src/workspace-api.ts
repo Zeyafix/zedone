@@ -16,11 +16,14 @@ export type TrashPreview = Schemas["TrashPreview"];
 export type HistoryPreview = Schemas["HistoryPreview"];
 export type CardHistory = Schemas["CardHistory"];
 export type CardTextVersion = Schemas["CardTextVersion"];
+export type StagedArchive = Schemas["StagedArchive"];
 export type TagMutation = "tag.create" | "tag.rename" | "tag.delete" | "card.set_tag" | "card.resolve_tag" | "tag.resolve_names" | "tag.resolve_deletion";
 export type EditorMutation = "card.begin_editing" | "card.autosave" | "card.finish_editing" | "card.set_completed";
 export type Mutation = Extract<Operation, `${"space" | "column" | "card"}.${"create" | "rename" | "resolve_name" | "resolve_deletion" | "trash" | "restore" | "move"}`> | EditorMutation | TagMutation | "trash.purge" | "trash.resolve_purge" | "card.restore_text" | "card.resolve_text" | "card.resolve_placement" | "column.resolve_position" | "history.clear";
 export const pendingChanged = "zedone:pending";
 type Reads = {
+  "archive.upload.write": Schemas["ArchiveUploadStatus"];
+  "archive.upload.abort": Schemas["AbortedArchiveUpload"];
   "backups.folders": Schemas["BackupFolders"];
   "backups.location.inspect": Schemas["BackupLocation"];
   "backups.catalog": Schemas["BackupCatalog"];
@@ -114,7 +117,18 @@ export async function deliverMutation(id: string) {
   finally { window.dispatchEvent(new Event(pendingChanged)); }
 }
 export async function forgetMutation(id: string) {
-  await store().remove(id); window.dispatchEvent(new Event(pendingChanged));
+  const saved = store();
+  const intention = await saved.load(id).catch(() => undefined);
+  await saved.remove(id);
+  window.dispatchEvent(new Event(pendingChanged));
+  if (intention?.operation === "space.import") {
+    try {
+      const upload = (JSON.parse(intention.body)?.parameters as { upload?: { upload?: string } } | undefined)?.upload?.upload;
+      if (typeof upload === "string" && /^[a-f0-9]{32}$/.test(upload)) {
+        await read("archive.upload.abort", { upload }).catch(() => {});
+      }
+    } catch {}
+  }
 }
 
 export const errorMessage = (error: unknown): string => {

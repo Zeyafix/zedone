@@ -3,7 +3,17 @@ import { archiveByteLimit } from "../../api/validate-response.js";
 
 export const fileLimit = archiveByteLimit;
 export const fileLimitLabel = `${fileLimit / 1024 / 1024} МиБ`;
-const chunkBytes = 64 * 1024;
+const chunkBytes = 256 * 1024;
+export type StagedArchive = { upload: string; bytes: number; sha256: string };
+export type UploadWriter = {
+  write: (parameters: { upload: string; offset: number; chunk: string; final: boolean }) => Promise<{ upload: string; bytes: number; finalized: boolean; sha256?: string | null }>;
+  abort: (upload: string) => Promise<unknown>;
+};
+function randomUploadId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  if (bytes.every(byte => byte === 0)) throw new Error("unavailable");
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
 function validateArchive(archive: string) {
   if (!archive.length || archive.length > fileLimit * 2 || archive.length % 2 || /[^0-9a-f]/.test(archive)) throw new Error("invalid_file");
 }
@@ -27,6 +37,36 @@ export function decodeArchive(archive: string): Uint8Array<ArrayBuffer> {
 export async function readArchive(file: File): Promise<string> {
   if (!file.size || file.size > fileLimit) throw new Error("invalid_file");
   return encodeArchive(new Uint8Array(await file.slice(0, fileLimit + 1).arrayBuffer()));
+}
+export async function stageArchiveFile(file: File, writer: UploadWriter): Promise<StagedArchive> {
+  if (!file.size || file.size > fileLimit) throw new Error("invalid_file");
+  const upload = randomUploadId();
+  let offset = 0;
+  let started = false;
+  try {
+    while (offset < file.size) {
+      const end = Math.min(offset + chunkBytes, file.size);
+      const buffer = await file.slice(offset, end).arrayBuffer().catch(() => { throw new Error("file_read"); });
+      const bytes = new Uint8Array(buffer);
+      if (!bytes.length || offset + bytes.length > fileLimit) throw new Error("invalid_file");
+      const chunk = encodeArchive(bytes);
+      const finish = offset + bytes.length >= file.size;
+      started = true;
+      const status = await writer.write({ upload, offset, chunk, final: finish });
+      if (status.upload !== upload || status.bytes !== offset + bytes.length || status.finalized !== finish) {
+        throw new Error("unavailable");
+      }
+      offset = status.bytes;
+      if (finish) {
+        if (typeof status.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(status.sha256)) throw new Error("unavailable");
+        return { upload, bytes: status.bytes, sha256: status.sha256 };
+      }
+    }
+    throw new Error("invalid_file");
+  } catch (error) {
+    if (started) await writer.abort(upload).catch(() => {});
+    throw error;
+  }
 }
 export const nativeFiles = () => isTauri();
 type FileReply = { status: "ok"; token?: string; archive?: string; offset?: number; done?: boolean } | { status: "cancelled" | "unavailable" | "invalid_file" };
@@ -62,6 +102,51 @@ export async function openNativeArchive(): Promise<string | undefined> {
       const closed = await invoke<FileReply>("snapshot_file_close", { token, commit: false });
       if (closed.status !== "ok") throw new Error("file_read");
     } catch (error) { if (read) throw error; }
+  }
+}
+export async function stageNativeArchive(writer: UploadWriter): Promise<StagedArchive | undefined> {
+  const token = selectedToken(await invoke<FileReply>("snapshot_file_open").catch(() => { throw new Error("file_read"); }));
+  if (!token) return undefined;
+  const upload = randomUploadId();
+  let offset = 0;
+  let started = false;
+  let finished = false;
+  let readComplete = false;
+  try {
+    for (;;) {
+      const reply = await invoke<FileReply>("snapshot_file_read", { token, offset }).catch(() => { throw new Error("file_read"); });
+      if (reply.status !== "ok") throw new Error(reply.status === "invalid_file" ? "invalid_file" : "file_read");
+      const hex = reply.archive;
+      if (typeof hex !== "string" || hex.length > chunkBytes * 2 || hex.length % 2 || /[^0-9a-f]/.test(hex)
+          || typeof reply.done !== "boolean" || !hex.length && !reply.done
+          || reply.offset !== offset + hex.length / 2 || reply.offset > fileLimit) throw new Error("invalid_file");
+      if (!hex.length && offset === 0) throw new Error("invalid_file");
+      started = true;
+      const status = await writer.write({ upload, offset, chunk: hex, final: reply.done });
+      if (status.upload !== upload || status.bytes !== reply.offset || status.finalized !== reply.done) {
+        throw new Error("unavailable");
+      }
+      offset = status.bytes;
+      if (reply.done) {
+        if (!offset || typeof status.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(status.sha256)) throw new Error("unavailable");
+        readComplete = true;
+        finished = true;
+        return { upload, bytes: status.bytes, sha256: status.sha256 };
+      }
+    }
+  } catch (error) {
+    if (started && !finished) await writer.abort(upload).catch(() => {});
+    throw error;
+  } finally {
+    try {
+      const closed = await invoke<FileReply>("snapshot_file_close", { token, commit: false });
+      if (closed.status !== "ok") throw new Error("file_read");
+    } catch (error) {
+      if (readComplete) {
+        await writer.abort(upload).catch(() => {});
+        throw error;
+      }
+    }
   }
 }
 export async function saveArchive(archive: string): Promise<"saved" | "cancelled" | "download"> {

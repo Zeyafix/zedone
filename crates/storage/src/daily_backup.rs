@@ -404,8 +404,18 @@ impl Storage {
                         return Ok((true, false));
                     }
                     if changed || s.policy.last_failure().is_some() {
-                        let (graph, index) = ctx.read().space(&space)?;
-                        if !crate::spaces::has_supported_contents(graph, index)? {
+                        let supported =
+                            if let Some((graph, index)) = ctx.read().cached_space(&space)? {
+                                crate::spaces::has_supported_contents(graph, index)?
+                            } else if let Some((graph, index)) =
+                                crate::document::load_large_space_summary(ctx.connection(), &space)?
+                            {
+                                crate::spaces::has_supported_contents(&graph, &index)?
+                            } else {
+                                let (graph, index) = ctx.read().space(&space)?;
+                                crate::spaces::has_supported_contents(graph, index)?
+                            };
+                        if !supported {
                             return Ok((false, false));
                         }
                         let _ = attempt(ctx.connection(), &space, Trigger::Automatic, &sample)?;

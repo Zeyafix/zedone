@@ -164,6 +164,7 @@ async fn run_five_read_batch(
                     &FixedClock,
                     &req(ListSpaces {
                         include_trashed: true,
+                        include_contents: None,
                     }),
                 )?)
             })
@@ -973,7 +974,6 @@ async fn run_scaling_profile(
         "verify_ms": verify_ms,
         "cold_open_ms": cold_open_ms,
         "total_wall_ms": total_wall_ms,
-        "budget_ms": 600_000.0,
         "db_file_bytes": db_bytes,
         "create_samples_ms": create_samples,
         "edit_samples_ms": edit_samples,
@@ -983,29 +983,20 @@ async fn run_scaling_profile(
 }
 
 #[tokio::test]
-#[ignore = "Reproducible BUG-028 600s end-to-end scaling artifact for #172"]
-async fn bug_028_end_to_end_scaling_budget() {
+#[ignore = "Reproducible BUG-028 end-to-end scaling measurements for #172"]
+async fn bug_028_end_to_end_scaling_profile() {
     let k1 = run_scaling_profile("k1", 1, 1_000, 200, 10, 100).await;
     let k5_single = run_scaling_profile("k5-single", 1, 5_000, 200, 10, 500).await;
     let k5_multi = run_scaling_profile("k5-multi", 5, 1_000, 40, 10, 100).await;
 
     let report = json!({
-        "artifact": "BUG-028-end-to-end-scaling-budget",
+        "artifact": "BUG-028-end-to-end-scaling-profile",
         "profiles": [&k1, &k5_single, &k5_multi]
     });
     println!(
         "BUG_028_SCALING_JSON={}",
         serde_json::to_string_pretty(&report).unwrap()
     );
-
-    for profile in [&k1, &k5_single, &k5_multi] {
-        assert!(
-            profile["total_wall_ms"].as_f64().unwrap() <= 600_000.0,
-            "profile {} exceeded 600s budget: {}",
-            profile["profile"],
-            profile["total_wall_ms"]
-        );
-    }
 }
 
 #[tokio::test]

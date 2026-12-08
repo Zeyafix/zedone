@@ -17,7 +17,7 @@ pub struct FileReply {
     done: Option<bool>,
 }
 
-const CHUNK_BYTES: usize = 64 * 1024;
+const CHUNK_BYTES: usize = 256 * 1024;
 
 async fn access<R: Runtime>(app: tauri::AppHandle<R>, write: bool) -> Result<FileReply, ()> {
     app.state::<Files<R>>()

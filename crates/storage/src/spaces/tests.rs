@@ -164,7 +164,8 @@ async fn creation_keeps_existing_modes_and_admin_separate_and_replay_never_regra
         req(
             7,
             ListSpaces {
-                include_trashed: false
+                include_trashed: false,
+                include_contents: None,
             }
         )
     )
@@ -177,7 +178,8 @@ async fn creation_keeps_existing_modes_and_admin_separate_and_replay_never_regra
         req(
             8,
             ListSpaces {
-                include_trashed: true
+                include_trashed: true,
+                include_contents: None,
             }
         )
     )
@@ -257,7 +259,8 @@ async fn creation_keeps_existing_modes_and_admin_separate_and_replay_never_regra
         req(
             7,
             ListSpaces {
-                include_trashed: false
+                include_trashed: false,
+                include_contents: None,
             }
         )
     )
@@ -282,7 +285,8 @@ async fn creation_keeps_existing_modes_and_admin_separate_and_replay_never_regra
             req(
                 11,
                 ListSpaces {
-                    include_trashed: false
+                    include_trashed: false,
+                    include_contents: None,
                 }
             )
         )
@@ -423,7 +427,8 @@ async fn lifecycle_replays_preserve_late_renames_restore_groups_and_restart_iden
             req(
                 6,
                 ListSpaces {
-                    include_trashed: false
+                    include_trashed: false,
+                    include_contents: None,
                 }
             )
         )
@@ -440,7 +445,8 @@ async fn lifecycle_replays_preserve_late_renames_restore_groups_and_restart_iden
             req(
                 7,
                 ListSpaces {
-                    include_trashed: true
+                    include_trashed: true,
+                    include_contents: None,
                 }
             )
         )
@@ -644,7 +650,8 @@ async fn conflicts_are_visible_once_sorted_first_and_cannot_be_overwritten_by_re
         req(
             5,
             ListSpaces {
-                include_trashed: false
+                include_trashed: false,
+                include_contents: None,
             }
         )
     )
@@ -907,4 +914,90 @@ fn projection_converges_across_delivery_order_and_rejects_unsupported_or_invalid
             Err(StorageError::InvalidDatabase)
         );
     }
+}
+
+#[tokio::test]
+async fn space_list_without_contents_matches_full_summary_metadata() {
+    let (_dir, storage, admin) = setup().await;
+    run!(&storage, admin, create, creation(1, 1, "Alpha")).unwrap();
+    run!(&storage, admin, create, creation(2, 2, "Beta")).unwrap();
+    let a = admin.clone();
+    storage
+        .transact(move |ctx| {
+            zedone_core::columns::create(
+                ctx,
+                &a.credential(),
+                &Now,
+                &req(
+                    20,
+                    zedone_core::columns::CreateColumn {
+                        space: sid(1),
+                        column: sid(10),
+                        name: "Inbox".into(),
+                    },
+                ),
+            )?;
+            zedone_core::cards::create(
+                ctx,
+                &a.credential(),
+                &Now,
+                &req(
+                    21,
+                    zedone_core::cards::CreateCard {
+                        space: sid(1),
+                        column: sid(10),
+                        card: sid(20),
+                        title: "Task".into(),
+                        description: "Body".into(),
+                    },
+                ),
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let full = run!(
+        &storage,
+        admin,
+        list,
+        req(
+            3,
+            ListSpaces {
+                include_trashed: true,
+                include_contents: Some(true),
+            }
+        )
+    )
+    .unwrap()
+    .result;
+    let summary = run!(
+        &storage,
+        admin,
+        list,
+        req(
+            4,
+            ListSpaces {
+                include_trashed: true,
+                include_contents: Some(false),
+            }
+        )
+    )
+    .unwrap()
+    .result;
+
+    assert_eq!(full.spaces.len(), 2);
+    assert_eq!(summary.spaces.len(), 2);
+    for (left, right) in full.spaces.iter().zip(summary.spaces.iter()) {
+        assert_eq!(left.space, right.space);
+        assert_eq!(left.names, right.names);
+        assert_eq!(left.state, right.state);
+        assert_eq!(left.deletion_groups, right.deletion_groups);
+        assert_eq!(left.version, right.version);
+        assert_eq!(left.empty, right.empty);
+        assert!(left.contents.is_some());
+        assert!(right.contents.is_none());
+    }
+    assert!(!summary.spaces[0].empty);
+    assert!(summary.spaces[1].empty);
 }

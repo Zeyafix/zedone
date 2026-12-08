@@ -1,11 +1,17 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     io::{Read, Write},
 };
 
-use automerge::{ActorId, Automerge, Change, ReadDoc, sync::State, transaction::Transaction};
+use automerge::{
+    ActorId, Automerge, Change, ChangeHash, ReadDoc, ScalarValue,
+    legacy::{Key, OpType},
+    sync::State,
+    transaction::Transaction,
+};
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use rusqlite::{Connection, OptionalExtension};
+use sha2::{Digest, Sha256};
 use zedone_core::replay::RecordedCommand;
 
 use crate::{StorageError, StorageResult, space_index::SpaceIndex};
@@ -57,7 +63,10 @@ pub(crate) fn decode_recorded_blob(stored: Vec<u8>) -> StorageResult<Vec<u8>> {
 }
 
 const MAX_CACHED_SPACES: usize = 16;
-const MAX_CACHED_BYTES: usize = 128 * 1024 * 1024;
+const MAX_CACHED_BYTES: usize = 64 * 1024 * 1024;
+const STREAM_LOAD_THRESHOLD_BYTES: usize = 4 * 1024 * 1024;
+const SUMMARY_COMPACT_THRESHOLD_BYTES: usize = 16 * 1024 * 1024;
+const APPLY_BATCH_SIZE: usize = 64;
 
 pub(crate) struct CachedSpace {
     pub(crate) graph: Automerge,
@@ -68,6 +77,7 @@ pub(crate) struct CachedSpace {
 pub(crate) struct FlushedDocuments {
     spaces: Vec<(String, CachedSpace)>,
     expected_gen_bumps: i64,
+    pub(crate) cleanup_uploads: bool,
 }
 
 pub(crate) struct DocumentCache {
@@ -115,9 +125,9 @@ impl DocumentCache {
     }
 
     fn total_bytes(&self) -> usize {
-        self.entries
-            .values()
-            .fold(0usize, |acc, s| acc.saturating_add(s.index.approx_bytes()))
+        self.entries.values().fold(0usize, |acc, s| {
+            acc.saturating_add(s.index.approx_bytes().saturating_mul(2))
+        })
     }
 
     fn evict_if_needed(&mut self) {
@@ -206,7 +216,140 @@ fn data_version(connection: &Connection) -> StorageResult<i64> {
     Ok(connection.pragma_query_value(None, "data_version", |r| r.get(0))?)
 }
 
-fn load_space(connection: &Connection, space: &str) -> StorageResult<CachedSpace> {
+fn compact_description_text(text: &str) -> String {
+    if text.len() <= 128 {
+        format!("r:{text}")
+    } else {
+        let digest = Sha256::digest(text.as_bytes());
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        let mut hex = String::with_capacity(66);
+        hex.push_str("h:");
+        for byte in digest {
+            hex.push(DIGITS[(byte >> 4) as usize] as char);
+            hex.push(DIGITS[(byte & 15) as usize] as char);
+        }
+        hex
+    }
+}
+
+pub(crate) fn compact_decoded_change(
+    decoded: &automerge::legacy::Change,
+    mut deps: Vec<ChangeHash>,
+) -> Change {
+    deps.sort();
+    let operations = decoded
+        .operations
+        .iter()
+        .map(|op| {
+            if let Key::Map(field) = &op.key
+                && field.as_str() == "description"
+                && let OpType::Put(ScalarValue::Str(text)) = &op.action
+            {
+                let mut compacted = op.clone();
+                compacted.action = OpType::Put(ScalarValue::Str(
+                    compact_description_text(text.as_str()).into(),
+                ));
+                compacted
+            } else {
+                op.clone()
+            }
+        })
+        .collect();
+    Change::from(automerge::legacy::Change {
+        operations,
+        actor_id: decoded.actor_id.clone(),
+        hash: None,
+        seq: decoded.seq,
+        start_op: decoded.start_op,
+        time: decoded.time,
+        message: decoded.message.clone(),
+        deps,
+        extra_bytes: decoded.extra_bytes.clone(),
+        author: decoded.author.clone(),
+    })
+}
+
+pub(crate) fn compact_description_change(raw: &Change, deps: Vec<ChangeHash>) -> Change {
+    let mut decoded = raw.decode();
+    let mut changed = decoded.deps != deps;
+    for op in &mut decoded.operations {
+        if let Key::Map(field) = &op.key
+            && field.as_str() == "description"
+            && let OpType::Put(ScalarValue::Str(text)) = &mut op.action
+        {
+            *text = compact_description_text(text.as_str()).into();
+            changed = true;
+        }
+    }
+    if !changed {
+        return raw.clone();
+    }
+    decoded.deps = deps;
+    decoded.deps.sort();
+    decoded.hash = None;
+    Change::from(decoded)
+}
+
+fn topo_order_lenient(hashes: &[ChangeHash], deps_list: &[Vec<ChangeHash>]) -> (Vec<usize>, bool) {
+    let count = hashes.len();
+    let mut by_hash = HashMap::with_capacity(count);
+    for (idx, &hash) in hashes.iter().enumerate() {
+        by_hash.insert(hash, idx);
+    }
+    let mut indeg = vec![0u32; count];
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); count];
+    let mut missing = vec![false; count];
+    let mut has_orphans = false;
+    for (idx, deps) in deps_list.iter().enumerate() {
+        for dep in deps {
+            if let Some(&parent) = by_hash.get(dep) {
+                children[parent].push(idx);
+                indeg[idx] += 1;
+            } else {
+                missing[idx] = true;
+                has_orphans = true;
+            }
+        }
+    }
+    let mut ready = VecDeque::new();
+    for idx in 0..count {
+        if indeg[idx] == 0 && !missing[idx] {
+            ready.push_back(idx);
+        }
+    }
+    let mut order = Vec::with_capacity(count);
+    let mut emitted = vec![false; count];
+    while let Some(u) = ready.pop_front() {
+        emitted[u] = true;
+        order.push(u);
+        for &v in &children[u] {
+            indeg[v] -= 1;
+            if indeg[v] == 0 && !missing[v] {
+                ready.push_back(v);
+            }
+        }
+    }
+    if order.len() < count {
+        has_orphans = true;
+        for (idx, &done) in emitted.iter().enumerate() {
+            if !done {
+                order.push(idx);
+            }
+        }
+    }
+    (order, has_orphans)
+}
+
+fn space_raw_bytes(connection: &Connection, space: &str) -> StorageResult<usize> {
+    let raw: i64 = connection.query_row(
+        "SELECT coalesce(sum(length(bytes)), 0) FROM changes WHERE space = ?1",
+        [space],
+        |r| r.get(0),
+    )?;
+    usize::try_from(raw).map_err(|_| StorageError::Unavailable)
+}
+
+fn load_actor(connection: &Connection, space: &str) -> StorageResult<ActorId> {
     let actor: Vec<u8> = connection
         .query_row(
             "SELECT actor FROM documents WHERE space = ?1",
@@ -217,29 +360,181 @@ fn load_space(connection: &Connection, space: &str) -> StorageResult<CachedSpace
         .ok_or(StorageError::Rejected(zedone_core::error::CommandError {
             code: zedone_core::error::ErrorCode::NotFound,
         }))?;
-    let mut graph = Automerge::new().with_actor(ActorId::from(actor));
+    Ok(ActorId::from(actor))
+}
+
+fn scan_space_headers(
+    connection: &Connection,
+    space: &str,
+) -> StorageResult<(Vec<ChangeHash>, Vec<Vec<ChangeHash>>)> {
     let mut statement = connection.prepare("SELECT hash, bytes FROM changes WHERE space = ?1")?;
     let rows = statement.query_map([space], |r| {
         Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
     })?;
-    let mut changes = Vec::new();
+    let mut hashes = Vec::new();
+    let mut deps = Vec::new();
     for row in rows {
         let (hash, bytes) = row?;
         let change = Change::from_bytes(bytes).map_err(|_| StorageError::InvalidDatabase)?;
         if change.hash().as_ref() != hash {
             return Err(StorageError::InvalidDatabase);
         }
-        changes.push(change);
+        hashes.push(change.hash());
+        deps.push(change.deps().to_vec());
     }
-    graph
-        .apply_changes(changes)
-        .map_err(|_| StorageError::InvalidDatabase)?;
-    let index = SpaceIndex::from_graph(&graph)?;
+    Ok((hashes, deps))
+}
+
+fn load_space(connection: &Connection, space: &str) -> StorageResult<CachedSpace> {
+    let actor = load_actor(connection, space)?;
+    let total_bytes = space_raw_bytes(connection, space)?;
+    let mut graph = Automerge::new().with_actor(actor);
+    if total_bytes <= STREAM_LOAD_THRESHOLD_BYTES {
+        let mut statement =
+            connection.prepare("SELECT hash, bytes FROM changes WHERE space = ?1")?;
+        let rows = statement.query_map([space], |r| {
+            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        let mut changes = Vec::new();
+        for row in rows {
+            let (hash, bytes) = row?;
+            let change = Change::from_bytes(bytes).map_err(|_| StorageError::InvalidDatabase)?;
+            if change.hash().as_ref() != hash {
+                return Err(StorageError::InvalidDatabase);
+            }
+            changes.push(change);
+        }
+        graph
+            .apply_changes(changes)
+            .map_err(|_| StorageError::InvalidDatabase)?;
+        let index = SpaceIndex::from_graph(&graph)?;
+        return Ok(CachedSpace {
+            graph,
+            index,
+            last_used: 0,
+        });
+    }
+    let (hashes, deps) = scan_space_headers(connection, space)?;
+    let (order, has_orphans) = topo_order_lenient(&hashes, &deps);
+    drop(deps);
+    let mut fetch =
+        connection.prepare("SELECT bytes FROM changes WHERE space = ?1 AND hash = ?2")?;
+    let mut index = SpaceIndex::new();
+    let mut batch = Vec::with_capacity(APPLY_BATCH_SIZE);
+    for idx in order {
+        let bytes: Vec<u8> = fetch.query_row((space, hashes[idx].as_ref()), |r| r.get(0))?;
+        let change = Change::from_bytes(bytes).map_err(|_| StorageError::InvalidDatabase)?;
+        if change.hash() != hashes[idx] {
+            return Err(StorageError::InvalidDatabase);
+        }
+        batch.push(change);
+        if batch.len() == APPLY_BATCH_SIZE {
+            if !has_orphans {
+                index.ingest_batch(&batch)?;
+            }
+            graph
+                .apply_changes(std::mem::take(&mut batch))
+                .map_err(|_| StorageError::InvalidDatabase)?;
+        }
+    }
+    if !batch.is_empty() {
+        if !has_orphans {
+            index.ingest_batch(&batch)?;
+        }
+        graph
+            .apply_changes(std::mem::take(&mut batch))
+            .map_err(|_| StorageError::InvalidDatabase)?;
+    }
+    if has_orphans {
+        index.sync_with_graph(&graph)?;
+    } else {
+        index.set_applied_heads(graph.get_heads());
+    }
     Ok(CachedSpace {
         graph,
         index,
         last_used: 0,
     })
+}
+
+pub(crate) fn load_large_space_summary(
+    connection: &Connection,
+    space: &str,
+) -> StorageResult<Option<(Automerge, SpaceIndex)>> {
+    if space_raw_bytes(connection, space)? <= SUMMARY_COMPACT_THRESHOLD_BYTES {
+        return Ok(None);
+    }
+    load_compacted_space(connection, space)
+}
+
+pub(crate) fn load_compacted_space(
+    connection: &Connection,
+    space: &str,
+) -> StorageResult<Option<(Automerge, SpaceIndex)>> {
+    let actor = load_actor(connection, space)?;
+    let (hashes, deps) = scan_space_headers(connection, space)?;
+    let (order, has_orphans) = topo_order_lenient(&hashes, &deps);
+    if has_orphans {
+        return Ok(None);
+    }
+    drop(deps);
+    let mut fetch =
+        connection.prepare("SELECT bytes FROM changes WHERE space = ?1 AND hash = ?2")?;
+    let mut graph = Automerge::new().with_actor(actor);
+    let mut index = SpaceIndex::new();
+    let mut mapped = HashMap::with_capacity(hashes.len());
+    let mut batch = Vec::with_capacity(APPLY_BATCH_SIZE);
+    for idx in order {
+        let bytes: Vec<u8> = fetch.query_row((space, hashes[idx].as_ref()), |r| r.get(0))?;
+        let change = Change::from_bytes(bytes).map_err(|_| StorageError::InvalidDatabase)?;
+        if change.hash() != hashes[idx] {
+            return Err(StorageError::InvalidDatabase);
+        }
+        index.ingest_change(&change)?;
+        let mut new_deps = Vec::with_capacity(change.deps().len());
+        for dep in change.deps() {
+            new_deps.push(*mapped.get(dep).ok_or(StorageError::InvalidDatabase)?);
+        }
+        let compact = compact_description_change(&change, new_deps);
+        mapped.insert(hashes[idx], compact.hash());
+        batch.push(compact);
+        if batch.len() == APPLY_BATCH_SIZE {
+            graph
+                .apply_changes(std::mem::take(&mut batch))
+                .map_err(|_| StorageError::InvalidDatabase)?;
+        }
+    }
+    if !batch.is_empty() {
+        graph
+            .apply_changes(std::mem::take(&mut batch))
+            .map_err(|_| StorageError::InvalidDatabase)?;
+    }
+    index.set_applied_heads(graph.get_heads());
+    Ok(Some((graph, index)))
+}
+
+pub(crate) fn apply_changes_batched(
+    graph: &mut Automerge,
+    changes: &[Change],
+) -> StorageResult<()> {
+    let hashes: Vec<ChangeHash> = changes.iter().map(Change::hash).collect();
+    let deps: Vec<Vec<ChangeHash>> = changes.iter().map(|c| c.deps().to_vec()).collect();
+    let (order, _) = topo_order_lenient(&hashes, &deps);
+    let mut batch = Vec::with_capacity(APPLY_BATCH_SIZE);
+    for idx in order {
+        batch.push(changes[idx].clone());
+        if batch.len() == APPLY_BATCH_SIZE {
+            graph
+                .apply_changes(std::mem::take(&mut batch))
+                .map_err(|_| StorageError::InvalidDatabase)?;
+        }
+    }
+    if !batch.is_empty() {
+        graph
+            .apply_changes(std::mem::take(&mut batch))
+            .map_err(|_| StorageError::InvalidDatabase)?;
+    }
+    Ok(())
 }
 
 struct LocalSpace {
@@ -254,6 +549,7 @@ pub struct ReadContext<'a> {
     connection: &'a Connection,
     cache: Option<&'a mut DocumentCache>,
     local: BTreeMap<String, LocalSpace>,
+    direct_written: BTreeSet<String>,
     expected_gen_bumps: i64,
 }
 
@@ -267,12 +563,34 @@ impl<'a> ReadContext<'a> {
             connection,
             cache,
             local: BTreeMap::new(),
+            direct_written: BTreeSet::new(),
             expected_gen_bumps: 0,
         }
     }
 
+    pub(crate) fn cached_space(
+        &mut self,
+        space: &str,
+    ) -> StorageResult<Option<(&Automerge, &SpaceIndex)>> {
+        if let Some(entry) = self.local.get(space) {
+            return Ok(Some((&entry.space.graph, &entry.space.index)));
+        }
+        if !self.direct_written.contains(space)
+            && let Some(cache) = self.cache.as_deref_mut()
+        {
+            if cache.can_serve(self.connection, self.expected_gen_bumps)? {
+                if let Some(cached) = cache.get(space) {
+                    return Ok(Some((&cached.graph, &cached.index)));
+                }
+            } else {
+                cache.clear();
+            }
+        }
+        Ok(None)
+    }
+
     pub(crate) fn space(&mut self, space: &str) -> StorageResult<(&Automerge, &SpaceIndex)> {
-        let use_cache = if self.local.contains_key(space) {
+        let use_cache = if self.local.contains_key(space) || self.direct_written.contains(space) {
             false
         } else if let Some(cache) = self.cache.as_deref_mut() {
             if cache.can_serve(self.connection, self.expected_gen_bumps)? {
@@ -393,6 +711,7 @@ impl<'a> ReadContext<'a> {
 pub struct WriteContext<'a> {
     read: ReadContext<'a>,
     failed: bool,
+    cleanup_uploads: bool,
 }
 
 impl<'a> WriteContext<'a> {
@@ -404,7 +723,12 @@ impl<'a> WriteContext<'a> {
         Self {
             read: ReadContext::new(connection, cache),
             failed: false,
+            cleanup_uploads: false,
         }
+    }
+
+    pub(crate) fn mark_cleanup_uploads(&mut self) {
+        self.cleanup_uploads = true;
     }
 
     pub fn read(&mut self) -> &mut ReadContext<'a> {
@@ -427,6 +751,24 @@ impl<'a> WriteContext<'a> {
     pub(crate) fn checked<T>(&mut self, result: StorageResult<T>) -> StorageResult<T> {
         self.failed |= result.is_err();
         result
+    }
+
+    pub(crate) fn record_direct_space_write(
+        &mut self,
+        space: &str,
+        gen_bumps: i64,
+    ) -> StorageResult<()> {
+        self.read.expected_gen_bumps = self
+            .read
+            .expected_gen_bumps
+            .checked_add(gen_bumps)
+            .ok_or(StorageError::Unavailable)?;
+        if let Some(cache) = self.read.cache.as_deref_mut() {
+            cache.take(space);
+        }
+        self.read.local.remove(space);
+        self.read.direct_written.insert(space.to_owned());
+        Ok(())
     }
 
     pub fn create_document(&mut self, space: &str) -> StorageResult<()> {
@@ -578,6 +920,7 @@ impl<'a> WriteContext<'a> {
         Ok(FlushedDocuments {
             spaces: committed,
             expected_gen_bumps: self.read.expected_gen_bumps,
+            cleanup_uploads: self.cleanup_uploads,
         })
     }
 }

@@ -190,7 +190,11 @@ impl Storage {
             }
             match outcome {
                 Ok((result, flushed)) => {
+                    let cleanup_uploads = flushed.cleanup_uploads;
                     cache.commit_flushed(connection, flushed, gen_before, gen_after);
+                    if cleanup_uploads {
+                        let _ = crate::archive_stage::cleanup_consumed(connection);
+                    }
                     Ok(result)
                 }
                 Err(error) => {

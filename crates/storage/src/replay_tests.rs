@@ -1241,6 +1241,7 @@ async fn read_commands_never_persist_command_results_and_mutation_receipts_stay_
                         operation: "space.list".into(),
                         parameters: zedone_core::spaces::ListSpaces {
                             include_trashed: true,
+                            include_contents: None,
                         },
                     },
                 )?;
@@ -1757,6 +1758,7 @@ async fn dec_009_k1_command_results_growth_artifact() {
                             operation: "space.list".into(),
                             parameters: zedone_core::spaces::ListSpaces {
                                 include_trashed: true,
+                                include_contents: None,
                             },
                         },
                     )?

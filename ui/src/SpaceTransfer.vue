@@ -1,17 +1,31 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import { createMutation, deliverMutation, errorMessage } from "./workspace-api";
-import { fileLimitLabel, nativeFiles, openNativeArchive, readArchive, saveArchive } from "./snapshot-files";
+import { onUnmounted, ref } from "vue";
+import { createMutation, deliverMutation, errorMessage, read, type StagedArchive } from "./workspace-api";
+import { fileLimitLabel, nativeFiles, saveArchive, stageArchiveFile, stageNativeArchive, type UploadWriter } from "./snapshot-files";
 
 const props = defineProps<{ blocked: boolean; space?: string }>();
 const emit = defineEmits<{ busy: [value: boolean]; changed: [] }>();
 const input = ref<HTMLInputElement>();
 const details = ref<HTMLDetailsElement>();
-const incoming = ref("");
+const incoming = ref<StagedArchive>();
 const outgoing = ref("");
 const message = ref("");
 const error = ref("");
 const working = ref(false);
+const uploadWriter: UploadWriter = {
+  write: parameters => read("archive.upload.write", parameters),
+  abort: upload => read("archive.upload.abort", { upload }),
+};
+async function clearIncoming() {
+  const current = incoming.value;
+  incoming.value = undefined;
+  if (current) await uploadWriter.abort(current.upload).catch(() => {});
+}
+onUnmounted(() => {
+  const current = incoming.value;
+  incoming.value = undefined;
+  if (current) void uploadWriter.abort(current.upload).catch(() => {});
+});
 function acceptExport(archive: string) {
   if (details.value) details.value.open = true;
   outgoing.value = archive;
@@ -33,11 +47,15 @@ async function run(action: () => Promise<void>) {
 }
 async function choose() {
   if (props.blocked) return;
-  incoming.value = "";
+  await clearIncoming();
   if (!nativeFiles()) { input.value?.click(); return; }
   await run(async () => {
-    const archive = await openNativeArchive().catch(cause => { throw new Error(cause instanceof Error && cause.message === "invalid_file" ? "invalid_file" : "file_read"); });
-    if (archive !== undefined) incoming.value = archive;
+    const staged = await stageNativeArchive(uploadWriter).catch(cause => {
+      if (cause instanceof Error && cause.message === "invalid_request") throw new Error("invalid_file");
+      if (cause instanceof Error && ["invalid_file", "file_read", "access_denied", "unconfigured", "unavailable"].includes(cause.message)) throw cause;
+      throw new Error("file_read");
+    });
+    if (staged !== undefined) incoming.value = staged;
     else message.value = "Выбор отменён. Импорт не выполнялся.";
   });
 }
@@ -45,8 +63,20 @@ async function selected(event: Event) {
   const target = event.target as HTMLInputElement;
   const file = target.files?.[0]; target.value = "";
   if (!file || props.blocked) return;
-  incoming.value = "";
-  await run(async () => { incoming.value = await readArchive(file).catch(cause => { throw new Error(cause instanceof Error && cause.message === "invalid_file" ? "invalid_file" : "file_read"); }); });
+  await clearIncoming();
+  await run(async () => {
+    incoming.value = await stageArchiveFile(file, uploadWriter).catch(cause => {
+      if (cause instanceof Error && cause.message === "invalid_request") throw new Error("invalid_file");
+      if (cause instanceof Error && ["invalid_file", "file_read", "access_denied", "unconfigured", "unavailable"].includes(cause.message)) throw cause;
+      throw new Error("file_read");
+    });
+  });
+}
+async function discardIncoming() {
+  await run(async () => {
+    await clearIncoming();
+    message.value = "Выбранный файл убран. Импорт не выполнялся.";
+  });
 }
 async function transfer(kind: "space.export" | "space.import") {
   if (props.blocked || (kind === "space.import" ? !incoming.value : !props.space)) return;
@@ -54,8 +84,8 @@ async function transfer(kind: "space.export" | "space.import") {
     if (kind === "space.export") outgoing.value = "";
     const id = kind === "space.export"
       ? await createMutation(kind, { space: props.space! })
-      : await createMutation(kind, { archive: incoming.value });
-    if (kind === "space.import") incoming.value = "";
+      : await createMutation(kind, { upload: incoming.value! });
+    if (kind === "space.import") incoming.value = undefined;
     const result = await deliverMutation(id);
     if (result.status !== "completed" || result.response.status !== "ok") {
       if (result.response?.status === "error" && result.response.error.code === "invalid_request") throw new Error("invalid_file");
@@ -86,7 +116,7 @@ async function save() {
       <button :disabled="blocked || working" @click="choose">Выбрать файл для импорта</button>
       <input ref="input" type="file" hidden aria-label="Файл пространства" @change="selected" />
       <button v-if="incoming" :disabled="blocked || working" @click="transfer('space.import')">Импортировать выбранный файл</button>
-      <button v-if="incoming" :disabled="working" @click="incoming = ''; message = 'Выбранный файл убран. Импорт не выполнялся.'">Убрать выбранный файл</button>
+      <button v-if="incoming" :disabled="working" @click="discardIncoming">Убрать выбранный файл</button>
       <button v-if="outgoing" :disabled="working" @click="save">Сохранить архив в файл</button>
       <button v-if="outgoing" :disabled="working" @click="outgoing = ''; message = 'Подготовленный архив убран. Сохранённые файлы остались на устройстве.'">Убрать подготовленный архив</button>
     </div>

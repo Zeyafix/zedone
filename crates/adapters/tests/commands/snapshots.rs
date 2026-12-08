@@ -211,6 +211,11 @@ fn archive_budgets_cover_import_recovery_and_all_archive_responses_without_raisi
     ] {
         assert_eq!(response_limit(operation), MAX_ARCHIVE_JSON_BYTES);
     }
+    assert_eq!(
+        request_limit("archive.upload.write"),
+        zedone_adapters::MAX_ARCHIVE_UPLOAD_JSON_BYTES
+    );
+    assert_eq!(request_limit("archive.upload.abort"), MAX_REQUEST_BYTES);
     assert_eq!(request_limit("sync.push"), MAX_EXCHANGE_BYTES);
     assert_eq!(request_limit("space.create"), MAX_REQUEST_BYTES);
     assert_eq!(request_limit("unknown"), MAX_REQUEST_BYTES);
@@ -457,5 +462,137 @@ async fn read_access_can_export_and_import_but_replays_require_current_access() 
         post(&service, "space.import", &import, &secret).await["error"]["code"],
         "access_denied"
     );
+    storage.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn staged_upload_and_summary_list_work_across_http_ipc_cli_and_tls() {
+    let (dir, storage, service, admin) = super::cards::setup_cards().await;
+    let secret = key(&admin);
+    let created = call(
+        &service,
+        &secret,
+        1,
+        "card.create",
+        json!({
+            "space": sid(1), "column": sid(2), "card": sid(3), "title": "Staged", "description": "Payload"
+        }),
+    )
+    .await;
+    assert_eq!(created["status"], "ok");
+    let exported = call(
+        &service,
+        &secret,
+        2,
+        "space.export",
+        json!({"space": sid(1)}),
+    )
+    .await;
+    let archive = exported["result"]["archive"].as_str().unwrap();
+    let split = (archive.len() / 2) & !1;
+    let upload_cli = sid(10);
+    let part1 = cli(
+        &dir,
+        &secret,
+        "archive.upload.write",
+        &request(
+            3,
+            "archive.upload.write",
+            json!({"upload": upload_cli, "offset": 0, "chunk": &archive[..split], "final": false}),
+        ),
+    );
+    assert_eq!(part1["status"], "ok");
+    assert_eq!(part1["result"]["finalized"], false);
+    let part2 = cli(
+        &dir,
+        &secret,
+        "archive.upload.write",
+        &request(
+            4,
+            "archive.upload.write",
+            json!({"upload": upload_cli, "offset": split / 2, "chunk": &archive[split..], "final": true}),
+        ),
+    );
+    assert_eq!(part2["status"], "ok");
+    assert_eq!(part2["result"]["finalized"], true);
+    let staged = json!({
+        "upload": upload_cli,
+        "bytes": part2["result"]["bytes"],
+        "sha256": part2["result"]["sha256"],
+    });
+    let import_body = request(5, "space.import", json!({"upload": staged}));
+    let imported: Value =
+        serde_json::from_str(&ipc::invoke(&service, "space.import", &import_body, &secret).await)
+            .unwrap();
+    assert_eq!(imported["status"], "ok");
+    assert_eq!(imported["replayed"], false);
+    let copy = imported["result"]["space"].as_str().unwrap().to_owned();
+    assert_ne!(copy, sid(1));
+    assert!(
+        !dir.path()
+            .join("device.db.uploads")
+            .join(format!("{upload_cli}.bin"))
+            .exists()
+    );
+
+    let identity = channel::create_identity(&MemoryIdentity::default())
+        .await
+        .unwrap();
+    let pin = identity.fingerprint();
+    let listener = network::SecureListener::start(
+        "127.0.0.1:0".parse().unwrap(),
+        Arc::new(identity),
+        http::router(service.clone()),
+    )
+    .await
+    .unwrap();
+    let replayed = network::command(
+        listener.address,
+        pin,
+        "/v1/commands/space.import",
+        admin.credential().0,
+        import_body.as_bytes(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(replayed).unwrap(),
+        json!({"status": "ok", "replayed": true, "result": imported["result"]})
+    );
+    let upload_abort = sid(11);
+    let staged_abort = post(
+        &service,
+        "archive.upload.write",
+        &request(
+            6,
+            "archive.upload.write",
+            json!({"upload": upload_abort, "offset": 0, "chunk": archive, "final": true}),
+        ),
+        &secret,
+    )
+    .await;
+    assert_eq!(staged_abort["status"], "ok");
+    let aborted = post(
+        &service,
+        "archive.upload.abort",
+        &request(7, "archive.upload.abort", json!({"upload": upload_abort})),
+        &secret,
+    )
+    .await;
+    assert_eq!(aborted["status"], "ok");
+    assert_eq!(aborted["result"]["deleted"], true);
+    let list_summary = call(
+        &service,
+        &secret,
+        8,
+        "space.list",
+        json!({"include_trashed": true, "include_contents": false}),
+    )
+    .await;
+    assert_eq!(list_summary["status"], "ok");
+    let spaces = list_summary["result"]["spaces"].as_array().unwrap();
+    assert_eq!(spaces.len(), 2);
+    assert!(spaces.iter().all(|item| item.get("contents").is_none()));
+    listener.shutdown().await;
     storage.shutdown().await.unwrap();
 }

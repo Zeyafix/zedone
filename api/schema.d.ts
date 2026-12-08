@@ -79,6 +79,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/commands/archive.upload.abort": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["archive_upload_abort"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/commands/archive.upload.write": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["archive_upload_write"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/commands/backups.catalog": {
         parameters: {
             query?: never;
@@ -1555,6 +1587,13 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AbortArchiveUpload: {
+            upload: string;
+        };
+        AbortedArchiveUpload: {
+            deleted: boolean;
+            upload: string;
+        };
         AccessList: {
             entries: components["schemas"]["AccessSnapshot"][];
             next?: string | null;
@@ -1578,6 +1617,12 @@ export interface components {
         AdministrationKind: "administration";
         AdministrationScope: {
             kind: components["schemas"]["AdministrationKind"];
+        };
+        ArchiveUploadStatus: {
+            bytes: number;
+            finalized: boolean;
+            sha256?: string | null;
+            upload: string;
         };
         AutosaveCard: {
             card: string;
@@ -1775,6 +1820,30 @@ export interface components {
         CommandFailure: {
             error: components["schemas"]["CommandError"];
             status: components["schemas"]["ErrorStatus"];
+        };
+        CommandRequest_AbortArchiveUpload: {
+            id: [
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number
+            ];
+            operation: string;
+            parameters: {
+                upload: string;
+            };
         };
         CommandRequest_AutosaveCard: {
             id: [
@@ -2428,7 +2497,8 @@ export interface components {
             ];
             operation: string;
             parameters: {
-                archive: string;
+                archive?: string;
+                upload?: components["schemas"]["StagedArchive"] | null;
             };
         };
         CommandRequest_InspectAccess: {
@@ -2939,6 +3009,7 @@ export interface components {
             ];
             operation: string;
             parameters: {
+                include_contents?: boolean | null;
                 include_trashed: boolean;
             };
         };
@@ -4404,8 +4475,37 @@ export interface components {
             operation: string;
             parameters: unknown;
         };
+        CommandRequest_WriteArchiveUpload: {
+            id: [
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number
+            ];
+            operation: string;
+            parameters: {
+                chunk: string;
+                final: boolean;
+                offset: number;
+                upload: string;
+            };
+        };
+        CommandResponse_AbortedArchiveUpload: components["schemas"]["CommandSuccess_AbortedArchiveUpload"] | components["schemas"]["CommandFailure"];
         CommandResponse_AccessList: components["schemas"]["CommandSuccess_AccessList"] | components["schemas"]["CommandFailure"];
         CommandResponse_AccessSnapshot: components["schemas"]["CommandSuccess_AccessSnapshot"] | components["schemas"]["CommandFailure"];
+        CommandResponse_ArchiveUploadStatus: components["schemas"]["CommandSuccess_ArchiveUploadStatus"] | components["schemas"]["CommandFailure"];
         CommandResponse_BackupCatalog: components["schemas"]["CommandSuccess_BackupCatalog"] | components["schemas"]["CommandFailure"];
         CommandResponse_BackupDeleted: components["schemas"]["CommandSuccess_BackupDeleted"] | components["schemas"]["CommandFailure"];
         CommandResponse_BackupFolders: components["schemas"]["CommandSuccess_BackupFolders"] | components["schemas"]["CommandFailure"];
@@ -4443,6 +4543,14 @@ export interface components {
         CommandResponse_TrashPreview: components["schemas"]["CommandSuccess_TrashPreview"] | components["schemas"]["CommandFailure"];
         CommandResponse_UpdateView: components["schemas"]["CommandSuccess_UpdateView"] | components["schemas"]["CommandFailure"];
         CommandResponse_Value: components["schemas"]["CommandSuccess_Value"] | components["schemas"]["CommandFailure"];
+        CommandSuccess_AbortedArchiveUpload: {
+            replayed: boolean;
+            result: {
+                deleted: boolean;
+                upload: string;
+            };
+            status: components["schemas"]["SuccessStatus"];
+        };
         CommandSuccess_AccessList: {
             replayed: boolean;
             result: {
@@ -4459,6 +4567,16 @@ export interface components {
                 scope: components["schemas"]["AccessScope"];
                 subject: string;
                 version: components["schemas"]["StateVersion"];
+            };
+            status: components["schemas"]["SuccessStatus"];
+        };
+        CommandSuccess_ArchiveUploadStatus: {
+            replayed: boolean;
+            result: {
+                bytes: number;
+                finalized: boolean;
+                sha256?: string | null;
+                upload: string;
             };
             status: components["schemas"]["SuccessStatus"];
         };
@@ -4937,7 +5055,8 @@ export interface components {
             version: components["schemas"]["StateVersion"];
         };
         ImportSpace: {
-            archive: string;
+            archive?: string;
+            upload?: components["schemas"]["StagedArchive"] | null;
         };
         ImportedSpace: {
             space: string;
@@ -5028,6 +5147,7 @@ export interface components {
             after?: string | null;
         };
         ListSpaces: {
+            include_contents?: boolean | null;
             include_trashed: boolean;
         };
         ListTags: {
@@ -5500,6 +5620,11 @@ export interface components {
                 [key: string]: components["schemas"]["AccessMode"];
             };
         };
+        StagedArchive: {
+            bytes: number;
+            sha256: string;
+            upload: string;
+        };
         StateVersion: number[];
         SuccessStatus: "ok";
         SyncCatalog: {
@@ -5621,6 +5746,12 @@ export interface components {
             status: components["schemas"]["UpdateStatus"];
             version: components["schemas"]["StateVersion"];
         };
+        WriteArchiveUpload: {
+            chunk: string;
+            final: boolean;
+            offset: number;
+            upload: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -5741,6 +5872,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommandResponse_AccessSnapshot"];
+                };
+            };
+        };
+    };
+    archive_upload_abort: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_AbortArchiveUpload"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_AbortedArchiveUpload"];
+                };
+            };
+        };
+    };
+    archive_upload_write: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_WriteArchiveUpload"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_ArchiveUploadStatus"];
                 };
             };
         };

@@ -696,7 +696,8 @@ async fn purge_all_and_space_remove_only_confirmed_scope_and_space_is_not_resurr
                 req(
                     6,
                     spaces::ListSpaces {
-                        include_trashed: true
+                        include_trashed: true,
+                        include_contents: None,
                     }
                 )
             )

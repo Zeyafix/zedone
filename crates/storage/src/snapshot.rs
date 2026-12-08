@@ -1,17 +1,34 @@
-use automerge::{Automerge, Change};
+use automerge::{Automerge, Change, ChangeHash};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    io::{BufReader, Read, Seek, SeekFrom},
+};
 
 use crate::{Storage, StorageError, StorageResult};
 
 pub(crate) mod export;
 pub(crate) mod import;
 
-const MAGIC: &[u8; 8] = b"ZEDSPACE";
-const VERSION: u32 = 1;
-const HEADER: usize = 28;
-const DIGEST: usize = 32;
+pub(crate) const MAGIC: &[u8; 8] = b"ZEDSPACE";
+pub(crate) const VERSION: u32 = 1;
+pub(crate) const HEADER: usize = 28;
+pub(crate) const DIGEST: usize = 32;
+const STREAM_BUF_BYTES: usize = 64 * 1024;
+
+pub(crate) struct ScannedEntry {
+    pub(crate) offset: u64,
+    pub(crate) len: u32,
+    pub(crate) deps: Vec<ChangeHash>,
+}
+
+pub(crate) struct ScannedSnapshot {
+    pub(crate) metadata: SnapshotMetadata,
+    pub(crate) entries: Vec<ScannedEntry>,
+    pub(crate) by_hash: HashMap<ChangeHash, usize>,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct SnapshotLimits {
@@ -119,11 +136,125 @@ impl SpaceSnapshot {
     }
 }
 
-fn metadata_bytes(metadata: &SnapshotMetadata) -> Result<Vec<u8>, SnapshotError> {
+pub(crate) fn metadata_bytes(metadata: &SnapshotMetadata) -> Result<Vec<u8>, SnapshotError> {
     if metadata.space.is_empty() {
         return Err(SnapshotError::Invalid);
     }
     serde_json::to_vec(metadata).map_err(|_| SnapshotError::Invalid)
+}
+
+pub(crate) fn scan_stream<R: Read + Seek>(
+    reader: &mut R,
+    total_len: u64,
+    expected_file_sha256: Option<&[u8; 32]>,
+    limits: SnapshotLimits,
+) -> Result<ScannedSnapshot, SnapshotError> {
+    let total_usize = usize::try_from(total_len).map_err(|_| SnapshotError::LimitExceeded)?;
+    check_limits(total_usize, 0, limits)?;
+    if total_usize < HEADER + DIGEST {
+        return Err(SnapshotError::Invalid);
+    }
+    reader
+        .seek(SeekFrom::Start(0))
+        .map_err(|_| SnapshotError::Invalid)?;
+    let mut buffered = BufReader::with_capacity(STREAM_BUF_BYTES, reader);
+    let mut hasher = Sha256::new();
+    let mut header = [0u8; HEADER];
+    buffered
+        .read_exact(&mut header)
+        .map_err(|_| SnapshotError::Invalid)?;
+    if &header[..8] != MAGIC {
+        return Err(SnapshotError::Invalid);
+    }
+    if header[8..12] != VERSION.to_le_bytes() {
+        return Err(SnapshotError::UnsupportedVersion);
+    }
+    hasher.update(header);
+    let metadata_len = usize::try_from(u64::from_le_bytes(header[12..20].try_into().unwrap()))
+        .map_err(|_| SnapshotError::Invalid)?;
+    let count = usize::try_from(u64::from_le_bytes(header[20..28].try_into().unwrap()))
+        .map_err(|_| SnapshotError::Invalid)?;
+    check_limits(total_usize, count, limits)?;
+    let body_end = total_usize - DIGEST;
+    let mut pos = HEADER;
+    if metadata_len > body_end.saturating_sub(pos) {
+        return Err(SnapshotError::Invalid);
+    }
+    let mut meta_buf = vec![0u8; metadata_len];
+    buffered
+        .read_exact(&mut meta_buf)
+        .map_err(|_| SnapshotError::Invalid)?;
+    hasher.update(&meta_buf);
+    pos += metadata_len;
+    let metadata: SnapshotMetadata =
+        serde_json::from_slice(&meta_buf).map_err(|_| SnapshotError::Invalid)?;
+    metadata_bytes(&metadata)?;
+    drop(meta_buf);
+    if count > body_end.saturating_sub(pos) / 9 {
+        return Err(SnapshotError::Invalid);
+    }
+    let mut entries = Vec::with_capacity(count);
+    let mut by_hash = HashMap::with_capacity(count);
+    let mut previous_hash: Option<ChangeHash> = None;
+    let mut buf = Vec::new();
+    for index in 0..count {
+        if body_end.saturating_sub(pos) < 8 {
+            return Err(SnapshotError::Invalid);
+        }
+        let mut len_bytes = [0u8; 8];
+        buffered
+            .read_exact(&mut len_bytes)
+            .map_err(|_| SnapshotError::Invalid)?;
+        hasher.update(len_bytes);
+        pos += 8;
+        let len =
+            usize::try_from(u64::from_le_bytes(len_bytes)).map_err(|_| SnapshotError::Invalid)?;
+        if len > body_end.saturating_sub(pos) {
+            return Err(SnapshotError::Invalid);
+        }
+        let record_offset = pos as u64;
+        buf.resize(len, 0);
+        buffered
+            .read_exact(&mut buf)
+            .map_err(|_| SnapshotError::Invalid)?;
+        hasher.update(&buf);
+        pos += len;
+        let change = parse_change(&buf)?;
+        let hash = change.hash();
+        if previous_hash.is_some_and(|prev| prev >= hash) {
+            return Err(SnapshotError::Invalid);
+        }
+        previous_hash = Some(hash);
+        let len_u32 = u32::try_from(len).map_err(|_| SnapshotError::LimitExceeded)?;
+        by_hash.insert(hash, index);
+        entries.push(ScannedEntry {
+            offset: record_offset,
+            len: len_u32,
+            deps: change.deps().to_vec(),
+        });
+    }
+    if pos != body_end {
+        return Err(SnapshotError::Invalid);
+    }
+    let mut digest = [0u8; DIGEST];
+    buffered
+        .read_exact(&mut digest)
+        .map_err(|_| SnapshotError::Invalid)?;
+    let body_digest = hasher.clone().finalize();
+    if body_digest.as_slice() != digest {
+        return Err(SnapshotError::Invalid);
+    }
+    if let Some(expected) = expected_file_sha256 {
+        hasher.update(digest);
+        if hasher.finalize().as_slice() != expected {
+            return Err(SnapshotError::Invalid);
+        }
+    }
+    Ok(ScannedSnapshot {
+        metadata,
+        entries,
+        by_hash,
+    })
 }
 
 fn archive_size(metadata_len: usize, changes: &[Change]) -> Result<usize, SnapshotError> {
@@ -155,7 +286,7 @@ fn length(input: &mut &[u8]) -> Result<usize, SnapshotError> {
         .map_err(|_| SnapshotError::Invalid)
 }
 
-fn parse_change(bytes: &[u8]) -> Result<Change, SnapshotError> {
+pub(crate) fn parse_change(bytes: &[u8]) -> Result<Change, SnapshotError> {
     if bytes.get(8) != Some(&1) {
         return Err(SnapshotError::Invalid);
     }
@@ -167,9 +298,25 @@ fn parse_change(bytes: &[u8]) -> Result<Change, SnapshotError> {
 }
 
 fn validate_graph(changes: &[Change]) -> Result<(), SnapshotError> {
-    Automerge::new()
-        .apply_changes(changes.iter().cloned())
-        .map_err(|_| SnapshotError::Invalid)
+    let mut graph = Automerge::new();
+    crate::document::apply_changes_batched(&mut graph, changes).map_err(|_| SnapshotError::Invalid)
+}
+
+pub(crate) fn verify_stream<R: Read + Seek>(
+    reader: &mut R,
+    total_len: u64,
+    expected_sha256: &[u8; 32],
+    expected_space: &str,
+    expected_created_at_unix_ms: u64,
+    limits: SnapshotLimits,
+) -> Result<(), SnapshotError> {
+    let scanned = scan_stream(reader, total_len, Some(expected_sha256), limits)?;
+    if scanned.metadata.space != expected_space
+        || scanned.metadata.created_at_unix_ms != expected_created_at_unix_ms
+    {
+        return Err(SnapshotError::Invalid);
+    }
+    Ok(())
 }
 
 impl Storage {

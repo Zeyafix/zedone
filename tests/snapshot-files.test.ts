@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { decodeArchive, encodeArchive, fileLimit, openNativeArchive, readArchive, saveArchive } from "../ui/src/snapshot-files";
+import { decodeArchive, encodeArchive, fileLimit, openNativeArchive, readArchive, saveArchive, stageArchiveFile, stageNativeArchive } from "../ui/src/snapshot-files";
 import contract from "../api/openapi.json";
 
 test("file guard matches the authoritative contract and preserves binary bytes", async () => {
@@ -53,7 +53,7 @@ test("native file replies distinguish cancellation, failed IO and saved bytes", 
 test("native transfers bound every bridge message, preserve bytes and abort failed streams", async () => {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
   const previousTauri = Object.getOwnPropertyDescriptor(globalThis, "isTauri");
-  const token = "a".repeat(32), chunk = 64 * 1024;
+  const token = "a".repeat(32), chunk = 256 * 1024;
   const archive = "00ff7f80".repeat(18 * 1024 * 1024 / 4 + 1);
   let failure = "", committed = false, closed = false, written = "", largest = 0;
   Object.defineProperty(globalThis, "isTauri", { configurable: true, value: true });
@@ -92,6 +92,78 @@ test("native transfers bound every bridge message, preserve bytes and abort fail
     await expect(saveArchive(archive)).rejects.toThrow("io");
     expect(closed).toBe(true);
     expect(committed).toBe(false);
+  } finally {
+    if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow); else Reflect.deleteProperty(globalThis, "window");
+    if (previousTauri) Object.defineProperty(globalThis, "isTauri", previousTauri); else Reflect.deleteProperty(globalThis, "isTauri");
+  }
+});
+
+test("staged file and native uploads bound every chunk, support exact multiples and abort on failure", async () => {
+  const chunk = 256 * 1024;
+  const payload = new Uint8Array(chunk * 2).map((_, i) => (i * 17 + 3) & 255);
+  const digest = "b".repeat(64);
+  const writes: { upload: string; offset: number; length: number; final: boolean }[] = [];
+  const aborts: string[] = [];
+  let assembled = "";
+  let failAt = -1;
+  const writer = {
+    async write(parameters: { upload: string; offset: number; chunk: string; final: boolean }) {
+      if (writes.length === failAt) throw new Error("unavailable");
+      writes.push({ upload: parameters.upload, offset: parameters.offset, length: parameters.chunk.length / 2, final: parameters.final });
+      assembled += parameters.chunk;
+      return {
+        upload: parameters.upload,
+        bytes: parameters.offset + parameters.chunk.length / 2,
+        finalized: parameters.final,
+        sha256: parameters.final ? digest : null,
+      };
+    },
+    async abort(upload: string) {
+      aborts.push(upload);
+    },
+  };
+  const staged = await stageArchiveFile(new File([payload], "exact.zedspace"), writer);
+  expect(staged.bytes).toBe(payload.length);
+  expect(staged.sha256).toBe(digest);
+  expect(writes.length).toBe(2);
+  expect(writes.every(entry => entry.length <= chunk)).toBe(true);
+  expect(decodeArchive(assembled)).toEqual(payload);
+  expect(aborts).toEqual([]);
+
+  writes.length = 0; assembled = ""; failAt = 1;
+  await expect(stageArchiveFile(new File([payload], "fail.zedspace"), writer)).rejects.toThrow("unavailable");
+  expect(aborts.length).toBe(1);
+  expect(aborts[0]).toBe(writes[0]!.upload);
+
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const previousTauri = Object.getOwnPropertyDescriptor(globalThis, "isTauri");
+  const token = "c".repeat(32);
+  const hex = encodeArchive(payload);
+  let closeFails = false;
+  Object.defineProperty(globalThis, "isTauri", { configurable: true, value: true });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { __TAURI_INTERNALS__: { invoke: async (command: string, args: any) => {
+    if (command === "snapshot_file_open") return { status: "ok", token };
+    if (command === "snapshot_file_close") return closeFails ? { status: "unavailable" } : { status: "ok" };
+    if (command === "snapshot_file_read") {
+      if (args.offset === payload.length) return { status: "ok", archive: "", offset: payload.length, done: true };
+      const part = hex.slice(args.offset * 2, (args.offset + chunk) * 2);
+      return { status: "ok", archive: part, offset: args.offset + part.length / 2, done: false };
+    }
+    throw new Error(command);
+  } } } });
+  try {
+    writes.length = 0; aborts.length = 0; assembled = ""; failAt = -1;
+    const nativeStaged = await stageNativeArchive(writer);
+    expect(nativeStaged?.bytes).toBe(payload.length);
+    expect(nativeStaged?.sha256).toBe(digest);
+    expect(writes.length).toBe(3);
+    expect(writes[2]).toEqual({ upload: nativeStaged!.upload, offset: payload.length, length: 0, final: true });
+    expect(decodeArchive(assembled)).toEqual(payload);
+    expect(aborts).toEqual([]);
+
+    writes.length = 0; aborts.length = 0; assembled = ""; closeFails = true;
+    await expect(stageNativeArchive(writer)).rejects.toThrow("file_read");
+    expect(aborts.length).toBe(1);
   } finally {
     if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow); else Reflect.deleteProperty(globalThis, "window");
     if (previousTauri) Object.defineProperty(globalThis, "isTauri", previousTauri); else Reflect.deleteProperty(globalThis, "isTauri");

@@ -145,6 +145,74 @@ pub(crate) fn snapshot(
     snapshot_indexed(graph, &index, space, include_purged)
 }
 
+pub(crate) fn snapshot_summary_indexed(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    space: &str,
+    include_purged: bool,
+) -> StorageResult<Option<SpaceSnapshot>> {
+    if strings(graph, "format")? != ["zedone.space.v1"] {
+        return Err(invalid());
+    }
+    let names = strings(graph, "name")?;
+    let lifecycle = strings(graph, "lifecycle")?;
+    if lifecycle
+        .iter()
+        .any(|s| s != "active" && s != "purged" && !valid_group(s))
+    {
+        return Err(invalid());
+    }
+    let purge_conflict = lifecycle.iter().any(|value| value == "purged");
+    if !include_purged && purge_conflict && lifecycle.len() == 1 {
+        return Ok(None);
+    }
+    let independent = check_independent_space_change(graph, index, &lifecycle)?;
+    let restored_conflict = crate::recovery_flags::active_indexed(
+        graph,
+        index,
+        &ROOT,
+        crate::recovery_flags::CONFLICT,
+        "lifecycle",
+    )?;
+    let state = if lifecycle.len() != 1 || independent || purge_conflict || restored_conflict {
+        SpaceState::Conflicted
+    } else if lifecycle[0] == "active" {
+        SpaceState::Active
+    } else {
+        SpaceState::Trashed
+    };
+    let deletion_groups = lifecycle.into_iter().filter(|s| s != "active").collect();
+    let empty = if index.column_roots().is_empty()
+        && index.card_roots().is_empty()
+        && index.tag_roots().is_empty()
+        && !index.has_unknown_roots()
+    {
+        true
+    } else {
+        graph.keys(ROOT).all(|key| {
+            matches!(
+                key.as_str(),
+                "format"
+                    | "name"
+                    | "lifecycle"
+                    | "history"
+                    | crate::cards::deletion::PURGE_BOUNDARY
+                    | crate::recovery_flags::CONFLICT
+            )
+        })
+    };
+    let version = state_version(&("space.v1", space), &index.space_domain_digest())?;
+    Ok(Some(SpaceSnapshot {
+        space: space.into(),
+        names,
+        state,
+        deletion_groups,
+        empty,
+        contents: None,
+        version,
+    }))
+}
+
 pub(crate) fn snapshot_indexed(
     graph: &Automerge,
     index: &SpaceIndex,
@@ -301,6 +369,18 @@ impl SpaceStore for WriteContext<'_> {
         self.subject_spaces(subject, false)
     }
 
+    fn spaces_for_subject_with_contents(
+        &mut self,
+        subject: &str,
+        include_contents: bool,
+    ) -> CommandResult<Vec<SpaceSnapshot>> {
+        if include_contents {
+            self.subject_spaces(subject, false)
+        } else {
+            self.subject_spaces_summary(subject, false)
+        }
+    }
+
     fn rename_space(&mut self, space: &str, name: &str) -> CommandResult<()> {
         Ok(self.edit(space, |doc| {
             if doc.get_all(ROOT, "name")?.len() > 1 {
@@ -326,6 +406,54 @@ impl SpaceStore for WriteContext<'_> {
 }
 
 impl WriteContext<'_> {
+    pub(crate) fn subject_spaces_summary(
+        &mut self,
+        subject: &str,
+        include_purged: bool,
+    ) -> CommandResult<Vec<SpaceSnapshot>> {
+        let spaces = self
+            .connection()
+            .prepare("SELECT space FROM access_spaces WHERE subject = ?1 ORDER BY space")
+            .map_err(StorageError::from)?
+            .query_map([subject], |row| row.get::<_, String>(0))
+            .map_err(StorageError::from)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(StorageError::from)?;
+        let mut result = Vec::new();
+        for space in spaces {
+            let summary = if let Some((graph, index)) = self.read().cached_space(&space)? {
+                snapshot_summary_indexed(graph, index, &space, include_purged)?
+            } else if let Some((graph, index)) =
+                crate::document::load_large_space_summary(self.connection(), &space)?
+            {
+                snapshot_summary_indexed(&graph, &index, &space, include_purged)?
+            } else {
+                let (graph, index) = self.read().space(&space)?;
+                snapshot_summary_indexed(graph, index, &space, include_purged)?
+            };
+            if let Some(snap) = summary {
+                result.push(snap);
+            } else {
+                let snap = {
+                    let (graph, index) = self.read().space(&space)?;
+                    snapshot_indexed(graph, index, &space, include_purged)
+                };
+                match snap {
+                    Ok(mut space) => {
+                        space.contents = None;
+                        result.push(space);
+                    }
+                    Err(StorageError::Rejected(CommandError {
+                        code: ErrorCode::NotFound,
+                    })) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            self.read().release_document(&space);
+        }
+        Ok(result)
+    }
+
     pub(crate) fn subject_spaces(
         &mut self,
         subject: &str,

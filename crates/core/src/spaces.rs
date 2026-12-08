@@ -68,6 +68,8 @@ impl Command for ReadSpace {
 #[serde(deny_unknown_fields)]
 pub struct ListSpaces {
     pub include_trashed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_contents: Option<bool>,
 }
 impl Command for ListSpaces {
     const NAME: &'static str = "space.list";
@@ -143,6 +145,19 @@ pub trait SpaceStore: ReplayTransaction {
         Ok(self.space_snapshot(space)?.state)
     }
     fn spaces_for_subject(&mut self, subject: &str) -> CommandResult<Vec<SpaceSnapshot>>;
+    fn spaces_for_subject_with_contents(
+        &mut self,
+        subject: &str,
+        include_contents: bool,
+    ) -> CommandResult<Vec<SpaceSnapshot>> {
+        let mut spaces = self.spaces_for_subject(subject)?;
+        if !include_contents {
+            for space in &mut spaces {
+                space.contents = None;
+            }
+        }
+        Ok(spaces)
+    }
     fn rename_space(&mut self, space: &str, name: &str) -> CommandResult<()>;
     fn set_space_lifecycle(&mut self, space: &str, lifecycle: &str) -> CommandResult<()>;
 }
@@ -247,7 +262,8 @@ pub fn list(
         &[RequiredAccess::ActiveGrant],
         request.id,
         |tx, subject| {
-            let mut spaces = tx.spaces_for_subject(subject)?;
+            let include_contents = request.parameters.include_contents.unwrap_or(true);
+            let mut spaces = tx.spaces_for_subject_with_contents(subject, include_contents)?;
             spaces.retain(|space| {
                 request.parameters.include_trashed || space.state != SpaceState::Trashed
             });

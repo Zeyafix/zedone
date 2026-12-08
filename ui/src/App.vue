@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle, DialogTrigger } from "reka-ui";
+import { commandResponseTimeout } from "../../client/commands";
 import { checkConnection, type Connection, type ConnectionCheck } from "./connection";
 import { readTheme, saveTheme, type Theme } from "./appearance";
 import BackupCatalog from "./BackupCatalog.vue";
@@ -77,7 +78,7 @@ async function probe() {
   controller = new AbortController();
   connection.value = "checking";
   const expired = new Promise<ConnectionCheck>(resolve => {
-    timeout = setTimeout(() => { controller?.abort(); resolve({ status: "unavailable" }); }, 10_000);
+    timeout = setTimeout(() => { controller?.abort(); resolve({ status: "unavailable" }); }, commandResponseTimeout("space.list"));
   });
   const result = await Promise.race([checkConnection(controller.signal), expired]);
   if (current !== generation) return;

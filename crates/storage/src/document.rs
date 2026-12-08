@@ -461,10 +461,14 @@ pub(crate) fn load_large_space_summary(
     connection: &Connection,
     space: &str,
 ) -> StorageResult<Option<(Automerge, SpaceIndex)>> {
-    if space_raw_bytes(connection, space)? <= SUMMARY_COMPACT_THRESHOLD_BYTES {
+    if !uses_compacted_summary(connection, space)? {
         return Ok(None);
     }
     load_compacted_space(connection, space)
+}
+
+pub(crate) fn uses_compacted_summary(connection: &Connection, space: &str) -> StorageResult<bool> {
+    Ok(space_raw_bytes(connection, space)? > SUMMARY_COMPACT_THRESHOLD_BYTES)
 }
 
 pub(crate) fn load_compacted_space(

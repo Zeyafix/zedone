@@ -11,6 +11,7 @@ use zedone_core::{
     spaces::{SpaceContents, SpaceSnapshot, SpaceState, SpaceStore},
 };
 
+mod summary_cache;
 #[cfg(test)]
 mod tests;
 
@@ -377,7 +378,7 @@ impl SpaceStore for WriteContext<'_> {
         if include_contents {
             self.subject_spaces(subject, false)
         } else {
-            self.subject_spaces_summary(subject, false)
+            self.subject_spaces_summary(subject)
         }
     }
 
@@ -406,11 +407,7 @@ impl SpaceStore for WriteContext<'_> {
 }
 
 impl WriteContext<'_> {
-    pub(crate) fn subject_spaces_summary(
-        &mut self,
-        subject: &str,
-        include_purged: bool,
-    ) -> CommandResult<Vec<SpaceSnapshot>> {
+    fn subject_spaces_summary(&mut self, subject: &str) -> CommandResult<Vec<SpaceSnapshot>> {
         let spaces = self
             .connection()
             .prepare("SELECT space FROM access_spaces WHERE subject = ?1 ORDER BY space")
@@ -422,21 +419,19 @@ impl WriteContext<'_> {
         let mut result = Vec::new();
         for space in spaces {
             let summary = if let Some((graph, index)) = self.read().cached_space(&space)? {
-                snapshot_summary_indexed(graph, index, &space, include_purged)?
-            } else if let Some((graph, index)) =
-                crate::document::load_large_space_summary(self.connection(), &space)?
-            {
-                snapshot_summary_indexed(&graph, &index, &space, include_purged)?
+                snapshot_summary_indexed(graph, index, &space, false)?
+            } else if crate::document::uses_compacted_summary(self.connection(), &space)? {
+                summary_cache::read_or_rebuild(self, &space)?
             } else {
                 let (graph, index) = self.read().space(&space)?;
-                snapshot_summary_indexed(graph, index, &space, include_purged)?
+                snapshot_summary_indexed(graph, index, &space, false)?
             };
             if let Some(snap) = summary {
                 result.push(snap);
             } else {
                 let snap = {
                     let (graph, index) = self.read().space(&space)?;
-                    snapshot_indexed(graph, index, &space, include_purged)
+                    snapshot_indexed(graph, index, &space, false)
                 };
                 match snap {
                     Ok(mut space) => {

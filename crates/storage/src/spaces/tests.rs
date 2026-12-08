@@ -1001,3 +1001,33 @@ async fn space_list_without_contents_matches_full_summary_metadata() {
     assert!(!summary.spaces[0].empty);
     assert!(summary.spaces[1].empty);
 }
+
+#[tokio::test]
+async fn compact_summary_rebuilds_after_a_committed_change_and_restart() {
+    let (dir, storage, admin) = setup().await;
+    run!(&storage, admin, create, creation(1, 1, "Alpha")).unwrap();
+    let read_summary =
+        |ctx: &mut WriteContext<'_>| super::summary_cache::read_or_rebuild(ctx, &sid(1));
+    let first = storage.transact(read_summary).await.unwrap().unwrap();
+    assert_eq!(first.names, ["Alpha"]);
+    assert!(first.contents.is_none());
+
+    storage.shutdown().await.unwrap();
+    let storage = Storage::open(dir.path().join("spaces.db")).await.unwrap();
+    assert_eq!(
+        storage.transact(read_summary).await.unwrap(),
+        Some(first.clone())
+    );
+    let renamed = run!(
+        &storage,
+        admin,
+        rename,
+        rename_req(2, 1, "Beta", first.version)
+    )
+    .unwrap()
+    .result;
+    let updated = storage.transact(read_summary).await.unwrap().unwrap();
+    assert_eq!(updated.names, ["Beta"]);
+    assert_eq!(updated.version, renamed.version);
+    assert_ne!(updated.version, first.version);
+}

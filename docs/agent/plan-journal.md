@@ -10,8 +10,8 @@ current_stage_state: blocked
 current_step: P09.01
 last_completed_stage: P08
 last_completed_step: P08.06
-active_work: "FIX.37: PR в nightly, полный CI, merge и удаление ветки по поручению разработчика; verification/EV-216-card-history.md"
-next_action: "Опубликовать FIX.37 в PR к nightly; после полного CI и проверки замечаний выполнить merge и удалить ветку."
+active_work: "FIX.37: PR №184, полный CI, merge и удаление ветки по поручению разработчика; verification/EV-216-card-history.md"
+next_action: "После полного CI PR №184 проверить точный head и замечания, выполнить merge в nightly и удалить ветку."
 passed_acceptance: [T03, T05, T06, T07, T09, T11, T13, T14, T15, T16, T17, A03, A04, A05, A06, A08, A09, A11, A12, A13, A14, A15, A16, A17, A19, A20, A22, A23, A24, A26, A27, A29, A31, A32, A35, A37, A38, A39, A40, A42, A43, A46, A48, A49, A51, A52, A53, A57, A58, A59, A60, A63, M05, M06, S01, S02, S03, S04, S05, S06, S07, S08, S09, S10]
 open_bugs: [BUG-021, BUG-022, BUG-023, BUG-024, BUG-025, BUG-026, BUG-036]
 open_gaps: [GAP-007, GAP-012, GAP-013, GAP-020, GAP-028, GAP-032, GAP-034, GAP-035, GAP-036, GAP-038, GAP-039, GAP-042, GAP-043, GAP-046, GAP-047, GAP-049, GAP-050, GAP-053, GAP-054, GAP-055, GAP-056, GAP-059, GAP-061]
@@ -20,8 +20,10 @@ open_decisions: [DEC-001, DEC-002, DEC-003, DEC-004, DEC-005, DEC-006, DEC-007, 
 blocking_current_stage: [BUG-036]
 blocking_current_step: [BUG-036]
 visual_exploration: "Графит, Шов и Минерал интегрированы PR #48 как примеры; в P05.01 применены как ориентиры структуры с утверждёнными цветами. Windows/Android UI проверен локально; EV-064/LOG-308."
-last_event: LOG-1252
+last_event: LOG-1253
 ```
+
+LOG-1253. FIX.37 опубликован в PR №184 к `nightly`, исходники `6a08d80`. CI выполняется; конфликтов и замечаний нет. После успеха разрешены merge и удаление ветки. [PR №184](https://github.com/Zeyafix/zedone/pull/184) · [EV-216](verification/EV-216-card-history.md)
 
 LOG-1252. Разработчик поручил PR для FIX.37, затем merge и удаление ветки при успехе. Состав изменений и noreply проверены; `nightly` остаётся на `f2b3224`. CI и интеграция ожидаются. [EV-216](verification/EV-216-card-history.md)
 
@@ -13615,3 +13617,8 @@ Merge/delete не поручены. Пять правил в scope прежни�
 
 - Разработчик поручил открыть PR, после успеха выполнить merge и удалить ветку. Проверены полный состав изменений, noreply автора/коммиттера и база `nightly`: `f2b3224`, конфликтов нет. Связанные записи приёмки 0.1.0.85 включаются вместе с исправлением. [EV-216](verification/EV-216-card-history.md)
 - Локальные проверки LOG-1251 относятся к окончательному продуктовому коду; после них изменена только документация. CI и интеграция ещё ожидаются. BUG-036 и состояния полной приёмки P09.01 прежние; выпуск нового подписанного кандидата этим поручением не выполняется.
+
+### LOG-1253 — 2026-12-09 — FIX.37 опубликован в PR №184
+
+- PR открыт из `fix/bug-036-card-history` в `nightly`. Исходники и связанные записи приёмки сохранены коммитом `6a08d80`. Прочитаны обратно заголовок, описание, точные base/head и отзывы: конфликтов и открытых замечаний нет, CI выполняется. [PR №184](https://github.com/Zeyafix/zedone/pull/184)
+- После этого изменяются только записи о публикации. Далее дождаться полного CI окончательного head, повторно проверить отзывы, выполнить обычный merge в `nightly` и удалить ветку. BUG-036 остаётся `in_progress` до проверки подписанного комплекта. [EV-216](verification/EV-216-card-history.md)

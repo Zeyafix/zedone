@@ -15508,5 +15508,6 @@
         "scheme": "bearer"
       }
     }
-  }
+  },
+  "x-command-response-timeout-ms": 60000
 }

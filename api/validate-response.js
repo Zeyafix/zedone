@@ -17002,6 +17002,7 @@ return errors === 0;
 validate245.evaluated = {"dynamicProps":true,"dynamicItems":false};
 
 export const archiveByteLimit = 134217728;
+export const commandResponseTimeoutMs = 60000;
 const responseValidators = Object.freeze({
 "access.inspect": CommandResponse_AccessSnapshot,
 "access.issue": CommandResponse_AccessSnapshot,

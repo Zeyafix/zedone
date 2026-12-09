@@ -1,6 +1,6 @@
 import type { components } from "../../api/schema";
 import validateResponse, { type Operation, type Parameters } from "../../api/validate-response.js";
-import { CommandClient, commandResponseTimeout, prepare, type Intention } from "../../client/commands";
+import { CommandClient, commandResponseTimeoutMs, prepare, type Intention } from "../../client/commands";
 import { intentionStore } from "./intention-store";
 import { localCredential, localTransport } from "./connection";
 
@@ -75,7 +75,7 @@ export async function read<O extends keyof Reads>(operation: O, parameters: Para
       return response.result as Reads[O];
     })();
     return await Promise.race([request, new Promise<never>((_, reject) => {
-      timer = setTimeout(() => { controller.abort(); reject(new Error("unavailable")); }, commandResponseTimeout(operation));
+      timer = setTimeout(() => { controller.abort(); reject(new Error("unavailable")); }, commandResponseTimeoutMs);
     })]);
   } finally {
     if (timer) clearTimeout(timer);

@@ -18,28 +18,17 @@ use tokio::{
 };
 use tokio_rustls::TlsAcceptor;
 use zedone_core::{
-    command::Command,
     error::ErrorCode,
-    snapshots::ImportSpace,
-    spaces::{ListSpaces, RestoreSpace, TrashSpace},
-    wire::CommandResponse,
+    wire::{COMMAND_RESPONSE_TIMEOUT_MS, CommandResponse},
 };
 
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(15);
-const COMMAND_RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
-const EXTENDED_RESPONSE_TIMEOUT: Duration = Duration::from_secs(60);
-
-pub(crate) fn has_extended_response_timeout(operation: &str) -> bool {
-    matches!(
-        operation,
-        ImportSpace::NAME | ListSpaces::NAME | RestoreSpace::NAME | TrashSpace::NAME
-    )
-}
+const COMMAND_RESPONSE_TIMEOUT: Duration = Duration::from_millis(COMMAND_RESPONSE_TIMEOUT_MS);
 
 #[derive(Clone, Default)]
-pub(crate) struct ExtendedResponseBodyReceived(Arc<Notify>);
+pub(crate) struct CommandBodyReceived(Arc<Notify>);
 
-impl ExtendedResponseBodyReceived {
+impl CommandBodyReceived {
     pub(crate) fn notify(&self) {
         self.0.notify_one();
     }
@@ -158,12 +147,7 @@ pub async fn command(
         .header("connection", "close")
         .body(Full::new(Bytes::copy_from_slice(body)))
         .map_err(|_| ErrorCode::InvalidRequest)?;
-    let response_timeout = if has_extended_response_timeout(operation) {
-        EXTENDED_RESPONSE_TIMEOUT
-    } else {
-        COMMAND_RESPONSE_TIMEOUT
-    };
-    timeout(response_timeout, async {
+    timeout(COMMAND_RESPONSE_TIMEOUT, async {
         let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
             .await
             .map_err(|_| ErrorCode::OutcomeUnknown)?;
@@ -250,10 +234,10 @@ async fn serve_connection(stream: TcpStream, acceptor: TlsAcceptor, router: Rout
     let Ok(Ok(tls)) = timeout_at(deadline, channel::accept(&acceptor, stream)).await else {
         return;
     };
-    let extended_body = ExtendedResponseBodyReceived::default();
+    let command_body = CommandBodyReceived::default();
     let router = TowerToHyperService::new(router);
     let service = service_fn(|mut request: hyper::Request<Incoming>| {
-        request.extensions_mut().insert(extended_body.clone());
+        request.extensions_mut().insert(command_body.clone());
         router.call(request)
     });
     let connection = hyper::server::conn::http1::Builder::new()
@@ -263,12 +247,12 @@ async fn serve_connection(stream: TcpStream, acceptor: TlsAcceptor, router: Rout
     tokio::pin!(connection);
     let body_received = timeout_at(deadline, async {
         tokio::select! {
-            _ = extended_body.0.notified() => true,
+            _ = command_body.0.notified() => true,
             _ = &mut connection => false,
         }
     })
     .await;
     if matches!(body_received, Ok(true)) {
-        let _ = timeout(EXTENDED_RESPONSE_TIMEOUT, connection).await;
+        let _ = timeout(COMMAND_RESPONSE_TIMEOUT, connection).await;
     }
 }

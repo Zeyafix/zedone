@@ -92,10 +92,9 @@ async fn command(state: HttpState, request: Request, operation: &str) -> Respons
     let Ok(body) = to_bytes(body, crate::request_limit(operation)).await else {
         return failure(ErrorCode::InvalidRequest);
     };
-    if crate::network::has_extended_response_timeout(operation)
-        && let Some(received) = parts
-            .extensions
-            .get::<crate::network::ExtendedResponseBodyReceived>()
+    if let Some(received) = parts
+        .extensions
+        .get::<crate::network::CommandBodyReceived>()
     {
         received.notify();
     }

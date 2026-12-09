@@ -7,6 +7,8 @@ use crate::{
     replay::{CommandId, Execution},
 };
 
+pub const COMMAND_RESPONSE_TIMEOUT_MS: u64 = 60_000;
+
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[schema(

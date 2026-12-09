@@ -29,11 +29,21 @@ async fn call(service: &Service, secret: &str, id: u8, op: &str, p: Value) -> Va
     post(service, op, &request(id, op, p), secret).await
 }
 
-async fn tls_command_with_delayed_reply(
+pub(super) async fn tls_command_with_delayed_reply(
     service: &Service,
     admin: &PendingAccess,
     operation: &str,
     request: &str,
+) -> Result<CommandResponse<Value>, zedone_core::error::ErrorCode> {
+    tls_command_with_reply_delay(service, admin, operation, request, Duration::from_secs(16)).await
+}
+
+async fn tls_command_with_reply_delay(
+    service: &Service,
+    admin: &PendingAccess,
+    operation: &str,
+    request: &str,
+    delay: Duration,
 ) -> Result<CommandResponse<Value>, zedone_core::error::ErrorCode> {
     let identity = channel::create_identity(&MemoryIdentity::default())
         .await
@@ -74,13 +84,81 @@ async fn tls_command_with_delayed_reply(
                 .await
                 .unwrap();
             tokio::time::pause();
-            tokio::time::advance(Duration::from_secs(16)).await;
+            tokio::time::advance(delay).await;
             tokio::time::resume();
             release_response.notify_one();
         },
     );
     listener.shutdown().await;
     response
+}
+
+#[tokio::test]
+async fn tls_command_response_deadline_is_bounded() {
+    let (_dir, storage, service, admin) = super::cards::setup_cards().await;
+    let body = request(1, "space.read", json!({"space":sid(1)}));
+    let completed = tls_command_with_delayed_reply(&service, &admin, "space.read", &body)
+        .await
+        .unwrap();
+    assert_eq!(serde_json::to_value(completed).unwrap()["status"], "ok");
+    let expired = tls_command_with_reply_delay(
+        &service,
+        &admin,
+        "space.read",
+        &body,
+        Duration::from_secs(61),
+    )
+    .await;
+    assert_eq!(
+        expired.unwrap_err(),
+        zedone_core::error::ErrorCode::OutcomeUnknown
+    );
+    storage.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn tls_incomplete_command_body_keeps_connection_deadline() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (_dir, storage, service, admin) = super::cards::setup_cards().await;
+    let identity = channel::create_identity(&MemoryIdentity::default())
+        .await
+        .unwrap();
+    let pin = identity.fingerprint();
+    let headers_received = Arc::new(tokio::sync::Notify::new());
+    let router = http::router(service).layer(axum::middleware::from_fn({
+        let received = headers_received.clone();
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let received = received.clone();
+            async move {
+                received.notify_one();
+                next.run(request).await
+            }
+        }
+    }));
+    let listener =
+        network::SecureListener::start("127.0.0.1:0".parse().unwrap(), Arc::new(identity), router)
+            .await
+            .unwrap();
+    let mut tls = channel::connect(network::connect(listener.address).await.unwrap(), pin)
+        .await
+        .unwrap();
+    tls.write_all(format!("POST /v1/commands/card.history HTTP/1.1\r\nHost: zedone.invalid\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{{", key(&admin)).as_bytes()).await.unwrap();
+    tls.flush().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), headers_received.notified())
+        .await
+        .unwrap();
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(16)).await;
+    let mut response = Vec::new();
+    let closed = tokio::time::timeout(Duration::from_secs(1), tls.read_to_end(&mut response)).await;
+    tokio::time::resume();
+    assert!(
+        closed.is_ok(),
+        "Incomplete body outlived the connection deadline"
+    );
+    assert!(response.is_empty());
+    listener.shutdown().await;
+    storage.shutdown().await.unwrap();
 }
 
 #[tokio::test]

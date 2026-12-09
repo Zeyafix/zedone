@@ -2,6 +2,87 @@ use super::cards::{creation, setup_cards};
 use super::spaces::{cli, sid};
 use super::*;
 
+#[tokio::test]
+async fn history_first_tls_reply_survives_loading_and_rechecks_read_access_after_restart() {
+    let (dir, storage, service, admin) = setup_cards().await;
+    let secret = key(&admin);
+    let created = post(&service, "card.create", &creation(), &secret).await;
+    assert_eq!(created["status"], "ok");
+    let reader = Arc::new(PendingAccess::generate().unwrap());
+    let (a, r) = (admin.clone(), reader.clone());
+    storage
+        .timed_transact(move |ctx, clock| {
+            ctx.issue_access(
+                &a.credential(),
+                clock,
+                &r,
+                &GrantScope::Spaces([(sid(1), SpacePermission::Read)].into()),
+                None,
+            )
+        })
+        .await
+        .unwrap();
+    let request = request(
+        2,
+        "card.history",
+        json!({"space":sid(1),"card":sid(3),"after":null,"limit":100,"expected":null}),
+    );
+    let history = serde_json::to_value(
+        super::snapshots::tls_command_with_delayed_reply(
+            &service,
+            &reader,
+            "card.history",
+            &request,
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(history["status"], "ok");
+    assert_eq!(history["replayed"], false);
+    assert_eq!(
+        history["result"]["versions"][0]["title"],
+        created["result"]["titles"][0]
+    );
+    assert_eq!(
+        history["result"]["versions"][0]["description"],
+        created["result"]["descriptions"][0]
+    );
+    storage.shutdown().await.unwrap();
+    let reopened = Storage::open(dir.path().join("device.db")).await.unwrap();
+    let service = Service::new(reopened.clone());
+    let repeated = serde_json::to_value(
+        super::snapshots::tls_command_with_delayed_reply(
+            &service,
+            &reader,
+            "card.history",
+            &request,
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(repeated, history);
+    let (a, r) = (admin.clone(), reader.clone());
+    reopened
+        .timed_transact(move |ctx, clock| ctx.revoke_access(&a.credential(), clock, r.subject()))
+        .await
+        .unwrap();
+    let denied = serde_json::to_value(
+        super::snapshots::tls_command_with_delayed_reply(
+            &service,
+            &reader,
+            "card.history",
+            &request,
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(denied["error"]["code"], "access_denied");
+    reopened.shutdown().await.unwrap();
+}
+
 async fn all_entries(
     service: &Service,
     dir: &TempDir,

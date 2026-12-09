@@ -60,6 +60,10 @@ fn errors_have_distinct_strict_machine_readable_codes() {
 fn openapi_matches_serialized_errors_and_exposes_no_unimplemented_operations() {
     let document = serde_json::to_value(ApiDoc::openapi()).unwrap();
     assert_eq!(document["openapi"], "3.1.0");
+    assert_eq!(
+        document["x-command-response-timeout-ms"],
+        zedone_core::wire::COMMAND_RESPONSE_TIMEOUT_MS
+    );
     assert_eq!(document["paths"].as_object().unwrap().len(), 99);
     for operation in [
         "installation.setup",

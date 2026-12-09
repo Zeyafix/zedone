@@ -60,7 +60,7 @@ use utoipa::OpenApi;
         tag_names::resolve,
         tag_deletion::resolve,
         search::search, cleanup::inspect_trash, cleanup::purge_trash, cleanup::resolve_purge, cleanup::inspect_history, cleanup::clear_history),
-    modifiers(&Security, &SchemaDescriptions),
+    modifiers(&Security, &SchemaDescriptions, &DeliveryPolicy),
     components(schemas(
         error::CommandError,
         replay::StateVersion,
@@ -72,6 +72,16 @@ use utoipa::OpenApi;
     ))
 )]
 pub struct ApiDoc;
+
+struct DeliveryPolicy;
+impl utoipa::Modify for DeliveryPolicy {
+    fn modify(&self, document: &mut utoipa::openapi::OpenApi) {
+        document.extensions.get_or_insert_default().insert(
+            "x-command-response-timeout-ms".into(),
+            serde_json::json!(wire::COMMAND_RESPONSE_TIMEOUT_MS),
+        );
+    }
+}
 
 struct Security;
 impl utoipa::Modify for Security {

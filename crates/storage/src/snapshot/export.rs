@@ -106,13 +106,84 @@ impl<'a, W: Write + ?Sized> DualHashWriter<'a, W> {
     }
 }
 
-pub(crate) fn export_to_writer(
+pub(crate) enum PreparedExport {
+    Unsupported,
+    Stream {
+        space: String,
+        meta_bytes: Vec<u8>,
+        change_count: usize,
+        estimated_bytes: usize,
+    },
+    Buffered(Vec<u8>),
+}
+
+impl PreparedExport {
+    pub(crate) fn estimated_bytes(&self) -> usize {
+        match self {
+            Self::Unsupported => 0,
+            Self::Stream {
+                estimated_bytes, ..
+            } => *estimated_bytes,
+            Self::Buffered(bytes) => bytes.len(),
+        }
+    }
+
+    pub(crate) fn write(
+        self,
+        connection: &Connection,
+        out: &mut dyn Write,
+    ) -> StorageResult<(usize, [u8; 32])> {
+        match self {
+            Self::Unsupported => Err(StorageError::InvalidDatabase),
+            Self::Stream {
+                space,
+                meta_bytes,
+                change_count,
+                ..
+            } => {
+                let mut writer = DualHashWriter::new(out);
+                writer.write_body(MAGIC)?;
+                writer.write_body(&VERSION.to_le_bytes())?;
+                writer.write_body(&(meta_bytes.len() as u64).to_le_bytes())?;
+                writer.write_body(&(change_count as u64).to_le_bytes())?;
+                writer.write_body(&meta_bytes)?;
+
+                let mut statement = connection
+                    .prepare("SELECT hash, bytes FROM changes WHERE space = ?1 ORDER BY hash")?;
+                let mut rows = statement.query([&space])?;
+                let mut emitted = 0usize;
+                while let Some(row) = rows.next()? {
+                    let hash: Vec<u8> = row.get(0)?;
+                    let bytes: Vec<u8> = row.get(1)?;
+                    let change = parse_change(&bytes).map_err(|_| StorageError::InvalidDatabase)?;
+                    if change.hash().as_ref() != hash.as_slice() {
+                        return Err(StorageError::InvalidDatabase);
+                    }
+                    writer.write_body(&(bytes.len() as u64).to_le_bytes())?;
+                    writer.write_body(&bytes)?;
+                    emitted = emitted.checked_add(1).ok_or(StorageError::Unavailable)?;
+                }
+                if emitted != change_count {
+                    return Err(StorageError::InvalidDatabase);
+                }
+                writer.finish()
+            }
+            Self::Buffered(encoded) => {
+                out.write_all(&encoded)
+                    .map_err(|_| StorageError::Unavailable)?;
+                out.flush().map_err(|_| StorageError::Unavailable)?;
+                Ok((encoded.len(), Sha256::digest(&encoded).into()))
+            }
+        }
+    }
+}
+
+pub(crate) fn prepare_export(
     connection: &Connection,
     space: String,
     created_at_unix_ms: u64,
     limits: SnapshotLimits,
-    out: &mut dyn Write,
-) -> StorageResult<(usize, [u8; 32])> {
+) -> StorageResult<PreparedExport> {
     let exists: bool = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM documents WHERE space = ?1)",
         [&space],
@@ -161,43 +232,34 @@ pub(crate) fn export_to_writer(
     if pending_count == 0
         && let Some((graph, index)) = crate::document::load_compacted_space(connection, &space)?
     {
+        if !crate::spaces::has_supported_contents(&graph, &index)? {
+            return Ok(PreparedExport::Unsupported);
+        }
         validate_export_graph(&graph, &index, &space)?;
         drop(index);
         drop(graph);
-
-        let mut writer = DualHashWriter::new(out);
-        writer.write_body(MAGIC)?;
-        writer.write_body(&VERSION.to_le_bytes())?;
-        writer.write_body(&(meta_bytes.len() as u64).to_le_bytes())?;
-        writer.write_body(&(change_count as u64).to_le_bytes())?;
-        writer.write_body(&meta_bytes)?;
-
-        let mut statement =
-            connection.prepare("SELECT hash, bytes FROM changes WHERE space = ?1 ORDER BY hash")?;
-        let mut rows = statement.query([&space])?;
-        let mut emitted = 0usize;
-        while let Some(row) = rows.next()? {
-            let hash: Vec<u8> = row.get(0)?;
-            let bytes: Vec<u8> = row.get(1)?;
-            let change = parse_change(&bytes).map_err(|_| StorageError::InvalidDatabase)?;
-            if change.hash().as_ref() != hash.as_slice() {
-                return Err(StorageError::InvalidDatabase);
-            }
-            writer.write_body(&(bytes.len() as u64).to_le_bytes())?;
-            writer.write_body(&bytes)?;
-            emitted = emitted.checked_add(1).ok_or(StorageError::Unavailable)?;
-        }
-        if emitted != change_count {
-            return Err(StorageError::InvalidDatabase);
-        }
-        return writer.finish();
+        return Ok(PreparedExport::Stream {
+            space,
+            meta_bytes,
+            change_count,
+            estimated_bytes: base_size,
+        });
     }
 
-    let (_, encoded) = capture_export_encoded(connection, space, created_at_unix_ms, limits)?;
-    out.write_all(&encoded)
-        .map_err(|_| StorageError::Unavailable)?;
-    out.flush().map_err(|_| StorageError::Unavailable)?;
-    Ok((encoded.len(), Sha256::digest(&encoded).into()))
+    match capture_export_encoded_checked(connection, space, created_at_unix_ms, limits)? {
+        Some((_, encoded)) => Ok(PreparedExport::Buffered(encoded)),
+        None => Ok(PreparedExport::Unsupported),
+    }
+}
+
+pub(crate) fn export_to_writer(
+    connection: &Connection,
+    space: String,
+    created_at_unix_ms: u64,
+    limits: SnapshotLimits,
+    out: &mut dyn Write,
+) -> StorageResult<(usize, [u8; 32])> {
+    prepare_export(connection, space, created_at_unix_ms, limits)?.write(connection, out)
 }
 
 pub(crate) fn capture_export_encoded(
@@ -206,6 +268,16 @@ pub(crate) fn capture_export_encoded(
     created_at_unix_ms: u64,
     limits: SnapshotLimits,
 ) -> StorageResult<(SpaceSnapshot, Vec<u8>)> {
+    capture_export_encoded_checked(connection, space, created_at_unix_ms, limits)?
+        .ok_or(StorageError::InvalidDatabase)
+}
+
+fn capture_export_encoded_checked(
+    connection: &Connection,
+    space: String,
+    created_at_unix_ms: u64,
+    limits: SnapshotLimits,
+) -> StorageResult<Option<(SpaceSnapshot, Vec<u8>)>> {
     let mut snapshot = capture(
         connection,
         SnapshotMetadata {
@@ -233,6 +305,9 @@ pub(crate) fn capture_export_encoded(
     if count == 0
         && let Some((graph, index)) = crate::document::load_compacted_space(connection, &space)?
     {
+        if !crate::spaces::has_supported_contents(&graph, &index)? {
+            return Ok(None);
+        }
         validate_export_graph(&graph, &index, &space)?;
         drop(index);
         drop(graph);
@@ -240,11 +315,14 @@ pub(crate) fn capture_export_encoded(
             super::SnapshotError::LimitExceeded => StorageError::Unavailable,
             _ => StorageError::InvalidDatabase,
         })?;
-        return Ok((snapshot, encoded));
+        return Ok(Some((snapshot, encoded)));
     }
     let mut graph = automerge::Automerge::new();
     crate::document::apply_changes_batched(&mut graph, &snapshot.changes)?;
     let mut index = SpaceIndex::from_graph(&graph)?;
+    if !crate::spaces::has_supported_contents(&graph, &index)? {
+        return Ok(None);
+    }
     validate_export_graph(&graph, &index, &space)?;
     let mut statement = connection.prepare(
         "SELECT card, pending_id, title, description FROM card_editing WHERE space = ?1 AND pending_id IS NOT NULL ORDER BY card",
@@ -284,5 +362,5 @@ pub(crate) fn capture_export_encoded(
         super::SnapshotError::LimitExceeded => StorageError::Unavailable,
         _ => StorageError::InvalidDatabase,
     })?;
-    Ok((snapshot, encoded))
+    Ok(Some((snapshot, encoded)))
 }

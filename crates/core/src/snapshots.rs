@@ -225,19 +225,33 @@ pub fn import(
         }
         _ => return Err(invalid()),
     }
-    let execution = replay::execute_as(
-        tx,
-        credential,
-        clock,
-        &[RequiredAccess::ActiveGrant],
-        request.id,
-        &request.parameters,
-        |tx, subject| match (&request.parameters.archive, &request.parameters.upload) {
-            (Some(archive), None) => tx.import_space(archive, subject),
-            (None, Some(staged)) => tx.import_staged_space(staged, subject),
-            _ => Err(invalid()),
-        },
-    )?;
+    let execution = if let Some(archive) = &request.parameters.archive {
+        let fingerprint = (
+            "archive",
+            replay::hex_digest(tx.digest_bytes(archive.as_bytes())),
+        );
+        replay::execute_as_with_fingerprint(
+            tx,
+            credential,
+            clock,
+            &[RequiredAccess::ActiveGrant],
+            request.id,
+            (&request.parameters, &fingerprint),
+            |tx, subject| tx.import_space(archive, subject),
+        )?
+    } else if let Some(staged) = &request.parameters.upload {
+        replay::execute_as(
+            tx,
+            credential,
+            clock,
+            &[RequiredAccess::ActiveGrant],
+            request.id,
+            &request.parameters,
+            |tx, subject| tx.import_staged_space(staged, subject),
+        )?
+    } else {
+        return Err(invalid());
+    };
     with_authorized(
         tx,
         credential,

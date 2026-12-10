@@ -1,5 +1,12 @@
 # Разработка общей UI-оболочки
 
+## Производительность и ОЗУ больших досок — FIX.41
+
+Для больших досок (`CardsList.vue`, `BoardView.vue`, `SpacesView.vue`, `SearchPanel.vue`, `style.css`, [EV-222](../agent/verification/EV-222-p09-blockers-runtime-memory.md)):
+- `content-visibility: auto` ограничен классом `.large-cards .card-note` (>25 карточек, где `.movable-cards.large-cards` зафиксирована `contain: strict; height: min(55vh, 540px)` и `pointer-events: auto`) и `.large-hits > li` (>25 результатов поиска). Малые колонки не используют `content-visibility: auto`, что исключает асинхронный сдвиг высоты в Android WebView (`checkTrash`).
+- Блокировка списка карточек передаётся на контейнер `<fieldset :disabled="blocked" :aria-busy="blocked || undefined">` в сочетании с `v-memo` на карточках, делегированным обработчиком кликов и условным рендером `<TagNames v-if="card.tags.length">`.
+- Снимки доски и поиска хранятся в `shallowRef` с `markRaw`; `SpacesView` очищает дублированный `column.contents` в проекции доски (сохраняя полный `space.read` для диалогов корзины) и кэширует `placementConflictCards`.
+
 ## Жизненный цикл desktop — P08.01
 
 `zedone-desktop --data-directory PATH` запускает встроенный HTTP и Windows

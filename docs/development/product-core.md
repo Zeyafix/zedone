@@ -1,5 +1,11 @@
 # Разработка продуктового Rust-ядра
 
+Оптимизации производительности и памяти (FIX.40/FIX.42, [EV-222](../agent/verification/EV-222-p09-blockers-runtime-memory.md)):
+- Крупные пространства (>4 МиБ без orphan changes) кэшируются в slim-режиме `DocumentCache`: в памяти `Automerge` хранит пустые строки в поле `"description"`, актуальные описания карточек индексируются в `SpaceIndex::live_descriptions`, а `card.history` дочитывает только изменения запрашиваемых карточек из SQLite. При записи `edit`/`apply_changes` транслируют зависимости и возвращают подлинные байты Automerge; `ReadContext::document()` при прямом вызове материализует полный граф.
+- `SpaceIndex` использует аддитивный 256-битный дайджест `RootOps` и ленивые `vector_clocks`; проход 1 загрузки читает 512-байтовые префиксы заголовков `changes`; `space.list` строит `document_fingerprint` по `(hash, length(bytes))`.
+- `OrderStore` читает ранги колонок/карточек по индексу без сборки всех `CardSnapshot`; `CardStore::apply_lifecycles` выполняет массовые `space`/`column` переходы одной Automerge-транзакцией; `card.search` использует `space_summary`, `ColumnSummary` и быстрый без-аллокационный Unicode-матчер с доказанной эквивалентностью `NFD→casefold→NFC`.
+- `space.recovery.restore`/`restore_missing` планируют изменения на компактных графах с пакетными коммитами, диффом `"history"` без перезаписи совпадающих версий и компактным отпечатком запроса в `command_results` (`[2, op, space, expected, sha256(archive)]` с обратной совместимостью `[1, ...]`). `Service::dispatch_json_owned` освобождает сырое тело до транзакции; архивные операции используют потоковые `HexReader`/`HexWriter`/`TeeHexReader` и in-place обёртку `ToJson::encode_archive`.
+
 P07.03: общий `space.recovery.*` восстанавливает существующее пространство
 новыми причинными операциями в прежнем графе, сохраняя ID объектов,
 авторство, пары истории, права, peers и receipts. Версии возвращаемой истории

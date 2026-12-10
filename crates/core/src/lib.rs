@@ -29,7 +29,7 @@ pub mod tag_assignments;
 pub mod tag_deletion;
 pub mod tag_names;
 pub mod tags;
-mod text;
+pub mod text;
 pub mod updates;
 pub mod wire;
 

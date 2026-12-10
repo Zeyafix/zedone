@@ -1,13 +1,12 @@
 use crate::{StorageError, StorageResult, columns::valid_id};
 use automerge::{
-    ActorId, Automerge, Change, ChangeHash, ScalarValue,
-    legacy::{Key, ObjectId, Op, OpId, OpType},
+    ActorId, Automerge, Change, ChangeHash, ObjId, ObjType, ScalarValue,
+    legacy::{ElementId, Key, ObjectId, Op, OpId, OpType},
 };
 use sha2::{Digest, Sha256};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
-    io,
 };
 use zedone_core::ordering::{Rank, RankPart};
 
@@ -15,40 +14,148 @@ fn invalid() -> StorageError {
     StorageError::InvalidDatabase
 }
 
-struct Sha256Writer(Sha256);
+fn hash_bytes(hasher: &mut Sha256, bytes: &[u8]) {
+    hasher.update((bytes.len() as u64).to_le_bytes());
+    hasher.update(bytes);
+}
 
-impl io::Write for Sha256Writer {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.update(buf);
-        Ok(buf.len())
+fn hash_op_id(hasher: &mut Sha256, id: &OpId) {
+    hasher.update(id.0.to_le_bytes());
+    hash_bytes(hasher, id.1.to_bytes());
+}
+
+fn hash_object_id(hasher: &mut Sha256, obj: &ObjectId) {
+    match obj {
+        ObjectId::Root => hasher.update([0]),
+        ObjectId::Id(id) => {
+            hasher.update([1]);
+            hash_op_id(hasher, id);
+        }
     }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
+}
+
+fn hash_key(hasher: &mut Sha256, key: &Key) {
+    match key {
+        Key::Map(name) => {
+            hasher.update([0]);
+            hash_bytes(hasher, name.as_bytes());
+        }
+        Key::Seq(ElementId::Head) => hasher.update([1]),
+        Key::Seq(ElementId::Id(id)) => {
+            hasher.update([2]);
+            hash_op_id(hasher, id);
+        }
+    }
+}
+
+fn hash_scalar(hasher: &mut Sha256, value: &ScalarValue) {
+    match value {
+        ScalarValue::Bytes(bytes) => {
+            hasher.update([0]);
+            hash_bytes(hasher, bytes);
+        }
+        ScalarValue::Str(text) => {
+            hasher.update([1]);
+            hash_bytes(hasher, text.as_bytes());
+        }
+        ScalarValue::Int(n) => {
+            hasher.update([2]);
+            hasher.update(n.to_le_bytes());
+        }
+        ScalarValue::Uint(n) => {
+            hasher.update([3]);
+            hasher.update(n.to_le_bytes());
+        }
+        ScalarValue::F64(n) => {
+            hasher.update([4]);
+            hasher.update(n.to_bits().to_le_bytes());
+        }
+        ScalarValue::Counter(counter) => {
+            hasher.update([5]);
+            hasher.update(i64::from(counter).to_le_bytes());
+        }
+        ScalarValue::Timestamp(n) => {
+            hasher.update([6]);
+            hasher.update(n.to_le_bytes());
+        }
+        ScalarValue::Boolean(flag) => {
+            hasher.update([7, u8::from(*flag)]);
+        }
+        ScalarValue::Unknown { type_code, bytes } => {
+            hasher.update([8, *type_code]);
+            hash_bytes(hasher, bytes);
+        }
+        ScalarValue::Null => hasher.update([9]),
     }
 }
 
 fn op_digest(op: &Op) -> StorageResult<[u8; 32]> {
-    let mut writer = Sha256Writer(Sha256::new());
-    serde_json::to_writer(&mut writer, op).map_err(|_| invalid())?;
-    Ok(writer.0.finalize().into())
+    let mut hasher = Sha256::new();
+    hasher.update(b"zedone.op.v2");
+    hasher.update([u8::from(op.insert)]);
+    hash_object_id(&mut hasher, &op.obj);
+    hash_key(&mut hasher, &op.key);
+    match &op.action {
+        OpType::Make(kind) => {
+            let tag = match kind {
+                ObjType::Map => 0,
+                ObjType::Table => 1,
+                ObjType::List => 2,
+                ObjType::Text => 3,
+            };
+            hasher.update([0, tag]);
+        }
+        OpType::Delete => hasher.update([1]),
+        OpType::Increment(delta) => {
+            hasher.update([2]);
+            hasher.update(delta.to_le_bytes());
+        }
+        OpType::Put(scalar) => {
+            hasher.update([3]);
+            hash_scalar(&mut hasher, scalar);
+        }
+        OpType::MarkBegin(data) => {
+            hasher.update([4]);
+            hash_bytes(&mut hasher, data.name.as_bytes());
+            hash_scalar(&mut hasher, &data.value);
+        }
+        OpType::MarkEnd(expand) => {
+            hasher.update([5, u8::from(*expand)]);
+        }
+    }
+    hasher.update((op.pred.len() as u64).to_le_bytes());
+    for pred in op.pred.iter() {
+        hash_op_id(&mut hasher, pred);
+    }
+    Ok(hasher.finalize().into())
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct RootOps {
-    pub(crate) ops: BTreeMap<String, [u8; 32]>,
+    sum: [u64; 4],
+    count: u64,
     digest: Cell<Option<[u8; 32]>>,
 }
 
 impl RootOps {
     fn new() -> Self {
         Self {
-            ops: BTreeMap::new(),
+            sum: [0; 4],
+            count: 0,
             digest: Cell::new(None),
         }
     }
 
-    fn insert(&mut self, id: String, hash: [u8; 32]) {
-        self.ops.insert(id, hash);
+    fn insert(&mut self, id: &OpId, hash: [u8; 32]) {
+        let mut entry = Sha256::new();
+        entry.update(b"zedone.op-entry.v2");
+        hash_op_id(&mut entry, id);
+        entry.update(hash);
+        let bytes: [u8; 32] = entry.finalize().into();
+        for (slot, chunk) in self.sum.iter_mut().zip(bytes.as_chunks::<8>().0) {
+            *slot = slot.wrapping_add(u64::from_le_bytes(*chunk));
+        }
+        self.count = self.count.wrapping_add(1);
         self.digest.set(None);
     }
 
@@ -57,12 +164,10 @@ impl RootOps {
             return cached;
         }
         let mut hasher = Sha256::new();
-        hasher.update(b"zedone.root-ops.v1");
-        hasher.update((self.ops.len() as u64).to_le_bytes());
-        for (id, hash) in &self.ops {
-            hasher.update((id.len() as u64).to_le_bytes());
-            hasher.update(id.as_bytes());
-            hasher.update(hash);
+        hasher.update(b"zedone.root-ops.v2");
+        hasher.update(self.count.to_le_bytes());
+        for lane in self.sum {
+            hasher.update(lane.to_le_bytes());
         }
         let result: [u8; 32] = hasher.finalize().into();
         self.digest.set(Some(result));
@@ -95,7 +200,7 @@ pub(crate) struct SpaceIndex {
     column_memberships: BTreeMap<String, BTreeSet<String>>,
     membership_invalid: bool,
     max_history_seq: HashMap<String, u64>,
-    card_tag_links: BTreeMap<String, BTreeMap<String, BTreeMap<String, [u8; 32]>>>,
+    card_tag_links: BTreeMap<String, BTreeMap<String, RootOps>>,
     tag_name_ops: BTreeMap<String, Vec<(String, ChangeHash)>>,
     has_purge_boundary: bool,
     has_recovery_conflict: bool,
@@ -112,6 +217,8 @@ pub(crate) struct SpaceIndex {
     vc_exact: bool,
     card_edit_changes: HashMap<ObjectId, Vec<usize>>,
     column_append: RefCell<HashMap<String, ColumnAppendState>>,
+    live_descriptions: HashMap<OpId, String>,
+    live_description_bytes: usize,
 }
 
 impl SpaceIndex {
@@ -150,11 +257,40 @@ impl SpaceIndex {
             vc_exact: true,
             card_edit_changes: HashMap::new(),
             column_append: RefCell::new(HashMap::new()),
+            live_descriptions: HashMap::new(),
+            live_description_bytes: 0,
         }
     }
 
     pub(crate) fn approx_bytes(&self) -> usize {
         self.approx_bytes
+            .saturating_add(self.live_description_bytes)
+    }
+
+    pub(crate) fn live_description(&self, op_id: &ObjId) -> Option<&str> {
+        if self.live_descriptions.is_empty() {
+            return None;
+        }
+        let ObjId::Id(counter, actor, _) = op_id else {
+            return None;
+        };
+        self.live_descriptions
+            .get(&OpId::new(*counter, actor))
+            .map(String::as_str)
+    }
+
+    pub(crate) fn insert_live_description(&mut self, op_id: OpId, text: String) {
+        let added = text.len();
+        if let Some(old) = self.live_descriptions.insert(op_id, text) {
+            self.live_description_bytes = self.live_description_bytes.saturating_sub(old.len());
+        }
+        self.live_description_bytes = self.live_description_bytes.saturating_add(added);
+    }
+
+    pub(crate) fn remove_live_description(&mut self, op_id: &OpId) {
+        if let Some(old) = self.live_descriptions.remove(op_id) {
+            self.live_description_bytes = self.live_description_bytes.saturating_sub(old.len());
+        }
     }
 
     pub(crate) fn from_graph(graph: &Automerge) -> StorageResult<Self> {
@@ -189,50 +325,115 @@ impl SpaceIndex {
 
     pub(crate) fn ingest_change(&mut self, raw: &Change) -> StorageResult<()> {
         let hash = raw.hash();
+        if self.ingested_hashes.contains(&hash) {
+            return Ok(());
+        }
+        let deps = raw.deps().to_vec();
+        let decoded = raw.decode();
+        self.ingest_decoded_with_hash(hash, &deps, &decoded, raw.raw_bytes().len())
+    }
+
+    fn materialize_single_actor_clocks(&mut self) {
+        if !self.vector_clocks.is_empty() || self.seq_of.is_empty() {
+            return;
+        }
+        self.vector_clocks.reserve(self.seq_of.len());
+        for &seq in &self.seq_of {
+            self.vector_clocks.push(vec![seq]);
+        }
+    }
+
+    pub(crate) fn ingest_decoded_with_hash(
+        &mut self,
+        hash: ChangeHash,
+        deps: &[ChangeHash],
+        decoded: &automerge::legacy::Change,
+        raw_len: usize,
+    ) -> StorageResult<()> {
         if !self.ingested_hashes.insert(hash) {
             return Ok(());
         }
-        self.approx_bytes = self.approx_bytes.saturating_add(raw.raw_bytes().len());
-        let deps = raw.deps().to_vec();
-        let decoded = raw.decode();
+        self.approx_bytes = self.approx_bytes.saturating_add(raw_len);
         let actor_idx = if let Some(&idx) = self.actors.get(&decoded.actor_id) {
             idx
         } else {
             let idx = self.actors.len();
+            if idx == 1 && self.vc_exact {
+                self.materialize_single_actor_clocks();
+            }
             self.actors.insert(decoded.actor_id.clone(), idx);
             self.actor_max_seq.push(0);
             idx
         };
-        let mut vc = vec![0u64; self.actors.len()];
-        for dep in &deps {
-            if let Some(&dep_idx) = self.hash_to_idx.get(dep) {
-                let dep_vc = &self.vector_clocks[dep_idx];
-                for (slot, &val) in dep_vc.iter().enumerate() {
-                    if val > vc[slot] {
-                        vc[slot] = val;
-                    }
+
+        let change_idx = self.actor_of.len();
+        if self.actors.len() == 1 && self.vc_exact && self.vector_clocks.is_empty() {
+            let mut dep_max = 0u64;
+            for dep in deps {
+                if let Some(&dep_idx) = self.hash_to_idx.get(dep) {
+                    dep_max = dep_max.max(self.seq_of[dep_idx]);
+                } else {
+                    self.vc_exact = false;
                 }
-            } else {
+            }
+            if decoded.seq == 0
+                || decoded.seq != self.actor_max_seq[0] + 1
+                || (decoded.seq > 1 && dep_max + 1 != decoded.seq)
+            {
                 self.vc_exact = false;
             }
+            if decoded.seq > self.actor_max_seq[0] {
+                self.actor_max_seq[0] = decoded.seq;
+            }
+            self.hash_to_idx.insert(hash, change_idx);
+            self.actor_of.push(0);
+            self.seq_of.push(decoded.seq);
+        } else {
+            if self.vc_exact && self.vector_clocks.len() < self.seq_of.len() {
+                self.materialize_single_actor_clocks();
+            }
+            let mut vc = if self.vc_exact {
+                vec![0u64; self.actors.len()]
+            } else {
+                Vec::new()
+            };
+            if self.vc_exact {
+                for dep in deps {
+                    if let Some(&dep_idx) = self.hash_to_idx.get(dep) {
+                        let dep_vc = &self.vector_clocks[dep_idx];
+                        for (slot, &val) in dep_vc.iter().enumerate() {
+                            if val > vc[slot] {
+                                vc[slot] = val;
+                            }
+                        }
+                    } else {
+                        self.vc_exact = false;
+                        break;
+                    }
+                }
+                if self.vc_exact
+                    && (decoded.seq == 0
+                        || decoded.seq != self.actor_max_seq[actor_idx] + 1
+                        || (decoded.seq > 1 && vc[actor_idx] + 1 != decoded.seq))
+                {
+                    self.vc_exact = false;
+                }
+                if self.vc_exact && decoded.seq > vc[actor_idx] {
+                    vc[actor_idx] = decoded.seq;
+                }
+            }
+            if decoded.seq > self.actor_max_seq[actor_idx] {
+                self.actor_max_seq[actor_idx] = decoded.seq;
+            }
+            self.hash_to_idx.insert(hash, change_idx);
+            self.actor_of.push(actor_idx);
+            self.seq_of.push(decoded.seq);
+            if self.vc_exact {
+                self.vector_clocks.push(vc);
+            } else {
+                self.vector_clocks.clear();
+            }
         }
-        if decoded.seq == 0
-            || decoded.seq != self.actor_max_seq[actor_idx] + 1
-            || (decoded.seq > 1 && vc[actor_idx] + 1 != decoded.seq)
-        {
-            self.vc_exact = false;
-        }
-        if decoded.seq > self.actor_max_seq[actor_idx] {
-            self.actor_max_seq[actor_idx] = decoded.seq;
-        }
-        if decoded.seq > vc[actor_idx] {
-            vc[actor_idx] = decoded.seq;
-        }
-        let change_idx = self.actor_of.len();
-        self.hash_to_idx.insert(hash, change_idx);
-        self.actor_of.push(actor_idx);
-        self.seq_of.push(decoded.seq);
-        self.vector_clocks.push(vc);
 
         let tag_deletion = decoded.operations.iter().any(|op| {
             matches!(&op.key, Key::Map(field) if field.as_str() == "deleted")
@@ -241,7 +442,7 @@ impl SpaceIndex {
 
         let mut new_card_objs: HashMap<ObjectId, String> = HashMap::new();
         let mut ops = Vec::with_capacity(decoded.operations.len());
-        for (index, op) in decoded.operations.into_iter().enumerate() {
+        for (index, op) in decoded.operations.iter().enumerate() {
             let id = OpId::new(decoded.start_op.get() + index as u64, &decoded.actor_id);
             if op.obj_type().is_some() {
                 let obj_id = ObjectId::Id(id.clone());
@@ -369,8 +570,7 @@ impl SpaceIndex {
             let is_history = card_id_opt.is_some()
                 && matches!(root_child, Some(Key::Map(field)) if field.as_str() == "history");
 
-            let digest = op_digest(&op)?;
-            let id_str = id.to_string();
+            let digest = op_digest(op)?;
 
             if is_history {
                 if let Some(card_id) = card_id_opt
@@ -385,7 +585,7 @@ impl SpaceIndex {
                 self.history_roots
                     .entry(root_name)
                     .or_insert_with(RootOps::new)
-                    .insert(id_str, digest);
+                    .insert(&id, digest);
             } else {
                 if !crate::columns::known_root(&root_name) {
                     self.unknown_roots.insert(root_name.clone());
@@ -449,14 +649,14 @@ impl SpaceIndex {
                             .entry(tag_key.to_string())
                             .or_default()
                             .entry(root_name.clone())
-                            .or_default()
-                            .insert(id_str.clone(), digest);
+                            .or_insert_with(RootOps::new)
+                            .insert(&id, digest);
                     }
                 }
                 self.domain_roots
                     .entry(root_name)
                     .or_insert_with(RootOps::new)
-                    .insert(id_str, digest);
+                    .insert(&id, digest);
                 self.space_domain_digest.set(None);
             }
         }
@@ -573,10 +773,10 @@ impl SpaceIndex {
         result
     }
 
-    pub(crate) fn domain_ops_map(&self) -> BTreeMap<String, BTreeMap<String, [u8; 32]>> {
+    pub(crate) fn domain_digests_map(&self) -> BTreeMap<String, [u8; 32]> {
         self.domain_roots
             .iter()
-            .map(|(k, v)| (k.clone(), v.ops.clone()))
+            .map(|(k, v)| (k.clone(), v.digest()))
             .collect()
     }
 
@@ -621,10 +821,7 @@ impl SpaceIndex {
         &self.card_roots
     }
 
-    pub(crate) fn card_tag_links(
-        &self,
-        tag_id: &str,
-    ) -> Option<&BTreeMap<String, BTreeMap<String, [u8; 32]>>> {
+    pub(crate) fn card_tag_links(&self, tag_id: &str) -> Option<&BTreeMap<String, RootOps>> {
         self.card_tag_links.get(tag_id)
     }
 
@@ -660,6 +857,9 @@ impl SpaceIndex {
     }
 
     fn is_ancestor_idx(&self, a: usize, b: usize) -> bool {
+        if self.actors.len() <= 1 && self.vector_clocks.is_empty() {
+            return self.seq_of[a] <= self.seq_of[b];
+        }
         let actor = self.actor_of[a];
         let seq = self.seq_of[a];
         self.vector_clocks[b].get(actor).copied().unwrap_or(0) >= seq

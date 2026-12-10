@@ -164,6 +164,47 @@ impl Command for MoveColumn {
 pub trait OrderStore: CardStore {
     fn place_card(&mut self, space: &str, card: &str, place: &CardPlacement) -> CommandResult<()>;
     fn place_column(&mut self, space: &str, column: &str, rank: &Rank) -> CommandResult<()>;
+    fn column_card_ranks(
+        &mut self,
+        space: &str,
+        column: &str,
+    ) -> CommandResult<Vec<(String, Rank)>> {
+        let mut items = Vec::new();
+        for c in self.cards(space)? {
+            if c.columns == [column]
+                && c.positions.len() == 1
+                && c.placements.len() <= 1
+                && c.deletion_groups.is_empty()
+            {
+                items.push((c.card, c.positions[0].clone()));
+            }
+        }
+        Ok(items)
+    }
+    fn column_last_card_rank(
+        &mut self,
+        space: &str,
+        column: &str,
+    ) -> CommandResult<Option<Vec<RankPart>>> {
+        Ok(self
+            .cards(space)?
+            .into_iter()
+            .filter(|c| c.columns.iter().any(|id| id == column))
+            .flat_map(|c| c.positions.into_iter().map(move |r| r.key(&c.card)))
+            .max())
+    }
+    fn column_ranks(&mut self, space: &str) -> CommandResult<Vec<(String, Rank)>> {
+        let mut items = Vec::new();
+        for c in self.columns(space)? {
+            if c.positions.len() == 1
+                && c.deletion_groups.is_empty()
+                && c.state != SpaceState::Trashed
+            {
+                items.push((c.column, c.positions[0].clone()));
+            }
+        }
+        Ok(items)
+    }
 }
 fn error(code: ErrorCode) -> CommandError {
     CommandError { code }
@@ -245,16 +286,7 @@ pub fn move_card(
             active(tx.space_state(&p.space)?)?;
             active(tx.column_state(&p.space, &card.columns[0])?)?;
             active(tx.column_state(&p.space, &p.column)?)?;
-            let mut items = Vec::new();
-            for c in tx.cards(&p.space)? {
-                if c.columns == [p.column.as_str()]
-                    && c.positions.len() == 1
-                    && c.placements.len() <= 1
-                    && c.deletion_groups.is_empty()
-                {
-                    items.push((c.card, c.positions[0].clone()));
-                }
-            }
+            let items = tx.column_card_ranks(&p.space, &p.column)?;
             if let Some(rank) = rank(
                 items,
                 &p.card,
@@ -304,15 +336,7 @@ pub fn move_column(
                 return Err(error(ErrorCode::Conflict));
             }
             active(tx.space_state(&p.space)?)?;
-            let mut items = Vec::new();
-            for c in tx.columns(&p.space)? {
-                if c.positions.len() == 1
-                    && c.deletion_groups.is_empty()
-                    && c.state != SpaceState::Trashed
-                {
-                    items.push((c.column, c.positions[0].clone()));
-                }
-            }
+            let items = tx.column_ranks(&p.space)?;
             if let Some(rank) = rank(items, &p.column, p.before.as_deref(), true)? {
                 tx.place_column(&p.space, &p.column, &rank)?;
             }

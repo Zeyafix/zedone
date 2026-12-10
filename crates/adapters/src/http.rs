@@ -106,12 +106,12 @@ async fn command(state: HttpState, request: Request, operation: &str) -> Respons
             return respond(maintenance.dispatch(operation, &body, key).await);
         }
         if let Some(service) = maintenance.service() {
-            return respond_json(service.dispatch_json(operation, &body, key).await);
+            return respond_json(service.dispatch_json_owned(operation, body, key).await);
         }
         return failure(ErrorCode::Unavailable);
     }
     match state.service {
-        Some(service) => respond_json(service.dispatch_json(operation, &body, key).await),
+        Some(service) => respond_json(service.dispatch_json_owned(operation, body, key).await),
         None => failure(ErrorCode::Unavailable),
     }
 }

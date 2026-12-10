@@ -767,13 +767,11 @@ impl CatalogStore for WriteContext<'_> {
             } else {
                 Path::new(&cap.root).join(&p.copy).join("space.bin")
             };
-            let bytes = io::read(&path, MAX_ARCHIVE_BYTES)?;
-            if Sha256::digest(&bytes).as_slice() != p.expected.0 {
+            let (archive, digest) = io::read_hex_with_digest(&path, MAX_ARCHIVE_BYTES)?;
+            if digest != p.expected.0 {
                 return Err(rejected(ErrorCode::StaleState));
             }
-            Ok(SpaceArchive {
-                archive: bytes.iter().map(|b| format!("{b:02x}")).collect(),
-            })
+            Ok(SpaceArchive { archive })
         })();
         Ok(self.checked(result)?)
     }

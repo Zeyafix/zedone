@@ -178,29 +178,40 @@ impl Service {
         body: &[u8],
         key: &str,
     ) -> CommandResponse<Value> {
-        self.dispatch_as::<ToValue>(operation, body, key).await
+        self.dispatch_as::<ToValue, _>(operation, body, key).await
     }
 
     pub async fn dispatch_json(&self, operation: &str, body: &[u8], key: &str) -> String {
-        self.dispatch_as::<ToJson>(operation, body, key).await
+        self.dispatch_as::<ToJson, _>(operation, body, key).await
     }
 
-    async fn dispatch_as<O: DispatchOutput>(
+    pub async fn dispatch_json_owned(
         &self,
         operation: &str,
-        body: &[u8],
+        body: impl AsRef<[u8]>,
+        key: &str,
+    ) -> String {
+        self.dispatch_as::<ToJson, _>(operation, body, key).await
+    }
+
+    async fn dispatch_as<O: DispatchOutput, B: AsRef<[u8]>>(
+        &self,
+        operation: &str,
+        body: B,
         key: &str,
     ) -> O::Output {
         let invalid = || CommandError {
             code: ErrorCode::InvalidRequest,
         };
+        let mut recovery_space: Option<String> = None;
         let result = async {
             let secret = decode_key(key)?;
-            if body.len() > request_limit(operation) {
+            if body.as_ref().len() > request_limit(operation) {
                 return Err(invalid());
             }
             if operation == "updates.execute" {
-                let request = decode_request::<zedone_core::updates::UpdateCommand>(body)?;
+                let request = decode_request::<zedone_core::updates::UpdateCommand>(body.as_ref())?;
+                drop(body);
                 let build = self.updates.as_ref().map_or_else(updates::package_build, |u| u.build.clone());
                 let result = self.storage.update_command(secret.to_vec(), request, build).await.map_err(CommandError::from)?;
                 if let Some(worker) = &self.updates { worker.notify(); }
@@ -211,7 +222,8 @@ impl Service {
             }
             macro_rules! run {
                 ($command:ty, $handler:path) => {{
-                    let request = decode_request::<$command>(body)?;
+                    let request = decode_request::<$command>(body.as_ref())?;
+                    drop(body);
                     let execution = self
                         .storage
                         .timed_transact(move |ctx, clock| {
@@ -234,25 +246,81 @@ impl Service {
                     O::encode(execution)
                 }};
             }
+            macro_rules! run_recovery {
+                ($command:ty, $handler:path) => {{
+                    let request = decode_request::<$command>(body.as_ref())?;
+                    recovery_space = Some(request.parameters.space.clone());
+                    drop(body);
+                    let execution = self
+                        .storage
+                        .timed_transact(move |ctx, clock| {
+                            Ok($handler(ctx, &Credential(&secret), clock, &request)?)
+                        })
+                        .await
+                        .map_err(|error| {
+                            #[cfg(debug_assertions)]
+                            if std::env::var_os("ZEDONE_CLOCK_DIAGNOSTICS").as_deref()
+                                == Some(std::ffi::OsStr::new("1"))
+                            {
+                                use std::io::Write;
+                                let _ = writeln!(
+                                    std::io::stderr().lock(),
+                                    "Storage command failed: operation={operation} category={error:?}"
+                                );
+                            }
+                            CommandError::from(error)
+                        })?;
+                    O::encode(execution)
+                }};
+            }
+            macro_rules! run_archive {
+                ($command:ty, $handler:path) => {{
+                    let request = decode_request::<$command>(body.as_ref())?;
+                    drop(body);
+                    let execution = self
+                        .storage
+                        .timed_transact(move |ctx, clock| {
+                            Ok($handler(ctx, &Credential(&secret), clock, &request)?)
+                        })
+                        .await
+                        .map_err(CommandError::from)?;
+                    O::encode_archive(execution)
+                }};
+            }
+            macro_rules! run_recovery_archive {
+                ($command:ty, $handler:path) => {{
+                    let request = decode_request::<$command>(body.as_ref())?;
+                    recovery_space = Some(request.parameters.space.clone());
+                    drop(body);
+                    let execution = self
+                        .storage
+                        .timed_transact(move |ctx, clock| {
+                            Ok($handler(ctx, &Credential(&secret), clock, &request)?)
+                        })
+                        .await
+                        .map_err(CommandError::from)?;
+                    O::encode_archive(execution)
+                }};
+            }
             match operation {
                 "backups.folder.forget" => run!(zedone_core::backup_catalog::ForgetBackupFolder, zedone_core::backup_catalog::forget),
                 "backups.folders" => run!(zedone_core::backup_catalog::InspectBackupFolders, zedone_core::backup_catalog::folders),
                 "backups.location.inspect" => run!(zedone_core::backup_catalog::InspectBackupLocation, zedone_core::backup_catalog::location),
                 "backups.catalog" => run!(zedone_core::backup_catalog::CatalogFolder, zedone_core::backup_catalog::catalog),
-                "backups.catalog.read" => run!(zedone_core::backup_catalog::CatalogRead, zedone_core::backup_catalog::read),
+                "backups.catalog.read" => run_archive!(zedone_core::backup_catalog::CatalogRead, zedone_core::backup_catalog::read),
                 "backups.catalog.delete" => run!(zedone_core::backup_catalog::CatalogDelete, zedone_core::backup_catalog::delete),
                 "backups.location.change" => run!(zedone_core::backup_catalog::ChangeBackupLocation, zedone_core::backup_catalog::change),
                 "backups.location.cleanup" => run!(zedone_core::backup_catalog::CleanupBackupLocation, zedone_core::backup_catalog::cleanup),
                 "space.backups.inspect" => run!(zedone_core::backups::InspectDailyBackups, zedone_core::backups::inspect),
                 "space.backups.retry" => run!(zedone_core::backups::RetryDailyBackup, zedone_core::backups::retry),
                 "space.backups.delete" => run!(zedone_core::backups::DeleteDailyBackup, zedone_core::backups::delete),
-                "space.backups.read" => run!(zedone_core::backups::ReadDailyBackup, zedone_core::backups::read),
-                "space.recovery.pause" => run!(zedone_core::recovery::RecoveryPause, zedone_core::recovery::pause),
-                "space.recovery.inspect" => run!(zedone_core::recovery::InspectRecovery, zedone_core::recovery::inspect),
-                "space.recovery.restore" => run!(zedone_core::recovery::RestoreSnapshot, zedone_core::recovery::restore),
-                "space.recovery.read_backup" => run!(zedone_core::recovery::ReadSafetyBackup, zedone_core::recovery::read_backup),
+                "space.backups.read" => run_archive!(zedone_core::backups::ReadDailyBackup, zedone_core::backups::read),
+                "space.recovery.pause" => run_recovery!(zedone_core::recovery::RecoveryPause, zedone_core::recovery::pause),
+                "space.recovery.inspect" => run_recovery!(zedone_core::recovery::InspectRecovery, zedone_core::recovery::inspect),
+                "space.recovery.restore" => run_recovery!(zedone_core::recovery::RestoreSnapshot, zedone_core::recovery::restore),
+                "space.recovery.read_backup" => run_recovery_archive!(zedone_core::recovery::ReadSafetyBackup, zedone_core::recovery::read_backup),
                 "space.recovery.inspect_missing" => run!(zedone_core::recovery::missing::InspectMissingRecovery, zedone_core::recovery::missing::inspect),
-                "space.recovery.restore_missing" => run!(zedone_core::recovery::missing::RestoreMissingSnapshot, zedone_core::recovery::missing::restore),
+                "space.recovery.restore_missing" => run_recovery!(zedone_core::recovery::missing::RestoreMissingSnapshot, zedone_core::recovery::missing::restore),
                 "sync.inspect" => run!(zedone_core::sync::InspectSync, zedone_core::sync::inspect),
                 "sync.select" => run!(zedone_core::sync::SelectSync, zedone_core::sync::select),
                 "sync.pause" => run!(zedone_core::sync::PauseSync, zedone_core::sync::pause),
@@ -274,7 +342,7 @@ impl Service {
                 ConfirmPairing::NAME => run!(ConfirmPairing, pending::confirm),
                 RejectPairing::NAME => run!(RejectPairing, pending::reject),
                 UnlinkPairing::NAME => run!(UnlinkPairing, pending::unlink),
-                ExportSpace::NAME => run!(ExportSpace, snapshots::export),
+                ExportSpace::NAME => run_archive!(ExportSpace, snapshots::export),
                 ImportSpace::NAME => run!(ImportSpace, snapshots::import),
                 WriteArchiveUpload::NAME => run!(WriteArchiveUpload, snapshots::write_upload),
                 AbortArchiveUpload::NAME => run!(AbortArchiveUpload, snapshots::abort_upload),
@@ -334,12 +402,10 @@ impl Service {
             }
         }
         .await;
-        if operation.starts_with("space.recovery.")
-            && result.is_ok()
-            && let Ok(request) = serde_json::from_slice::<Value>(body)
-            && let Some(space) = request["parameters"]["space"].as_str()
+        if result.is_ok()
+            && let Some(space) = recovery_space
         {
-            let _ = self.storage.cleanup_restore_backup(space.into()).await;
+            let _ = self.storage.cleanup_restore_backup(space).await;
         }
         if result.is_ok() {
             if matches!(
@@ -361,6 +427,7 @@ impl Service {
                     "card.search"
                         | "card.history"
                         | "space.export"
+                        | "space.recovery.read_backup"
                         | "sync.pull"
                         | "sync.catalog"
                         | "space.recovery.inspect_missing"
@@ -378,6 +445,11 @@ use zedone_core::command::Command;
 trait DispatchOutput {
     type Output;
     fn encode<T: serde::Serialize>(execution: Execution<T>) -> Result<Self::Output, CommandError>;
+    fn encode_archive(
+        execution: Execution<snapshots::SpaceArchive>,
+    ) -> Result<Self::Output, CommandError> {
+        Self::encode(execution)
+    }
     fn finish(result: Result<Self::Output, CommandError>) -> Self::Output;
 }
 
@@ -399,6 +471,29 @@ impl DispatchOutput for ToJson {
         let response: CommandResponse<T> = Ok(execution).into();
         serde_json::to_string(&response).map_err(|_| CommandError {
             code: ErrorCode::OutcomeUnknown,
+        })
+    }
+    fn encode_archive(
+        execution: Execution<snapshots::SpaceArchive>,
+    ) -> Result<Self::Output, CommandError> {
+        let mut s = execution.result.archive;
+        if s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            let prefix = r#"{"status":"ok","result":{"archive":""#;
+            let suffix = if execution.replayed {
+                r#""},"replayed":true}"#
+            } else {
+                r#""},"replayed":false}"#
+            };
+            s.reserve(prefix.len() + suffix.len());
+            s.insert_str(0, prefix);
+            s.push_str(suffix);
+            return Ok(s);
+        }
+        Self::encode(Execution {
+            result: snapshots::SpaceArchive { archive: s },
+            replayed: execution.replayed,
         })
     }
     fn finish(result: Result<Self::Output, CommandError>) -> Self::Output {
@@ -434,4 +529,33 @@ fn decode_key(key: &str) -> Result<[u8; 32], CommandError> {
         *byte = u8::from_str_radix(&key[index * 2..index * 2 + 2], 16).map_err(|_| denied())?;
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod archive_encode_tests {
+    use super::{DispatchOutput, ToJson};
+    use zedone_core::{replay::Execution, snapshots::SpaceArchive, wire::CommandResponse};
+
+    #[test]
+    fn fast_archive_json_encoding_matches_serde_for_fresh_and_replayed() {
+        for replayed in [false, true] {
+            for hex in ["", "00ff", "deadbeef0123456789abcdef"] {
+                let exec = Execution {
+                    result: SpaceArchive {
+                        archive: hex.into(),
+                    },
+                    replayed,
+                };
+                let expected = serde_json::to_string(&CommandResponse::from(Ok(Execution {
+                    result: SpaceArchive {
+                        archive: hex.into(),
+                    },
+                    replayed,
+                })))
+                .unwrap();
+                let actual = ToJson::encode_archive(exec).unwrap();
+                assert_eq!(actual, expected);
+            }
+        }
+    }
 }

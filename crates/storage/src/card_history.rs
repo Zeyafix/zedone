@@ -139,7 +139,7 @@ impl WriteContext<'_> {
             let id = session
                 .pending
                 .unwrap_or_else(|| format!("{subject}:{command}"));
-            let object = cards::object(self.read().document(&p.space)?, &p.card)?;
+            let object = cards::object(self.read().space(&p.space)?.0, &p.card)?;
             self.edit(&p.space, |doc| {
                 doc.put(&object, "title", p.title.as_str())?;
                 doc.put(&object, "description", p.description.as_str())?;

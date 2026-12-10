@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { VueDraggable, type DraggableEvent } from "vue-draggable-plus";
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import CardsList from "./CardsList.vue";
@@ -22,7 +22,7 @@ const reset = ref(0), working = ref(false), dragging = ref(false), dialog = ref(
 const message = ref(""), failure = ref("");
 const intent = ref<MoveTarget>(), subject = ref<string>();
 const destination = ref(""), before = ref("");
-const choices = ref<Column[]>([]), notes = ref<Card[]>([]);
+const choices = shallowRef<Column[]>([]), notes = shallowRef<Card[]>([]);
 let alive = true;
 let opener: HTMLElement | undefined;
 let dragged: MoveTarget | undefined;
@@ -45,7 +45,8 @@ const cardsByColumn = computed(() => {
   }
   return grouped;
 });
-const columnCards = (id: string) => cardsByColumn.value.get(id) ?? [];
+const emptyCards: Card[] = [];
+const columnCards = (id: string) => cardsByColumn.value.get(id) ?? emptyCards;
 const neighbours = computed(() => {
   const current = intent.value;
   return current?.kind === "column.move"
@@ -63,7 +64,7 @@ function focusTarget(target: MoveTarget | undefined) {
 function restoreFocus(event: Event) { event.preventDefault(); focusTarget(intent.value); }
 async function open(next: MoveTarget, event: Event) {
   if (!enabled.value || locked.value) return;
-  working.value = true; failure.value = ""; message.value = ""; opener = event.currentTarget as HTMLElement;
+  working.value = true; failure.value = ""; message.value = ""; opener = ((event.target instanceof Element ? event.target.closest("button") : null) ?? event.currentTarget) as HTMLElement;
   try {
     const credential = await mutationCredential();
     const target: MoveTarget = next.kind === "card.move"

@@ -1,5 +1,3 @@
-use std::io::Cursor;
-
 use zedone_core::{
     command::CommandResult,
     error::{CommandError, ErrorCode},
@@ -9,8 +7,8 @@ use zedone_core::{
     },
 };
 
-use super::{SnapshotLimits, export::capture_export};
-use crate::{StorageError, StorageResult, WriteContext, archive_stage};
+use super::{HexReader, HexWriter, SnapshotLimits, export::prepare_export};
+use crate::{StorageResult, WriteContext, archive_stage};
 
 const LIMITS: SnapshotLimits = SnapshotLimits {
     max_bytes: MAX_ARCHIVE_BYTES,
@@ -28,17 +26,16 @@ impl SnapshotStore for WriteContext<'_> {
     ) -> CommandResult<SpaceArchive> {
         let result = (|| -> StorageResult<_> {
             self.flush_document(space)?;
-            let snapshot = capture_export(
+            let prepared = prepare_export(
                 self.connection(),
                 space.to_owned(),
                 created_at_unix_ms,
                 LIMITS,
             )?;
-            let bytes = snapshot
-                .encode(LIMITS)
-                .map_err(|_| StorageError::Unavailable)?;
+            let mut hex = HexWriter::with_byte_capacity(prepared.estimated_bytes());
+            prepared.write(self.connection(), &mut hex)?;
             Ok(SpaceArchive {
-                archive: bytes.iter().map(|b| format!("{b:02x}")).collect(),
+                archive: hex.into_string(),
             })
         })();
         Ok(self.checked(result)?)
@@ -58,16 +55,9 @@ impl SnapshotStore for WriteContext<'_> {
                 }
                 .into());
             }
-            let bytes = (0..archive.len())
-                .step_by(2)
-                .map(|i| {
-                    u8::from_str_radix(&archive[i..i + 2], 16)
-                        .map_err(|_| StorageError::Unavailable)
-                })
-                .collect::<StorageResult<Vec<_>>>()?;
-            let mut cursor = Cursor::new(bytes.as_slice());
-            let space =
-                self.import_snapshot_stream(&mut cursor, bytes.len() as u64, None, LIMITS)?;
+            let raw_len = (archive.len() / 2) as u64;
+            let mut reader = HexReader::new(archive);
+            let space = self.import_snapshot_stream(&mut reader, raw_len, None, LIMITS)?;
             self.connection().execute(
                 "INSERT INTO access_spaces VALUES (?1, ?2, 1)",
                 (subject, &space),

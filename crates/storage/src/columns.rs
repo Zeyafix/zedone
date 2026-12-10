@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use zedone_core::{
     cards::CardSnapshot,
-    columns::{ColumnSnapshot, ColumnStore},
+    columns::{ColumnSnapshot, ColumnStore, ColumnSummary},
     command::CommandResult,
     error::{CommandError, ErrorCode},
     spaces::{SpaceState, SpaceStore},
@@ -405,6 +405,64 @@ pub(crate) fn snapshots_with_cards(
     Ok(result)
 }
 
+pub(crate) fn summaries(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    space: &str,
+) -> StorageResult<Vec<ColumnSummary>> {
+    index.check_memberships_valid()?;
+    let roots: Vec<String> = if !index.has_unknown_roots() {
+        index.column_roots().iter().cloned().collect()
+    } else {
+        graph.keys(ROOT).collect()
+    };
+    let mut result = Vec::new();
+    for root in roots {
+        if let Some(column) = root.strip_prefix("column:") {
+            if !valid_id(column) {
+                return Err(invalid());
+            }
+            if !index.has_unknown_roots() && graph.get_all(ROOT, &root)?.is_empty() {
+                continue;
+            }
+            let header = read_header(graph, index, column)?;
+            if header.lifecycle == ["active"] {
+                let restored_conflict = crate::recovery_flags::active_indexed(
+                    graph,
+                    index,
+                    &header.object,
+                    crate::recovery_flags::CONFLICT,
+                    "lifecycle",
+                )?;
+                result.push(ColumnSummary {
+                    column: column.into(),
+                    state: if restored_conflict {
+                        SpaceState::Conflicted
+                    } else {
+                        SpaceState::Active
+                    },
+                    deletion_groups: Vec::new(),
+                    positions: header.positions,
+                });
+            } else {
+                match single_snapshot(graph, index, space, column) {
+                    Ok(col) => result.push(ColumnSummary {
+                        column: col.column,
+                        state: col.state,
+                        deletion_groups: col.deletion_groups,
+                        positions: col.positions,
+                    }),
+                    Err(StorageError::Rejected(CommandError {
+                        code: ErrorCode::NotFound,
+                    })) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+    Ok(result)
+}
+
 pub(crate) fn snapshots(
     graph: &Automerge,
     index: &SpaceIndex,
@@ -494,9 +552,14 @@ impl ColumnStore for WriteContext<'_> {
         let (graph, index) = self.read().space(space)?;
         Ok(snapshots(graph, index, space)?)
     }
+    fn columns_summary(&mut self, space: &str) -> CommandResult<Vec<ColumnSummary>> {
+        self.space_state(space)?;
+        let (graph, index) = self.read().space(space)?;
+        Ok(summaries(graph, index, space)?)
+    }
 
     fn rename_column(&mut self, space: &str, column: &str, name: &str) -> CommandResult<()> {
-        let object = object(self.read().document(space)?, column)?;
+        let object = object(self.read().space(space)?.0, column)?;
         Ok(self.edit(space, |doc| {
             if doc.get_all(&object, "name")?.len() > 1 {
                 doc.delete(&object, "name")?;
@@ -511,7 +574,7 @@ impl ColumnStore for WriteContext<'_> {
         column: &str,
         lifecycle: &str,
     ) -> CommandResult<()> {
-        let object = object(self.read().document(space)?, column)?;
+        let object = object(self.read().space(space)?.0, column)?;
         Ok(self.edit(space, |doc| {
             if doc
                 .get_all(&object, "lifecycle")?

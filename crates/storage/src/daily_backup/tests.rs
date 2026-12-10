@@ -591,3 +591,26 @@ async fn full_product_archive_keeps_pending_history_trash_tags_conflicts_and_acc
     assert!(root(&db).await.join(forged).join("space.bin").is_file());
     db.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn daily_tick_skips_unchanged_previous_day_space_without_loading_its_document() {
+    let (_dir, db) = fixture().await;
+    assert_eq!(
+        attempt_at(&db, 1, 10, Trigger::Automatic).await.status,
+        DailyStatus::Saved
+    );
+    db.cleanup_daily_backups().await.unwrap();
+    db.transact(|ctx| {
+        ctx.connection().execute(
+            "UPDATE changes SET bytes = X'deadbeef' WHERE space = ?1",
+            [SPACE],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let failed = db.daily_tick(true).await.unwrap();
+    assert!(!failed);
+    assert_eq!(saved(&db).await.files.len(), 1);
+    db.shutdown().await.unwrap();
+}

@@ -5,9 +5,11 @@ use crate::{
     spaces::valid_group,
     state_version,
 };
-use automerge::{Automerge, ObjId, ObjType, ROOT, ReadDoc, transaction::Transactable};
+use automerge::{
+    Automerge, ObjId, ObjType, ROOT, ReadDoc, legacy::OpId, transaction::Transactable,
+};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use zedone_core::{
     cards::{CardHistory, CardSnapshot, CardStore, CardTextVersion, CreateCard, EditCard},
     command::CommandResult,
@@ -64,7 +66,39 @@ fn registers<T: Ord>(
     values.dedup();
     Ok(values)
 }
+fn card_descriptions(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    object: &ObjId,
+) -> StorageResult<Vec<String>> {
+    let mut values = graph
+        .get_all(object, "description")?
+        .into_iter()
+        .map(|(v, op)| {
+            if let Some(real) = index.live_description(&op) {
+                Ok(real.to_owned())
+            } else {
+                v.as_str().map(str::to_owned).ok_or_else(invalid)
+            }
+        })
+        .collect::<StorageResult<Vec<_>>>()?;
+    if values.is_empty() {
+        return Err(invalid());
+    }
+    values.sort();
+    values.dedup();
+    Ok(values)
+}
+
 pub(super) fn history(graph: &Automerge, card: &ObjId) -> StorageResult<Vec<CardTextVersion>> {
+    history_with_descriptions(graph, card, &HashMap::new())
+}
+
+pub(super) fn history_with_descriptions(
+    graph: &Automerge,
+    card: &ObjId,
+    resolved: &HashMap<OpId, String>,
+) -> StorageResult<Vec<CardTextVersion>> {
     let history = map(graph, card, "history")?;
     let mut result = Vec::new();
     for id in graph.keys(&history) {
@@ -80,7 +114,23 @@ pub(super) fn history(graph: &Automerge, card: &ObjId) -> StorageResult<Vec<Card
             return Err(invalid());
         }
         let titles = strings(graph, &version, "title")?;
-        let descriptions = strings(graph, &version, "description")?;
+        let mut descriptions = graph
+            .get_all(&version, "description")?
+            .into_iter()
+            .map(|(v, op)| {
+                if let Some(op_id) = crate::document::obj_id_to_op_id(&op)
+                    && let Some(real) = resolved.get(&op_id)
+                {
+                    return Ok(real.clone());
+                }
+                v.as_str().map(str::to_owned).ok_or_else(invalid)
+            })
+            .collect::<StorageResult<Vec<_>>>()?;
+        if descriptions.is_empty() {
+            return Err(invalid());
+        }
+        descriptions.sort();
+        descriptions.dedup();
         let sequences = registers(graph, &version, "sequence", |v| v.as_u64())?;
         if titles.len() != 1
             || descriptions.len() != 1
@@ -132,7 +182,7 @@ pub(crate) fn snapshot(
     if titles.iter().any(|s| s.trim().is_empty()) {
         return Err(invalid());
     }
-    let descriptions = strings(graph, &object, "description")?;
+    let descriptions = card_descriptions(graph, index, &object)?;
     let placements = crate::ordering::placements(graph, &object)?;
     let (mut columns, mut positions) = if placements.is_empty() {
         (
@@ -358,81 +408,169 @@ pub(super) fn append_version(
     Ok(())
 }
 
+fn column_append_state(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    column: &str,
+) -> StorageResult<ColumnAppendState> {
+    index.check_memberships_valid()?;
+    if let Some(cached) = index.cached_column_append(column) {
+        return Ok(cached);
+    }
+    let mut all_legacy = true;
+    let mut max_legacy: Option<u64> = None;
+    let mut max_key: Option<Vec<RankPart>> = None;
+    if let Some(roots) = index.column_membership_roots(column) {
+        for root in roots {
+            let Some(card_id) = root.strip_prefix("card:") else {
+                continue;
+            };
+            if graph.get_all(ROOT, root)?.is_empty() {
+                continue;
+            }
+            let obj = object(graph, card_id)?;
+            let lifecycle = strings(graph, &obj, "lifecycle")?;
+            let stored_purge = lifecycle.iter().any(|v| v == "purged");
+            if stored_purge
+                && !lifecycle.iter().any(|v| v == "active")
+                && !deletion::has_independent_edit(graph, index, &obj, Some("purged"))?
+            {
+                continue;
+            }
+            let placements = crate::ordering::placements(graph, &obj)?;
+            let (mut cols, mut positions) = if placements.is_empty() {
+                (
+                    strings(graph, &obj, "column")?,
+                    crate::ordering::ranks(graph, &obj)?,
+                )
+            } else {
+                (
+                    placements.iter().map(|p| p.column.clone()).collect(),
+                    placements.iter().map(|p| p.rank.clone()).collect(),
+                )
+            };
+            cols.sort();
+            cols.dedup();
+            if !cols.iter().any(|c| c == column) {
+                continue;
+            }
+            positions.sort_by_key(|r| r.key(card_id));
+            positions.dedup();
+            for rank in positions {
+                match rank {
+                    Rank::Legacy(n) => {
+                        if all_legacy {
+                            max_legacy = Some(max_legacy.map_or(n, |m| m.max(n)));
+                        }
+                    }
+                    Rank::Path(_) => {
+                        all_legacy = false;
+                    }
+                }
+                let k = rank.key(card_id);
+                if max_key.as_ref().is_none_or(|m| k > *m) {
+                    max_key = Some(k);
+                }
+            }
+        }
+    }
+    let state = ColumnAppendState {
+        all_legacy,
+        max_legacy,
+        max_key,
+    };
+    index.set_column_append(column, state.clone());
+    Ok(state)
+}
+
+pub(crate) fn column_last_rank(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    column: &str,
+) -> StorageResult<Option<Vec<RankPart>>> {
+    Ok(column_append_state(graph, index, column)?.max_key)
+}
+
+pub(crate) fn column_active_card_ranks(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    space: &str,
+    column: &str,
+) -> StorageResult<Vec<(String, Rank)>> {
+    index.check_memberships_valid()?;
+    if index.has_unknown_roots() {
+        let mut items = Vec::new();
+        for c in snapshots(graph, index, space)? {
+            if c.columns == [column]
+                && c.positions.len() == 1
+                && c.placements.len() <= 1
+                && c.deletion_groups.is_empty()
+            {
+                items.push((c.card, c.positions[0].clone()));
+            }
+        }
+        return Ok(items);
+    }
+    let col_obj = column_object(graph, column)?;
+    let check_purge = index.has_purge_boundary();
+    let mut items = Vec::new();
+    if let Some(roots) = index.column_membership_roots(column) {
+        for root in roots {
+            let Some(card_id) = root.strip_prefix("card:") else {
+                continue;
+            };
+            if graph.get_all(ROOT, root)?.is_empty() {
+                continue;
+            }
+            let obj = object(graph, card_id)?;
+            let lifecycle = strings(graph, &obj, "lifecycle")?;
+            if lifecycle != ["active"] {
+                continue;
+            }
+            let placements = crate::ordering::placements(graph, &obj)?;
+            if placements.len() > 1 {
+                continue;
+            }
+            let (mut cols, mut positions) = if placements.is_empty() {
+                (
+                    strings(graph, &obj, "column")?,
+                    crate::ordering::ranks(graph, &obj)?,
+                )
+            } else {
+                (
+                    vec![placements[0].column.clone()],
+                    vec![placements[0].rank.clone()],
+                )
+            };
+            cols.sort();
+            cols.dedup();
+            if cols != [column] {
+                continue;
+            }
+            positions.sort_by_key(|r| r.key(card_id));
+            positions.dedup();
+            if positions.len() != 1 {
+                continue;
+            }
+            if check_purge
+                && (deletion::activated_across_purge(graph, index, &obj, &col_obj)?
+                    || deletion::activated_across_purge(graph, index, &obj, &ROOT)?)
+            {
+                continue;
+            }
+            items.push((card_id.to_owned(), positions.into_iter().next().unwrap()));
+        }
+    }
+    Ok(items)
+}
+
 fn column_append_rank(
     graph: &Automerge,
     index: &SpaceIndex,
     column: &str,
     new_card: &str,
 ) -> StorageResult<Rank> {
-    index.check_memberships_valid()?;
-    let state = if let Some(cached) = index.cached_column_append(column) {
-        cached
-    } else {
-        let mut all_legacy = true;
-        let mut max_legacy: Option<u64> = None;
-        let mut max_key: Option<Vec<RankPart>> = None;
-        if let Some(roots) = index.column_membership_roots(column) {
-            for root in roots {
-                let Some(card_id) = root.strip_prefix("card:") else {
-                    continue;
-                };
-                if graph.get_all(ROOT, root)?.is_empty() {
-                    continue;
-                }
-                let obj = object(graph, card_id)?;
-                let lifecycle = strings(graph, &obj, "lifecycle")?;
-                let stored_purge = lifecycle.iter().any(|v| v == "purged");
-                if stored_purge
-                    && !lifecycle.iter().any(|v| v == "active")
-                    && !deletion::has_independent_edit(graph, index, &obj, Some("purged"))?
-                {
-                    continue;
-                }
-                let placements = crate::ordering::placements(graph, &obj)?;
-                let (mut cols, mut positions) = if placements.is_empty() {
-                    (
-                        strings(graph, &obj, "column")?,
-                        crate::ordering::ranks(graph, &obj)?,
-                    )
-                } else {
-                    (
-                        placements.iter().map(|p| p.column.clone()).collect(),
-                        placements.iter().map(|p| p.rank.clone()).collect(),
-                    )
-                };
-                cols.sort();
-                cols.dedup();
-                if !cols.iter().any(|c| c == column) {
-                    continue;
-                }
-                positions.sort_by_key(|r| r.key(card_id));
-                positions.dedup();
-                for rank in positions {
-                    match rank {
-                        Rank::Legacy(n) => {
-                            if all_legacy {
-                                max_legacy = Some(max_legacy.map_or(n, |m| m.max(n)));
-                            }
-                        }
-                        Rank::Path(_) => {
-                            all_legacy = false;
-                        }
-                    }
-                    let k = rank.key(card_id);
-                    if max_key.as_ref().is_none_or(|m| k > *m) {
-                        max_key = Some(k);
-                    }
-                }
-            }
-        }
-        let state = ColumnAppendState {
-            all_legacy,
-            max_legacy,
-            max_key,
-        };
-        index.set_column_append(column, state.clone());
-        state
-    };
+    let state = column_append_state(graph, index, column)?;
     if state.all_legacy
         && let Some(n) = state.max_legacy.map_or(Some(0), |n| n.checked_add(1))
     {
@@ -545,12 +683,90 @@ impl CardStore for WriteContext<'_> {
         let (graph, index) = self.read().space(space)?;
         Ok(snapshots(graph, index, space)?)
     }
+    fn search_cards_in_space(
+        &mut self,
+        space: &str,
+        needle: &str,
+    ) -> CommandResult<Vec<CardSnapshot>> {
+        self.space_state(space)?;
+        let (graph, index) = self.read().space(space)?;
+        if index.has_unknown_roots() || needle.is_empty() {
+            let all = snapshots(graph, index, space)?;
+            if needle.is_empty() {
+                return Ok(all);
+            }
+            return Ok(all
+                .into_iter()
+                .filter(|card| {
+                    card.titles
+                        .iter()
+                        .chain(&card.descriptions)
+                        .any(|value| zedone_core::text::contains_comparison_key(value, needle))
+                })
+                .collect());
+        }
+        let mut tags: Option<BTreeMap<String, zedone_core::tags::TagSnapshot>> = None;
+        let mut result = Vec::new();
+        for root in index.card_roots() {
+            let Some(card) = root.strip_prefix("card:") else {
+                continue;
+            };
+            if graph
+                .get_all(ROOT, root)
+                .map_err(StorageError::from)?
+                .is_empty()
+            {
+                continue;
+            }
+            let obj = object(graph, card)?;
+            let mut matched = false;
+            for (value, _) in graph.get_all(&obj, "title").map_err(StorageError::from)? {
+                let text = value.as_str().ok_or_else(invalid)?;
+                if zedone_core::text::contains_comparison_key(text, needle) {
+                    matched = true;
+                    break;
+                }
+            }
+            if !matched {
+                for (value, op) in graph
+                    .get_all(&obj, "description")
+                    .map_err(StorageError::from)?
+                {
+                    let text = if let Some(real) = index.live_description(&op) {
+                        real
+                    } else {
+                        value.as_str().ok_or_else(invalid)?
+                    };
+                    if zedone_core::text::contains_comparison_key(text, needle) {
+                        matched = true;
+                        break;
+                    }
+                }
+            }
+            if !matched {
+                continue;
+            }
+            let tag_map = match &tags {
+                Some(map) => map,
+                None => tags.insert(crate::tags::snapshots(graph, index, space)?),
+            };
+            match snapshot(graph, index, space, card, tag_map) {
+                Ok(card) => result.push(card),
+                Err(StorageError::Rejected(CommandError {
+                    code: ErrorCode::NotFound,
+                })) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(result)
+    }
     fn card_history(&mut self, space: &str, card: &str) -> CommandResult<CardHistory> {
         self.card_snapshot(space, card)?;
         Ok(self.card_histories(space, &[card.into()])?.remove(0))
     }
     fn card_histories(&mut self, space: &str, cards: &[String]) -> CommandResult<Vec<CardHistory>> {
         self.space_state(space)?;
+        let resolved = self.read().history_descriptions_for_cards(space, cards)?;
         let (graph, index) = self.read().space(space)?;
         cards
             .iter()
@@ -560,7 +776,7 @@ impl CardStore for WriteContext<'_> {
                 Ok(CardHistory {
                     space: space.into(),
                     card: card.clone(),
-                    versions: history(graph, &object)?,
+                    versions: history_with_descriptions(graph, &object, &resolved)?,
                     next: None,
                     version: state_version(&("card.history.v1", space, card), &digest)?,
                 })
@@ -607,7 +823,7 @@ impl CardStore for WriteContext<'_> {
         card: &str,
         completed: bool,
     ) -> CommandResult<()> {
-        let object = object(self.read().document(space)?, card)?;
+        let object = object(self.read().space(space)?.0, card)?;
         Ok(self.edit(space, |doc| {
             doc.put(&object, "completed", completed)?;
             Ok(())
@@ -628,7 +844,7 @@ impl CardStore for WriteContext<'_> {
             )
             .map_err(StorageError::from);
         self.checked(deletion)?;
-        let object = object(self.read().document(space)?, card)?;
+        let object = object(self.read().space(space)?.0, card)?;
         Ok(self.edit(space, |doc| {
             if doc
                 .get_all(&object, "lifecycle")?
@@ -640,5 +856,82 @@ impl CardStore for WriteContext<'_> {
             doc.put(&object, "lifecycle", lifecycle)?;
             Ok(())
         })?)
+    }
+    fn apply_lifecycles(
+        &mut self,
+        space: &str,
+        cards: &[(&str, &str)],
+        columns: &[(&str, &str)],
+        space_lifecycle: Option<&str>,
+    ) -> CommandResult<()> {
+        let result = (|| -> StorageResult<()> {
+            if !cards.is_empty() {
+                let editing: HashSet<String> = self
+                    .connection()
+                    .prepare("SELECT card FROM card_editing WHERE space = ?1")?
+                    .query_map([space], |r| r.get::<_, String>(0))?
+                    .collect::<Result<_, _>>()?;
+                if !editing.is_empty() {
+                    for &(card, _) in cards {
+                        if editing.contains(card) {
+                            self.finish_pending_text(space, card)?;
+                            self.connection().execute(
+                                "DELETE FROM card_editing WHERE space = ?1 AND card = ?2",
+                                (space, card),
+                            )?;
+                        }
+                    }
+                }
+            }
+            let (card_objs, col_objs) = {
+                let (graph, _) = self.read().space(space)?;
+                let card_objs = cards
+                    .iter()
+                    .map(|&(card, lifecycle)| Ok((object(graph, card)?, lifecycle)))
+                    .collect::<StorageResult<Vec<_>>>()?;
+                let col_objs = columns
+                    .iter()
+                    .map(|&(column, lifecycle)| Ok((column_object(graph, column)?, lifecycle)))
+                    .collect::<StorageResult<Vec<_>>>()?;
+                (card_objs, col_objs)
+            };
+            if card_objs.is_empty() && col_objs.is_empty() && space_lifecycle.is_none() {
+                return Ok(());
+            }
+            self.edit(space, |doc| {
+                for (obj, lifecycle) in &card_objs {
+                    if doc
+                        .get_all(obj, "lifecycle")?
+                        .iter()
+                        .all(|(value, _)| value.as_str() == Some(*lifecycle))
+                    {
+                        doc.delete(obj, "lifecycle")?;
+                    }
+                    doc.put(obj, "lifecycle", *lifecycle)?;
+                }
+                for (obj, lifecycle) in &col_objs {
+                    if doc
+                        .get_all(obj, "lifecycle")?
+                        .iter()
+                        .any(|(value, _)| value.as_str() == Some(*lifecycle))
+                    {
+                        doc.delete(obj, "lifecycle")?;
+                    }
+                    doc.put(obj, "lifecycle", *lifecycle)?;
+                }
+                if let Some(lifecycle) = space_lifecycle {
+                    if doc
+                        .get_all(ROOT, "lifecycle")?
+                        .iter()
+                        .any(|(value, _)| value.as_str() == Some(lifecycle))
+                    {
+                        doc.delete(ROOT, "lifecycle")?;
+                    }
+                    doc.put(ROOT, "lifecycle", lifecycle)?;
+                }
+                Ok(())
+            })
+        })();
+        Ok(self.checked(result)?)
     }
 }

@@ -306,6 +306,7 @@ fn known(parent: Kind, field: &str) -> bool {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn validate(graph: &Automerge, space: &str) -> StorageResult<()> {
     let index = crate::space_index::SpaceIndex::from_graph(graph).map_err(|_| invalid())?;
     validate_indexed(graph, &index, space)

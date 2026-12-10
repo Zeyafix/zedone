@@ -15,13 +15,13 @@ pub async fn zedone_command(
 ) -> Result<tauri::ipc::Response, ()> {
     let service = state.inner().clone();
     Ok(tauri::ipc::Response::new(
-        invoke(
-            &service,
-            &invocation.operation,
-            &invocation.request,
-            &credential,
-        )
-        .await,
+        service
+            .dispatch_json_owned(
+                &invocation.operation,
+                invocation.request.into_bytes(),
+                &credential,
+            )
+            .await,
     ))
 }
 

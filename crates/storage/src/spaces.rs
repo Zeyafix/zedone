@@ -19,10 +19,8 @@ fn invalid() -> StorageError {
     StorageError::InvalidDatabase
 }
 
-pub(crate) fn domain_projections(
-    graph: &Automerge,
-) -> StorageResult<BTreeMap<String, BTreeMap<String, [u8; 32]>>> {
-    Ok(SpaceIndex::from_graph(graph)?.domain_ops_map())
+pub(crate) fn domain_projections(graph: &Automerge) -> StorageResult<BTreeMap<String, [u8; 32]>> {
+    Ok(SpaceIndex::from_graph(graph)?.domain_digests_map())
 }
 
 fn strings(graph: &Automerge, key: &str) -> StorageResult<Vec<String>> {
@@ -137,6 +135,7 @@ pub(crate) fn space_state_indexed(
     Ok(state)
 }
 
+#[cfg(test)]
 pub(crate) fn snapshot(
     graph: &Automerge,
     space: &str,
@@ -359,6 +358,16 @@ impl SpaceStore for WriteContext<'_> {
     fn space_snapshot(&mut self, space: &str) -> CommandResult<SpaceSnapshot> {
         let (graph, index) = self.read().space(space)?;
         Ok(snapshot_indexed(graph, index, space, false)?)
+    }
+
+    fn space_summary(&mut self, space: &str) -> CommandResult<SpaceSnapshot> {
+        let (graph, index) = self.read().space(space)?;
+        if let Some(summary) = snapshot_summary_indexed(graph, index, space, false)? {
+            return Ok(summary);
+        }
+        let mut full = snapshot_indexed(graph, index, space, false)?;
+        full.contents = None;
+        Ok(full)
     }
 
     fn space_state(&mut self, space: &str) -> CommandResult<SpaceState> {

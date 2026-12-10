@@ -101,7 +101,7 @@ fn verify_reference(connection: &rusqlite::Connection, reference: &Reference) ->
     let directory = folder(connection)?.join(&reference.name);
     bio::directory(&directory)?;
     let mut reader = bio::open_reader(&directory.join(ARCHIVE), reference.bytes)?;
-    crate::snapshot::verify_stream(
+    crate::snapshot::verify_header_and_digest(
         &mut reader,
         reference.bytes as u64,
         &reference.digest,
@@ -110,10 +110,6 @@ fn verify_reference(connection: &rusqlite::Connection, reference: &Reference) ->
         LIMITS,
     )
     .map_err(|_| StorageError::InvalidDatabase)?;
-    let mut trailing = [0u8; 1];
-    if matches!(std::io::Read::read(&mut reader, &mut trailing), Ok(n) if n > 0) {
-        return Err(StorageError::InvalidDatabase);
-    }
     Ok(())
 }
 fn read_reference_hex(
@@ -230,7 +226,17 @@ impl RecoveryStore for WriteContext<'_> {
             }
             self.flush_document(&request.space)?;
             self.read().evict_space(&request.space);
-            let changes = graph::plan_existing(self.connection(), &request.space, &snapshot)?;
+            let pending_count: i64 = self.connection().query_row(
+                "SELECT count(*) FROM card_editing WHERE space = ?1 AND pending_id IS NOT NULL",
+                [&request.space],
+                |r| r.get(0),
+            )?;
+            let (changes, prevalidated_export) = graph::plan_existing(
+                self.connection(),
+                &request.space,
+                &snapshot,
+                pending_count == 0,
+            )?;
             drop(snapshot);
             cleanup(self.connection(), &request.space)?;
             let previous = witness(self.connection(), &request.space)?.map(|w| w.current);
@@ -248,13 +254,23 @@ impl RecoveryStore for WriteContext<'_> {
             let connection = self.connection();
             let space_name = request.space.clone();
             let (bytes_len, digest) = bio::write_stream(&path.join(ARCHIVE), true, |writer| {
-                crate::snapshot::export::export_to_writer(
-                    connection,
-                    space_name.clone(),
-                    date,
-                    LIMITS,
-                    writer,
-                )
+                if prevalidated_export {
+                    crate::snapshot::export::export_prevalidated_stream(
+                        connection,
+                        space_name.clone(),
+                        date,
+                        LIMITS,
+                        writer,
+                    )
+                } else {
+                    crate::snapshot::export::export_to_writer(
+                        connection,
+                        space_name.clone(),
+                        date,
+                        LIMITS,
+                        writer,
+                    )
+                }
             })?;
             let reference = Reference {
                 name,
@@ -295,7 +311,6 @@ impl RecoveryStore for WriteContext<'_> {
                     previous,
                 },
             )?;
-            verify_reference(self.connection(), &reference)?;
             Ok(RestoredSnapshot {
                 space: request.space.clone(),
                 safety: reference.name,

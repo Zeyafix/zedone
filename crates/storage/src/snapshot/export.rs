@@ -5,7 +5,7 @@ use std::io::Write;
 
 use super::{
     DIGEST, HEADER, MAGIC, SnapshotLimits, SnapshotMetadata, SpaceSnapshot, VERSION, capture,
-    metadata_bytes, parse_change,
+    metadata_bytes, verify_raw_change_hash,
 };
 use crate::{Storage, StorageError, StorageResult, cards, space_index::SpaceIndex};
 
@@ -30,7 +30,7 @@ pub(crate) fn capture_export(
     Ok(capture_export_encoded(connection, space, created_at_unix_ms, limits)?.0)
 }
 
-fn validate_export_graph(
+pub(crate) fn validate_export_graph(
     graph: &automerge::Automerge,
     index: &SpaceIndex,
     space: &str,
@@ -155,10 +155,8 @@ impl PreparedExport {
                 while let Some(row) = rows.next()? {
                     let hash: Vec<u8> = row.get(0)?;
                     let bytes: Vec<u8> = row.get(1)?;
-                    let change = parse_change(&bytes).map_err(|_| StorageError::InvalidDatabase)?;
-                    if change.hash().as_ref() != hash.as_slice() {
-                        return Err(StorageError::InvalidDatabase);
-                    }
+                    verify_raw_change_hash(&bytes, &hash)
+                        .map_err(|_| StorageError::InvalidDatabase)?;
                     writer.write_body(&(bytes.len() as u64).to_le_bytes())?;
                     writer.write_body(&bytes)?;
                     emitted = emitted.checked_add(1).ok_or(StorageError::Unavailable)?;
@@ -250,6 +248,52 @@ pub(crate) fn prepare_export(
         Some((_, encoded)) => Ok(PreparedExport::Buffered(encoded)),
         None => Ok(PreparedExport::Unsupported),
     }
+}
+
+pub(crate) fn prepare_prevalidated_stream(
+    connection: &Connection,
+    space: String,
+    created_at_unix_ms: u64,
+    limits: SnapshotLimits,
+) -> StorageResult<PreparedExport> {
+    let metadata = SnapshotMetadata {
+        space: space.clone(),
+        created_at_unix_ms,
+    };
+    let meta_bytes = metadata_bytes(&metadata).map_err(|_| StorageError::InvalidDatabase)?;
+    let (change_count, raw_size): (i64, i64) = connection.query_row(
+        "SELECT count(*), coalesce(sum(length(bytes)), 0) FROM changes WHERE space = ?1",
+        [&space],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let change_count = usize::try_from(change_count).map_err(|_| StorageError::Unavailable)?;
+    let raw_size = usize::try_from(raw_size).map_err(|_| StorageError::Unavailable)?;
+    let base_size = change_count
+        .checked_mul(8)
+        .and_then(|s| s.checked_add(raw_size))
+        .and_then(|s| s.checked_add(meta_bytes.len()))
+        .and_then(|s| s.checked_add(HEADER + DIGEST))
+        .ok_or(StorageError::Unavailable)?;
+    if change_count > limits.max_changes || base_size > limits.max_bytes {
+        return Err(StorageError::Unavailable);
+    }
+    Ok(PreparedExport::Stream {
+        space,
+        meta_bytes,
+        change_count,
+        estimated_bytes: base_size,
+    })
+}
+
+pub(crate) fn export_prevalidated_stream(
+    connection: &Connection,
+    space: String,
+    created_at_unix_ms: u64,
+    limits: SnapshotLimits,
+    out: &mut dyn Write,
+) -> StorageResult<(usize, [u8; 32])> {
+    prepare_prevalidated_stream(connection, space, created_at_unix_ms, limits)?
+        .write(connection, out)
 }
 
 pub(crate) fn export_to_writer(

@@ -7,8 +7,11 @@ use zedone_core::{
     },
 };
 
-use super::{HexReader, HexWriter, SnapshotLimits, export::prepare_export};
-use crate::{StorageResult, WriteContext, archive_stage};
+use super::{
+    HexReader, HexWriter, SnapshotLimits,
+    export::{prepare_export, prepare_prevalidated_stream, validate_export_graph},
+};
+use crate::{StorageError, StorageResult, WriteContext, archive_stage};
 
 const LIMITS: SnapshotLimits = SnapshotLimits {
     max_bytes: MAX_ARCHIVE_BYTES,
@@ -26,12 +29,34 @@ impl SnapshotStore for WriteContext<'_> {
     ) -> CommandResult<SpaceArchive> {
         let result = (|| -> StorageResult<_> {
             self.flush_document(space)?;
-            let prepared = prepare_export(
-                self.connection(),
-                space.to_owned(),
-                created_at_unix_ms,
-                LIMITS,
+            let pending_count: i64 = self.connection().query_row(
+                "SELECT count(*) FROM card_editing WHERE space = ?1 AND pending_id IS NOT NULL",
+                [space],
+                |r| r.get(0),
             )?;
+            let prepared = if pending_count == 0 {
+                {
+                    let reader = self.read();
+                    let (graph, index) = reader.space(space)?;
+                    if !crate::spaces::has_supported_contents(graph, index)? {
+                        return Err(StorageError::InvalidDatabase);
+                    }
+                    validate_export_graph(graph, index, space)?;
+                }
+                prepare_prevalidated_stream(
+                    self.connection(),
+                    space.to_owned(),
+                    created_at_unix_ms,
+                    LIMITS,
+                )?
+            } else {
+                prepare_export(
+                    self.connection(),
+                    space.to_owned(),
+                    created_at_unix_ms,
+                    LIMITS,
+                )?
+            };
             let mut hex = HexWriter::with_byte_capacity(prepared.estimated_bytes());
             prepared.write(self.connection(), &mut hex)?;
             Ok(SpaceArchive {

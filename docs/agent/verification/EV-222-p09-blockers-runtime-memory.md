@@ -5,7 +5,7 @@ steps: [FIX.40, FIX.41, FIX.42]
 date: 2026-12-10
 branch: fix/bug-038-browser-memory
 base: 715c5b7
-status: verified_local_windows_and_android_emulator
+status: verified_local_windows_emulator_and_galaxy_a32
 bugs: [BUG-038, BUG-039, BUG-040]
 gaps: [GAP-065]
 criteria: [T12, A25, A36, A61]
@@ -50,7 +50,7 @@ criteria: [T12, A25, A36, A61]
 | `space.export` (101.9 МБ) | 8 789 мс / 703.9 МБ | **3 755 мс / 298.9 МБ** | **2.3× быстрее и меньше ОЗУ** |
 | `space.recovery.read_backup` (101.9 МБ) | 5 454 мс / 485.6 МБ | **904 мс / 301.0 МБ** | **6.0× быстрее** |
 | `space.recovery.restore` + undo (101.9 МБ) | >20 мин (таймаут 60 с) | **12.22 с / 13.44 с** (+122 Б) | **>100× быстрее** |
-| Chrome `far` (спокойная доска / пик WS / JSHeap / 30 открытий) | 4 622 МБ (0.1.0.86) / 1 635 МБ (PR #185) / 79.8 МБ / 20.79 с CPU | **756.5 МБ / 1 474.7 МБ / 19.1 МБ / 7.67 с CPU** | **3.1× ниже пик (0.1.0.86), 4.2× меньше JSHeap, 2.7× меньше CPU** |
+| Chrome (спокойная доска / пик WS / `Nodes` / 30 открытий CPU) | 4 622 МБ (0.1.0.86) / 1 635 МБ (PR #185) / 68 156 узлов / 20.79 с CPU | **758.2 МБ пик WS / 3 892 узлов / 1.84 с CPU** (v1 `far`: 1 474.7 МБ / 7.67 с) | **6.1× ниже пик (0.1.0.86), 17.5× меньше DOM, 11.3× меньше CPU** |
 | Opera `far` (спокойная доска / пик WS) | 1 900.1 МБ (PR #185) | **1 019.6 МБ / 1 749.4 МБ** | **0 превышений (713/713 полных)** |
 
 ### Android 13 x86_64 Device-эмулятор (`zedone_api33_aosp_x86_64`, локальный release APK, `smaps_rollup`)
@@ -63,14 +63,37 @@ criteria: [T12, A25, A36, A61]
 | 30 циклов `read/move×2/complete×2/search` | таймауты / сотни секунд | **6.08 с** (`move` 19.3 мс, `search` 96.7 мс) | **без спайков** |
 | Открытие полной доски `k5` (4 500 активных карточек) в WebView | — | **7.69 с** (подтверждено `device_screenshot`) | — |
 
+### Физический Samsung Galaxy A32 (`SM-A325F`, `RF8R41PH53X`, Android 13, `arm64-v8a`, локальный release APK `app.zedone.local`, `dumpsys meminfo`: `TOTAL PSS - TOTAL SWAP PSS`)
+
+На первом локальном `arm64`-прогоне (`a4dd83f`) на реальном телефоне выявились два узких места, не заметных на десктопном x86_64-эмуляторе:
+1. 101.7 МБ `space.recovery.restore` / `undo` укладывались в 60 с на границе (**58.76 с / 58.49 с**) из-за 3 сборок Automerge-графа, `decoded.clone()`, `parse_change` × 15 000 при экспорте и двойной `verify_reference`.
+2. При первом открытии карточки на доске с 4 500 карточками и 200-строчными `.card-excerpt` в DOM WebView-рендерер заморозился на **50.2 с** и вырос с 99.3 до **1 087.0 МиБ** (`Unknown`/PartitionAlloc), после чего Android LMK закрыл процесс.
+
+После доработок v2 (общий причинный префикс `common` + `memcmp` + prevalidated streaming export + `verify_raw_change_hash`/`verify_header_and_digest`, оконный рендер `CardsList.vue` `> 60` карточек и буквальное превью `.card-excerpt` до 6 строк / 360 символов) повторный прогон на том же Galaxy A32 (`app.zedone.local`, APK SHA-256 `f2d6381dbc3a77b5a7f3b54a7d6d54f8959d6c2d892c31c0cc2e1cb285367e80`, `app.zedone.nightly` не изменялся) показал:
+
+| Метрика на физическом Galaxy A32 (`k5`, 5 000 карточек / 15 000 версий) | До (Nightly 0.1.0.86, EV-215/218/219/221) | v1 (`a4dd83f`) | После (v2, локальный release `arm64`) | Изменение |
+| --- | --- | --- | --- | --- |
+| 30 повторных открытий карточки (`device-repeated-opens`, вкл. `agent-device`) | медиана **26 578 мс**, p95 28 634, max **43 009 мс** | Open #1 **50 233 мс**, LMK crash на Open #2 | **min 2 424 / медиана 2 633 / p95 2 774 / max 2 803 мс** (30/30) | **10.1× / 15.3× быстрее** |
+| Пик WebView renderer PSS во время 30 открытий | **1 205.7 МБ** (EV-218) | **1 087.0 МиБ** | **142.69 МиБ (149.6 МБ)** | **8.1× меньше** |
+| Пик общего resident PSS во время 30 открытий | **1 470.5–1 949.1 МБ** | **1 200.5 МиБ** + 512 МиБ swap | **423.23 МиБ (443.8 МБ)** (158/158 полных, 0 > 2 ГБ, swap 23.5 МиБ) | **4.4× меньше** |
+| 30 циклов `read/move×2/complete×2/search` (TLS, с открытой доской) | таймаут 60 с на цикле 1 (`set_completed`) и цикле 12 (`move`) | **28.70 с** (без доски) | **39.28 с** с открытой доской (`read` 17.2 мс, `move` 70.2 мс, `search` 573 мс) | **без спайков и таймаутов** |
+| `space.trash` / `space.restore` | **49.06 с / 25.24 с** (EV-215) | **6.16 с / 5.94 с** | **6.44 с / 6.05 с** (с открытой доской) | **7.6× / 4.2× быстрее** |
+| `space.export` (102.1 МБ, TLS) | — | **21.10 с** | **12.94 с** (с открытой доской) | **1.63× быстрее** |
+| `space.recovery.restore` / safety `undo` (102.1 МБ, TLS, с открытой доской) | таймаут 60 с, >20 мин (EV-221) | **58.76 с / 58.49 с** (без доски) | **39.50 с / 35.24 с** (+140 Б, запас 20.5–24.8 с до 60 с) | **>30× быстрее** |
+| Пик resident PSS при **открытой** доске `k5` + одновременный 102.1 МБ `restore` и `undo` | 2 666.5 МБ (эмулятор EV-221) / 1 949.1 МБ без restore (EV-218) | **988.6 МиБ** (без доски) | **1 300.0 МиБ (1 363.2 МБ)** (165/165 полных, 0 > 2 ГБ, renderer 132.4 МиБ) | **>636 МБ ниже бюджета 2 000 МБ** |
+| Полная сверка `verifyBulk` (5 000 карточек / 15 000 версий) | — | 16.4 / 17.1 с | **15.64 / 16.82 с**, 5 000 / 15 000 сверены | — |
+
+После прогона на Galaxy A32 временный доступ отозван с проверкой `access_denied`, приём подключений выключен через Device UI (`listener: disabled`), USB forward удалён, `app.zedone.nightly` не затронут.
+
 ## Проверки
 - `cargo fmt --all -- --check`, `cargo fmt --manifest-path ui/src-tauri/Cargo.toml -- --check` — пройдено.
 - `cargo clippy --workspace --all-targets -- -D warnings`, `cargo clippy --manifest-path ui/src-tauri/Cargo.toml --all-targets -- -D warnings` — пройдено.
-- `cargo test --workspace` (630+ тестов, включая новые регрессии `daily_backup`, `cache_tests` slim/prefix, `text` Unicode fast path, `archive_encode_tests`) и `cargo test --manifest-path ui/src-tauri/Cargo.toml` — пройдено.
+- `cargo test --workspace` (все тесты, включая `recovery`, `snapshot`, `daily_backup`, `backup_catalog`, `cache_tests`, `text`, `archive_encode_tests`) и `cargo test --manifest-path ui/src-tauri/Cargo.toml` — пройдено.
 - `bun test tests/commands.test.ts` (140 pass), `bun run check:comments` (594 файла), `bun scripts/check-product.mjs --check-types` (OpenAPI, TypeScript-схема и 11 негативных проверок типов), изолированная проба `search_thousand_card_probe_uses_authoritative_graph_without_an_index` (1 000/1 000 совпадений, 580 мс), `vue-tsc --noEmit`, `bun run ui:build` — пройдено.
-- `bun scripts/check-ui-browser.mjs --main` и `--conflicts` — пройдено.
-- Android Device (`zedone_api33_aosp_x86_64`, debug APK, запуск/Back через `agent-device`): `workspace`, **`trash` (регрессия PR #185)**, `moves`, `tags`, `search`, `history`, `history-cleanup`, `accessibility` (14 экранов) — все пройдены.
-- Android Device (`zedone_api33_aosp_x86_64`, локальный release APK): полные прогоны `k5` по TLS и с открытой доской WebView — все пройдены, 0 превышений бюджета 2 000 МБ, 0 неполных выборок.
+- `bun scripts/check-ui-browser.mjs --main` и `--conflicts` — пройдено (включая реальный drag-and-drop).
+- Windows Chrome `k5` v3 с новым оконным UI (`ui/src-tauri/target/release/zedone-desktop.exe`): 579 выборок, пик working set **758.2 МБ** (`3 892` DOM-узла, `1.84 с` CPU на 30 открытий/закрытий).
+- Android Device (`zedone_api33_aosp_x86_64`, debug APK и release APK): все UI-сценарии включая `checkTrash` и `k5` по TLS / WebView пройдены.
+- Физический Samsung Galaxy A32 (`RF8R41PH53X`, локальный release `arm64` APK `app.zedone.local`): 30 открытий карточки `k5` + полный цикл TLS `k5` с `space.recovery.restore`/undo при открытой 5 000-карточной доске — все пройдены, 0 превышений бюджета 2 000 МБ, 0 неполных выборок.
 
 ## Ограничения
-- Все прогоны выполнены на локальных сборках Windows и Android 13 x86_64 эмулятора; полный CI GitHub Actions, новый подписанный Nightly-кандидат и проверка на физическом Galaxy A32 (arm64) остаются обязательным условием окончательного закрытия BUG-038/039/040 и приёмки P09.01/T12/A25/A36/A61.
+- Прогоны выполнены на локальных release-сборках Windows, Android 13 x86_64 эмулятора и физического Galaxy A32 (`app.zedone.local`); полный зелёный CI GitHub Actions (в PR #185 на `a4dd83f` прошли 36 из 37 проверок, включая `Trash` в `android (shell)`; единичный отказ на шаге `markdown` воспроизводит известный прежний флейк Android IME `GAP-059`), новый подписанный Nightly-кандидат и контрольная приёмка подписанного комплекта на Windows и Galaxy A32 (`app.zedone.nightly`) остаются обязательным условием окончательного закрытия BUG-038/039/040 и приёмки P09.01/T12/A25/A36/A61.

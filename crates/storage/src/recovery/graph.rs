@@ -149,6 +149,38 @@ fn map_child(
     Ok(result)
 }
 
+fn history_maps_equal(
+    graph: &Automerge,
+    target_hist: &ObjId,
+    source: &Automerge,
+    source_hist: &ObjId,
+) -> StorageResult<bool> {
+    if source.length(source_hist) != graph.length(target_hist) {
+        return Ok(false);
+    }
+    for key in source.keys(source_hist) {
+        let src_vals = source.get_all(source_hist, &key)?;
+        let dst_vals = graph.get_all(target_hist, &key)?;
+        if src_vals.len() != 1
+            || dst_vals.len() != 1
+            || src_vals[0].0 != Value::Object(ObjType::Map)
+            || dst_vals[0].0 != Value::Object(ObjType::Map)
+        {
+            return Ok(false);
+        }
+        let src_entry = &src_vals[0].1;
+        let dst_entry = &dst_vals[0].1;
+        for field in ["sequence", "title", "description"] {
+            let s = source.get_all(src_entry, field)?;
+            let d = graph.get_all(dst_entry, field)?;
+            if s.len() != 1 || d.len() != 1 || s[0].0 != d[0].0 {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
 fn copy_map(
     graph: &mut Automerge,
     batch: &mut Vec<BatchOp>,
@@ -184,6 +216,9 @@ fn copy_map(
             }
             let child = map_child(graph, batch, target, &key)?;
             if key == "history" && depth == 1 {
+                if history_maps_equal(graph, &child, source, &values[0].1)? {
+                    continue;
+                }
                 let desired = crate::cards::history(source, original)?;
                 let current_keys: Vec<String> = graph.keys(&child).collect();
                 let current_by_id: HashMap<String, zedone_core::cards::CardTextVersion> =
@@ -413,44 +448,45 @@ pub(super) struct CompactSource {
     initial: ChangeHash,
 }
 
-pub(super) fn build_source(snapshot: &SpaceSnapshot) -> StorageResult<CompactSource> {
-    let changes = snapshot.changes();
-    let hashes: Vec<ChangeHash> = changes.iter().map(Change::hash).collect();
-    let deps: Vec<Vec<ChangeHash>> = changes.iter().map(|c| c.deps().to_vec()).collect();
-    let (order, _) = topo_order_lenient(&hashes, &deps);
-    drop(deps);
+struct SourceBuilder {
+    graph: Automerge,
+    index: SpaceIndex,
+    schema: model::Schema,
+    descs: DescriptionTable,
+    card_objs: HashSet<ObjectId>,
+    real_to_compact: HashMap<ChangeHash, ChangeHash>,
+    compact_to_real: HashMap<ChangeHash, ChangeHash>,
+    batch: Vec<Change>,
+}
 
-    let mut graph = Automerge::new();
-    let mut index = SpaceIndex::new();
-    let mut schema = model::Schema::default();
-    let mut descs = DescriptionTable::new();
-    let mut card_objs: HashSet<ObjectId> = HashSet::new();
-    let mut real_to_compact: HashMap<ChangeHash, ChangeHash> =
-        HashMap::with_capacity(changes.len());
-    let mut compact_to_real: HashMap<ChangeHash, ChangeHash> =
-        HashMap::with_capacity(changes.len());
-    let mut batch = Vec::with_capacity(APPLY_BATCH_SIZE);
+impl SourceBuilder {
+    fn new(capacity: usize) -> Self {
+        Self {
+            graph: Automerge::new(),
+            index: SpaceIndex::new(),
+            schema: model::Schema::default(),
+            descs: DescriptionTable::new(),
+            card_objs: HashSet::new(),
+            real_to_compact: HashMap::with_capacity(capacity),
+            compact_to_real: HashMap::with_capacity(capacity),
+            batch: Vec::with_capacity(APPLY_BATCH_SIZE),
+        }
+    }
 
-    for idx in order {
-        let change = &changes[idx];
+    fn ingest(&mut self, idx: usize, change: &Change, real_hash: ChangeHash) -> StorageResult<()> {
         let mut mapped_deps = Vec::with_capacity(change.deps().len());
-        let mut ready = true;
         for dep in change.deps() {
-            if let Some(&mapped) = real_to_compact.get(dep) {
+            if let Some(&mapped) = self.real_to_compact.get(dep) {
                 mapped_deps.push(mapped);
             } else {
-                ready = false;
-                break;
+                return Ok(());
             }
-        }
-        if !ready {
-            continue;
         }
         let mut decoded = change.decode();
         if !decoded.extra_bytes.is_empty() || decoded.author.is_some() {
             return Err(invalid());
         }
-        schema.visit(&mut decoded, &mut |id| Ok(id.into()))?;
+        self.schema.visit(&mut decoded, &mut |id| Ok(id.into()))?;
         for (op_idx, op) in decoded.operations.iter().enumerate() {
             if op.obj == ObjectId::Root
                 && op.obj_type().is_some()
@@ -458,62 +494,93 @@ pub(super) fn build_source(snapshot: &SpaceSnapshot) -> StorageResult<CompactSou
                 && name.as_str().starts_with("card:")
             {
                 let op_id = OpId::new(decoded.start_op.get() + op_idx as u64, &decoded.actor_id);
-                card_objs.insert(ObjectId::Id(op_id));
+                self.card_objs.insert(ObjectId::Id(op_id));
             }
         }
-        let mut compact_decoded = decoded.clone();
-        for op in &mut compact_decoded.operations {
+        for op in &mut decoded.operations {
             if let Key::Map(field) = &op.key
                 && field.as_str() == "description"
                 && let OpType::Put(ScalarValue::Str(text)) = &mut op.action
             {
                 let token = compact_description_text(text.as_str());
                 if token.starts_with("h:") {
-                    if card_objs.contains(&op.obj) {
-                        descs.live.insert(token.clone(), text.to_string());
+                    if self.card_objs.contains(&op.obj) {
+                        self.descs.live.insert(token.clone(), text.to_string());
                     } else {
-                        descs.history_loc.entry(token.clone()).or_insert(idx);
+                        self.descs.history_loc.entry(token.clone()).or_insert(idx);
                     }
                 }
                 *text = token.into();
             }
         }
         mapped_deps.sort();
-        compact_decoded.deps = mapped_deps.clone();
-        compact_decoded.hash = None;
-        let compact = Change::from(compact_decoded);
+        decoded.deps = mapped_deps.clone();
+        decoded.hash = None;
+        let compact = Change::from(decoded);
         let compact_hash = compact.hash();
-        index.ingest_decoded_with_hash(
+        let compact_decoded = compact.decode();
+        self.index.ingest_decoded_with_hash(
             compact_hash,
             &mapped_deps,
-            &decoded,
+            &compact_decoded,
             change.raw_bytes().len(),
         )?;
-        real_to_compact.insert(hashes[idx], compact_hash);
-        compact_to_real.insert(compact_hash, hashes[idx]);
-        batch.push(compact);
-        if batch.len() == APPLY_BATCH_SIZE {
-            graph
-                .apply_changes(std::mem::take(&mut batch))
+        self.real_to_compact.insert(real_hash, compact_hash);
+        self.compact_to_real.insert(compact_hash, real_hash);
+        self.batch.push(compact);
+        if self.batch.len() == APPLY_BATCH_SIZE {
+            self.graph
+                .apply_changes(std::mem::take(&mut self.batch))
                 .map_err(|_| invalid())?;
         }
+        Ok(())
     }
-    if !batch.is_empty() {
-        graph
-            .apply_changes(std::mem::take(&mut batch))
-            .map_err(|_| invalid())?;
+
+    fn flush(&mut self) -> StorageResult<()> {
+        if !self.batch.is_empty() {
+            self.graph
+                .apply_changes(std::mem::take(&mut self.batch))
+                .map_err(|_| invalid())?;
+        }
+        Ok(())
     }
-    index.set_applied_heads(graph.get_heads());
-    schema.check_references()?;
-    model::validate_indexed(&graph, &index, &snapshot.metadata().space)?;
-    let initial_compact = graph.get_changes(&[]).first().ok_or_else(invalid)?.hash();
-    let initial = *compact_to_real.get(&initial_compact).ok_or_else(invalid)?;
-    Ok(CompactSource {
-        graph,
-        index,
-        descs,
-        initial,
-    })
+
+    fn finish(mut self, space: &str) -> StorageResult<CompactSource> {
+        self.flush()?;
+        self.index.set_applied_heads(self.graph.get_heads());
+        self.schema.check_references()?;
+        model::validate_indexed(&self.graph, &self.index, space)?;
+        let initial_compact = self
+            .graph
+            .get_changes(&[])
+            .first()
+            .ok_or_else(invalid)?
+            .hash();
+        let initial = *self
+            .compact_to_real
+            .get(&initial_compact)
+            .ok_or_else(invalid)?;
+        Ok(CompactSource {
+            graph: self.graph,
+            index: self.index,
+            descs: self.descs,
+            initial,
+        })
+    }
+}
+
+pub(super) fn build_source(snapshot: &SpaceSnapshot) -> StorageResult<CompactSource> {
+    let changes = snapshot.changes();
+    let hashes: Vec<ChangeHash> = changes.iter().map(Change::hash).collect();
+    let deps: Vec<Vec<ChangeHash>> = changes.iter().map(|c| c.deps().to_vec()).collect();
+    let (order, _) = topo_order_lenient(&hashes, &deps);
+    drop(deps);
+
+    let mut builder = SourceBuilder::new(changes.len());
+    for idx in order {
+        builder.ingest(idx, &changes[idx], hashes[idx])?;
+    }
+    builder.finish(&snapshot.metadata().space)
 }
 
 #[cfg(test)]
@@ -532,77 +599,6 @@ pub(super) fn source(snapshot: &SpaceSnapshot) -> StorageResult<Automerge> {
     }
     schema.check_references()?;
     Ok(source)
-}
-
-struct CompactedCurrent {
-    graph: Automerge,
-    real_to_compact: HashMap<ChangeHash, ChangeHash>,
-    compact_to_real: HashMap<ChangeHash, ChangeHash>,
-    existing: HashSet<ChangeHash>,
-}
-
-fn load_current_compacted(connection: &Connection, space: &str) -> StorageResult<CompactedCurrent> {
-    let actor_bytes: Vec<u8> = connection
-        .query_row(
-            "SELECT actor FROM documents WHERE space = ?1",
-            [space],
-            |r| r.get(0),
-        )
-        .optional()?
-        .ok_or(StorageError::Rejected(CommandError {
-            code: ErrorCode::NotFound,
-        }))?;
-    let (hashes, deps) = crate::document::scan_space_headers(connection, space)?;
-    let existing: HashSet<ChangeHash> = hashes.iter().copied().collect();
-    let (order, _) = topo_order_lenient(&hashes, &deps);
-    drop(deps);
-    let mut fetch =
-        connection.prepare("SELECT bytes FROM changes WHERE space = ?1 AND hash = ?2")?;
-    let mut graph = Automerge::new().with_actor(ActorId::from(actor_bytes));
-    let mut real_to_compact = HashMap::with_capacity(hashes.len());
-    let mut compact_to_real = HashMap::with_capacity(hashes.len());
-    let mut batch = Vec::with_capacity(APPLY_BATCH_SIZE);
-    for idx in order {
-        let bytes: Vec<u8> = fetch.query_row((space, hashes[idx].as_ref()), |r| r.get(0))?;
-        let change = Change::from_bytes(bytes).map_err(|_| StorageError::InvalidDatabase)?;
-        if change.hash() != hashes[idx] {
-            return Err(StorageError::InvalidDatabase);
-        }
-        let mut mapped_deps = Vec::with_capacity(change.deps().len());
-        let mut ready = true;
-        for dep in change.deps() {
-            if let Some(&mapped) = real_to_compact.get(dep) {
-                mapped_deps.push(mapped);
-            } else {
-                ready = false;
-                break;
-            }
-        }
-        if !ready {
-            continue;
-        }
-        let compact = crate::document::compact_description_change(&change, mapped_deps);
-        let compact_hash = compact.hash();
-        real_to_compact.insert(hashes[idx], compact_hash);
-        compact_to_real.insert(compact_hash, hashes[idx]);
-        batch.push(compact);
-        if batch.len() == APPLY_BATCH_SIZE {
-            graph
-                .apply_changes(std::mem::take(&mut batch))
-                .map_err(|_| StorageError::InvalidDatabase)?;
-        }
-    }
-    if !batch.is_empty() {
-        graph
-            .apply_changes(std::mem::take(&mut batch))
-            .map_err(|_| StorageError::InvalidDatabase)?;
-    }
-    Ok(CompactedCurrent {
-        graph,
-        real_to_compact,
-        compact_to_real,
-        existing,
-    })
 }
 
 fn expand_delta_changes(
@@ -773,25 +769,181 @@ pub(super) fn plan_existing(
     connection: &Connection,
     space: &str,
     snapshot: &SpaceSnapshot,
-) -> StorageResult<Vec<Change>> {
-    let source = build_source(snapshot)?;
-    let CompactedCurrent {
-        graph: mut result,
-        mut real_to_compact,
-        mut compact_to_real,
-        existing,
-    } = load_current_compacted(connection, space)?;
-    if !real_to_compact.contains_key(&source.initial) {
+    validate_current_for_export: bool,
+) -> StorageResult<(Vec<Change>, bool)> {
+    let actor_bytes: Vec<u8> = connection
+        .query_row(
+            "SELECT actor FROM documents WHERE space = ?1",
+            [space],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(StorageError::Rejected(CommandError {
+            code: ErrorCode::NotFound,
+        }))?;
+    let (existing_hashes, existing_deps) = crate::document::scan_space_headers(connection, space)?;
+    let existing: HashSet<ChangeHash> = existing_hashes.iter().copied().collect();
+
+    let snap_changes = snapshot.changes();
+    let snap_hashes: Vec<ChangeHash> = snap_changes.iter().map(Change::hash).collect();
+    let snap_deps: Vec<Vec<ChangeHash>> = snap_changes.iter().map(|c| c.deps().to_vec()).collect();
+    let (snap_order, _) = topo_order_lenient(&snap_hashes, &snap_deps);
+    drop(snap_deps);
+
+    let mut common_set: HashSet<ChangeHash> = HashSet::with_capacity(snap_changes.len());
+    let mut common_order: Vec<usize> = Vec::with_capacity(snap_changes.len());
+    let mut snap_only_order: Vec<usize> = Vec::new();
+    let mut common_snap_index: HashMap<ChangeHash, usize> =
+        HashMap::with_capacity(snap_changes.len());
+    for idx in snap_order {
+        let hash = snap_hashes[idx];
+        if existing.contains(&hash)
+            && snap_changes[idx]
+                .deps()
+                .iter()
+                .all(|dep| common_set.contains(dep))
+        {
+            common_set.insert(hash);
+            common_snap_index.insert(hash, idx);
+            common_order.push(idx);
+        } else {
+            snap_only_order.push(idx);
+        }
+    }
+
+    let mut current_only_changes: HashMap<ChangeHash, Change> = HashMap::new();
+    let mut verified_common = 0usize;
+    {
+        let mut stmt = connection.prepare("SELECT hash, bytes FROM changes WHERE space = ?1")?;
+        let mut rows = stmt.query([space])?;
+        while let Some(row) = rows.next()? {
+            let hash_bytes: Vec<u8> = row.get(0)?;
+            let bytes: Vec<u8> = row.get(1)?;
+            let hash = ChangeHash::try_from(hash_bytes.as_slice())
+                .map_err(|_| StorageError::InvalidDatabase)?;
+            if let Some(&snap_idx) = common_snap_index.get(&hash) {
+                if bytes.as_slice() != snap_changes[snap_idx].raw_bytes() {
+                    return Err(StorageError::InvalidDatabase);
+                }
+                verified_common += 1;
+            } else {
+                let change =
+                    Change::from_bytes(bytes).map_err(|_| StorageError::InvalidDatabase)?;
+                if change.hash() != hash {
+                    return Err(StorageError::InvalidDatabase);
+                }
+                current_only_changes.insert(hash, change);
+            }
+        }
+    }
+    if verified_common != common_set.len() {
+        return Err(StorageError::InvalidDatabase);
+    }
+
+    let mut builder = SourceBuilder::new(snap_changes.len());
+    for idx in common_order {
+        builder.ingest(idx, &snap_changes[idx], snap_hashes[idx])?;
+    }
+    builder.flush()?;
+
+    let mut result = builder.graph.clone().with_actor(ActorId::from(actor_bytes));
+    let mut result_real_to_compact = builder.real_to_compact.clone();
+    let mut result_compact_to_real = builder.compact_to_real.clone();
+    let mut current_index = if validate_current_for_export {
+        Some(builder.index.clone())
+    } else {
+        None
+    };
+
+    for idx in snap_only_order {
+        builder.ingest(idx, &snap_changes[idx], snap_hashes[idx])?;
+    }
+    let source = builder.finish(&snapshot.metadata().space)?;
+
+    if !current_only_changes.is_empty() {
+        let (existing_order, _) = topo_order_lenient(&existing_hashes, &existing_deps);
+        drop(existing_deps);
+        let mut batch = Vec::with_capacity(APPLY_BATCH_SIZE);
+        for idx in existing_order {
+            let hash = existing_hashes[idx];
+            if result_real_to_compact.contains_key(&hash) {
+                continue;
+            }
+            let Some(change) = current_only_changes.remove(&hash) else {
+                continue;
+            };
+            let mut mapped_deps = Vec::with_capacity(change.deps().len());
+            let mut ready = true;
+            for dep in change.deps() {
+                if let Some(&mapped) = result_real_to_compact.get(dep) {
+                    mapped_deps.push(mapped);
+                } else {
+                    ready = false;
+                    break;
+                }
+            }
+            if !ready {
+                continue;
+            }
+            let compact = crate::document::compact_description_change(&change, mapped_deps.clone());
+            let compact_hash = compact.hash();
+            if let Some(index) = current_index.as_mut() {
+                let decoded = compact.decode();
+                index.ingest_decoded_with_hash(
+                    compact_hash,
+                    &mapped_deps,
+                    &decoded,
+                    change.raw_bytes().len(),
+                )?;
+            }
+            result_real_to_compact.insert(hash, compact_hash);
+            result_compact_to_real.insert(compact_hash, hash);
+            batch.push(compact);
+            if batch.len() == APPLY_BATCH_SIZE {
+                result
+                    .apply_changes(std::mem::take(&mut batch))
+                    .map_err(|_| StorageError::InvalidDatabase)?;
+            }
+        }
+        if !batch.is_empty() {
+            result
+                .apply_changes(std::mem::take(&mut batch))
+                .map_err(|_| StorageError::InvalidDatabase)?;
+        }
+    } else {
+        drop(existing_deps);
+    }
+
+    if !result_real_to_compact.contains_key(&source.initial) {
         return Err(invalid());
     }
+
+    let current_export_validated = if let Some(mut index) = current_index {
+        index.set_applied_heads(result.get_heads());
+        if !crate::spaces::has_supported_contents(&result, &index)? {
+            return Err(StorageError::InvalidDatabase);
+        }
+        crate::snapshot::export::validate_export_graph(&result, &index, space)?;
+        true
+    } else {
+        false
+    };
+
     let missing_changes = apply_missing_snapshot_changes(
         &mut result,
         snapshot,
-        &mut real_to_compact,
-        &mut compact_to_real,
+        &mut result_real_to_compact,
+        &mut result_compact_to_real,
         &existing,
     )?;
-    finish_plan(result, compact_to_real, source, snapshot, missing_changes)
+    let planned = finish_plan(
+        result,
+        result_compact_to_real,
+        source,
+        snapshot,
+        missing_changes,
+    )?;
+    Ok((planned, current_export_validated))
 }
 
 pub(super) fn plan_missing(

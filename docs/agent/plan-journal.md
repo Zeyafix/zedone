@@ -11,7 +11,7 @@ current_step: P09.01
 last_completed_stage: P08
 last_completed_step: P08.06
 active_work: null
-next_action: "Проверить полный CI PR #185 с исправлениями FIX.40/41/42 (EV-222); после успешных проверок подготовить подписанный Nightly-кандидат и продолжить приёмку P09.01 на Windows и физическом Galaxy A32."
+next_action: "Дождаться зелёного CI PR #185 с доработками v2, проверенными на физическом Galaxy A32, собрать подписанный Nightly-кандидат и выполнить финальную приёмку P09.01 на Windows и Galaxy A32."
 passed_acceptance: [T03, T05, T06, T07, T09, T11, T13, T14, T15, T16, T17, A03, A04, A05, A06, A08, A09, A11, A12, A13, A14, A15, A16, A17, A19, A20, A22, A23, A24, A26, A27, A29, A31, A32, A35, A37, A38, A39, A40, A42, A43, A46, A48, A49, A51, A52, A53, A57, A58, A59, A60, A63, M05, M06, S01, S02, S03, S04, S05, S06, S07, S08, S09, S10]
 open_bugs: [BUG-021, BUG-022, BUG-023, BUG-024, BUG-025, BUG-026, BUG-038, BUG-039, BUG-040]
 open_gaps: [GAP-007, GAP-012, GAP-013, GAP-020, GAP-028, GAP-032, GAP-034, GAP-035, GAP-036, GAP-038, GAP-039, GAP-042, GAP-043, GAP-046, GAP-047, GAP-049, GAP-050, GAP-053, GAP-054, GAP-055, GAP-056, GAP-059, GAP-061, GAP-064, GAP-065]
@@ -20,8 +20,12 @@ open_decisions: [DEC-001, DEC-002, DEC-003, DEC-004, DEC-005, DEC-006, DEC-007, 
 blocking_current_stage: [BUG-038, BUG-039, BUG-040]
 blocking_current_step: [BUG-038, BUG-039, BUG-040]
 visual_exploration: "Графит, Шов и Минерал интегрированы PR #48 как примеры; в P05.01 применены как ориентиры структуры с утверждёнными цветами. Windows/Android UI проверен локально; EV-064/LOG-308."
-last_event: LOG-1273
+last_event: LOG-1275
 ```
+
+LOG-1275. Разработчик поручил commit & push доработок v2. Изменения `recovery`/`snapshot`, оконный рендер карточек и результаты Windows/Galaxy A32 из [EV-222](verification/EV-222-p09-blockers-runtime-memory.md) подготовлены к публикации одним коммитом в ветке `fix/bug-038-browser-memory` существующего draft [PR #185](https://github.com/Zeyafix/zedone/pull/185). Результаты локальных проверок сохранены; полный CI нового коммита ещё не подтверждён. BUG-038/039/040, GAP-065 и P09.01 сохраняют прежние статусы; далее зелёный CI и приёмка подписанного Nightly на Windows и Galaxy A32.
+
+LOG-1274. По поручению разработчика выполнена проверка на физическом Samsung Galaxy A32 (`RF8R41PH53X`, Android 13, `arm64-v8a`, локальный release `app.zedone.local`, `app.zedone.nightly` не затронут). Первый прогон `a4dd83f` выявил узкий запас `space.recovery.restore`/`undo` (58.76/58.49 с при лимите 60 с) и 50.2 с фриз + 1 087 МиБ WebView renderer при открытии карточки. Внесены доработки v2: общий причинный префикс и prevalidated export в `recovery`/`snapshot` (убраны повторные сборки графа и двойная `verify_reference`), оконный рендер больших колонок (`> 60` карточек) и ограниченное буквальное превью `.card-excerpt` (6 строк / 360 символов). Повторный прогон на Galaxy A32: 30 открытий карточки `k5` медиана **2.63 с** / max **2.80 с** при пике **423.2 МиБ** PSS (renderer **142.7 МиБ**, 158/158 полных); при открытой 5 000-карточной доске `space.export` **12.94 с**, `space.recovery.restore` **39.50 с**, safety `undo` **35.24 с**, 30 циклов **39.28 с**, `space.trash`/`restore` **6.44/6.05 с**, `verifyBulk` 5 000/15 000 пройден, пик **1 300.0 МиБ (1 363.2 МБ)** PSS (< 2 000 МБ, 165/165 полных). Windows Chrome `k5`: пик working set **758.2 МБ**, `3 892` DOM-узла, **1.84 с** CPU на 30 открытий. Временный доступ отозван (`access_denied`), приём выключен, USB forward удалён; в CI PR #185 на `a4dd83f` прошли 36/37 (включая `Trash`), единственный отказ `markdown` — известный IME-флейк `GAP-059`. Изменения v2 не закоммичены; для закрытия BUG-038/039/040 и P09.01 остаются коммит/CI и приёмка подписанного Nightly. [EV-222](verification/EV-222-p09-blockers-runtime-memory.md)
 
 LOG-1273. Разработчик поручил commit & push. Проверенные локально исправления FIX.40/41/42, регрессионные тесты и документация подготовлены к публикации в существующем draft [PR #185](https://github.com/Zeyafix/zedone/pull/185), ветка `fix/bug-038-browser-memory`, база `715c5b7`. Результаты [EV-222](verification/EV-222-p09-blockers-runtime-memory.md) сохранены; CI нового коммита ещё не подтверждён. Следующий шаг — проверить полный CI PR; подписанный Nightly, Galaxy A32 и окончательная приёмка P09.01 остаются незавершёнными.
 

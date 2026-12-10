@@ -3,8 +3,9 @@
 ## Производительность и ОЗУ больших досок — FIX.41
 
 Для больших досок (`CardsList.vue`, `BoardView.vue`, `SpacesView.vue`, `SearchPanel.vue`, `style.css`, [EV-222](../agent/verification/EV-222-p09-blockers-runtime-memory.md)):
-- `content-visibility: auto` ограничен классом `.large-cards .card-note` (>25 карточек, где `.movable-cards.large-cards` зафиксирована `contain: strict; height: min(55vh, 540px)` и `pointer-events: auto`) и `.large-hits > li` (>25 результатов поиска). Малые колонки не используют `content-visibility: auto`, что исключает асинхронный сдвиг высоты в Android WebView (`checkTrash`).
-- Блокировка списка карточек передаётся на контейнер `<fieldset :disabled="blocked" :aria-busy="blocked || undefined">` в сочетании с `v-memo` на карточках, делегированным обработчиком кликов и условным рендером `<TagNames v-if="card.tags.length">`.
+- Большие колонки (`> 60` карточек) рендерятся оконно (`WINDOW_SIZE = 24`, `OVERSCAN = 8`) с компенсацией высоты через `padding-top`/`padding-bottom` на `ul.large-cards` (`contain: strict; height: min(55vh, 540px); pointer-events: auto`) и фиксацией позиции перетаскивания по `nextElementSibling` / `data-window-end-card` до сброса списка в `BoardView.vue`. Малые колонки (`<= 60` карточек) рендерятся полностью обычным DOM без `content-visibility: auto`, что исключает асинхронный сдвиг высоты в Android WebView (`checkTrash`).
+- Краткое превью на карточке доски (`.card-excerpt`) показывает буквальный исходный текст, ограниченный до 6 строк / 360 UTF-16 единиц без разрыва суррогатной пары; полное несокращённое описание всегда открывается в диалоге карточки, редакторе, поиске и API.
+- Для оконных колонок блокировка при открытии диалога передаётся классом `.cards-blocked` и `aria-busy` без массового переключения `fieldset[disabled]` по десяткам тысяч кнопок; для малых колонок сохраняется `<fieldset :disabled="blocked">`. Карточки используют `v-memo`, делегированный `@click` и условный рендер `<TagNames v-if="card.tags.length">`; `.large-hits > li` в поиске использует `content-visibility: auto`.
 - Снимки доски и поиска хранятся в `shallowRef` с `markRaw`; `SpacesView` очищает дублированный `column.contents` в проекции доски (сохраняя полный `space.read` для диалогов корзины) и кэширует `placementConflictCards`.
 
 ## Жизненный цикл desktop — P08.01

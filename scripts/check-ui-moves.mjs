@@ -156,6 +156,51 @@ export async function checkBoardMoves(page, { tap, back = () => page.keyboard.pr
     assert.deepEqual(await history(), versions);
     await page.reload(); await waitOrder([a, b, c]); await waitCards(a, [first, second]);
     if (process.env.UI_SCREENSHOT_DIRECTORY) await page.screenshot({ path: `${process.env.UI_SCREENSHOT_DIRECTORY}/moves-desktop.png` });
+
+    const windowSpace = random(), wa = random(), wb = random(), donor = random();
+    await command("space.create", { space: windowSpace, name: "Оконные перемещения" });
+    await command("column.create", { space: windowSpace, column: wa, name: "Большая" });
+    await command("column.create", { space: windowSpace, column: wb, name: "Соседняя" });
+    const wCards = [];
+    for (let i = 0; i < 64; i++) {
+      const id = random();
+      wCards.push(id);
+      await command("card.create", { space: windowSpace, column: wa, card: id, title: `Карточка ${i + 1}`, description: "" });
+    }
+    await command("card.create", { space: windowSpace, column: wb, card: donor, title: "Переносная", description: "" });
+    await page.evaluate(target => { location.hash = `#/spaces/${target}`; }, windowSpace);
+    await waitOrder([wa, wb]);
+    await page.locator(`${panel(wa)} .cards-list.large-cards`).waitFor();
+    await page.waitForFunction(column => document.querySelectorAll(`.column-panel[data-column="${column}"] .card-note`).length === 24, wa);
+    await page.locator(`${panel(wa)} .cards-list.large-cards`).evaluate(el => { el.scrollTop = Math.floor(el.scrollHeight * 0.45); el.dispatchEvent(new Event("scroll")); });
+    await page.waitForFunction(column => Number(document.querySelector(`.column-panel[data-column="${column}"] .cards-list`)?.dataset.windowStart ?? 0) >= 8, wa);
+    const wStart = await page.locator(`${panel(wa)} .cards-list`).evaluate(el => Number(el.dataset.windowStart));
+    const mid = wStart + 9;
+    const c0 = wCards[mid], c1 = wCards[mid + 1];
+    await page.locator(card(c0)).evaluate(el => el.scrollIntoView({ block: "center" }));
+    await page.waitForTimeout(120);
+    const settledStart = await page.locator(`${panel(wa)} .cards-list`).evaluate(el => Number(el.dataset.windowStart));
+    assert.ok(settledStart >= 8, `Expected scrolled windowStart >= 8, got ${settledStart}`);
+    const listByColumn = async target => {
+      const all = (await command("card.list", { space: windowSpace, include_trashed: false })).cards;
+      return all.filter(item => item.columns[0] === target).map(item => item.card);
+    };
+    await drag(`${card(c1)} .card-handle`, card(c0), .5, .48);
+    const afterIntra = [...wCards];
+    afterIntra.splice(mid + 1, 1);
+    afterIntra.splice(mid, 0, c1);
+    assert.deepEqual(await listByColumn(wa), afterIntra, "windowed intra-column drag preserves exact global order");
+    await page.locator(card(c0)).evaluate(el => el.scrollIntoView({ block: "center" }));
+    await page.waitForTimeout(80);
+    await drag(`${card(donor)} .card-handle`, card(c0), .5, .3);
+    const afterCrossIn = [...afterIntra];
+    afterCrossIn.splice(mid + 1, 0, donor);
+    assert.deepEqual(await listByColumn(wa), afterCrossIn, "cross-column drag into scrolled window inserts at exact offset");
+    assert.deepEqual(await listByColumn(wb), []);
+    await drag(`${card(donor)} .card-handle`, `${panel(wb)} .cards-list`);
+    assert.deepEqual(await listByColumn(wa), afterIntra, "cross-column drag out of scrolled window removes only dragged card");
+    assert.deepEqual(await listByColumn(wb), [donor]);
+    console.log("Moves: windowed large-column drag-and-drop (intra and cross-column) passed.");
   }
   console.log("Moves: explicit inverse/order, immutable content/history and persisted authoritative board passed.");
 }

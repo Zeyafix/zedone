@@ -3,7 +3,7 @@
 ## Текущий статус
 
 ```yaml
-updated: 2026-12-10
+updated: 2026-12-11
 development_state: implementation
 current_stage: P09
 current_stage_state: blocked
@@ -11,7 +11,7 @@ current_step: P09.01
 last_completed_stage: P08
 last_completed_step: P08.06
 active_work: null
-next_action: "Дождаться зелёного CI PR #185 с доработками v2, проверенными на физическом Galaxy A32, собрать подписанный Nightly-кандидат и выполнить финальную приёмку P09.01 на Windows и Galaxy A32."
+next_action: "Дождаться зелёного CI PR #185 после исправлений drag-and-drop и изоляции кэша pwsh, влить PR #185 в nightly, собрать подписанный Nightly-кандидат и выполнить финальную приёмку P09.01 на Windows и Galaxy A32."
 passed_acceptance: [T03, T05, T06, T07, T09, T11, T13, T14, T15, T16, T17, A03, A04, A05, A06, A08, A09, A11, A12, A13, A14, A15, A16, A17, A19, A20, A22, A23, A24, A26, A27, A29, A31, A32, A35, A37, A38, A39, A40, A42, A43, A46, A48, A49, A51, A52, A53, A57, A58, A59, A60, A63, M05, M06, S01, S02, S03, S04, S05, S06, S07, S08, S09, S10]
 open_bugs: [BUG-021, BUG-022, BUG-023, BUG-024, BUG-025, BUG-026, BUG-038, BUG-039, BUG-040]
 open_gaps: [GAP-007, GAP-012, GAP-013, GAP-020, GAP-028, GAP-032, GAP-034, GAP-035, GAP-036, GAP-038, GAP-039, GAP-042, GAP-043, GAP-046, GAP-047, GAP-049, GAP-050, GAP-053, GAP-054, GAP-055, GAP-056, GAP-059, GAP-061, GAP-064, GAP-065]
@@ -20,8 +20,10 @@ open_decisions: [DEC-001, DEC-002, DEC-003, DEC-004, DEC-005, DEC-006, DEC-007, 
 blocking_current_stage: [BUG-038, BUG-039, BUG-040]
 blocking_current_step: [BUG-038, BUG-039, BUG-040]
 visual_exploration: "Графит, Шов и Минерал интегрированы PR #48 как примеры; в P05.01 применены как ориентиры структуры с утверждёнными цветами. Windows/Android UI проверен локально; EV-064/LOG-308."
-last_event: LOG-1275
+last_event: LOG-1276
 ```
+
+LOG-1276. Устранены обе причины падений CI PR #185 (`dde023f`): в `BoardView.vue`/`CardsList.vue`/`style.css` расчёт позиции перетаскивания переведён с `event.item.nextElementSibling` (возвращаемого `vue-draggable-plus` до события `end`) на `data-window-start` + `event.newDraggableIndex`, компенсация высоты оконного списка переведена на CSS-переменные `--window-top`/`--window-bottom` у `::before`/`::after` (удерживая `clientHeight = min(55vh, 540px)` при `box-sizing: border-box`), добавлена регрессия оконного drag-and-drop в `scripts/check-ui-moves.mjs`; в `scripts/source-comments.mjs` каждый вызов `pwsh` изолирован по `XDG_*` во временной папке для исключения гонки кэша `StartupProfileData-NonInteractive` в параллельных `build.rs` (`android (pairing-placements)`). Локально пройдены `check:comments` (594 файла), `tests/source-comments.test.mjs` (30 pass), проба отказа/восстановления `cargo check -p zedone-core` на временном комментарии `.ps1` и полный `bun run ui:check --main` (exit 0). BUG-038/039/040, GAP-065 и P09.01 сохраняют статусы до зелёного CI и приёмки подписанного Nightly. [EV-222](verification/EV-222-p09-blockers-runtime-memory.md)
 
 LOG-1275. Разработчик поручил commit & push доработок v2. Изменения `recovery`/`snapshot`, оконный рендер карточек и результаты Windows/Galaxy A32 из [EV-222](verification/EV-222-p09-blockers-runtime-memory.md) подготовлены к публикации одним коммитом в ветке `fix/bug-038-browser-memory` существующего draft [PR #185](https://github.com/Zeyafix/zedone/pull/185). Результаты локальных проверок сохранены; полный CI нового коммита ещё не подтверждён. BUG-038/039/040, GAP-065 и P09.01 сохраняют прежние статусы; далее зелёный CI и приёмка подписанного Nightly на Windows и Galaxy A32.
 
@@ -13776,3 +13778,12 @@ Merge/delete не поручены. Пять правил в scope прежни�
   - Android 13 x86_64 Device (`zedone_api33_aosp_x86_64`): пройдены все UI-сценарии включая `checkTrash` и `accessibility`; на локальном release APK `k5` по TLS: `restore` **14.9 с**, undo **14.5 с**, пик `smaps_rollup` PSS **726.4 МБ** (154/154 полных); с открытой 5 000-карточной доской в Android WebView + одновременным `restore`/undo: **16.4 с / 15.9 с**, пик PSS **983.5 МБ** (app 839.9 + renderer 242.9, 164/164 полных, >1 ГБ ниже бюджета 2 000 МБ).
   - Полный `cargo fmt`/`clippy`/`test --workspace`, `ui/src-tauri`, `tests/commands.test.ts`, `check:comments`, `vue-tsc`, `ui:build` и `check-ui-browser --main/--conflicts` прошли.
 - Эмулятор очищен и выключен через Device, временный ключ и forward сняты, `adbd` возвращён в `unroot`. Ограничение: для окончательного закрытия BUG-038/039/040 и приёмки P09.01/T12/A25/A36/A61 требуются коммит/PR, полный CI, новый подписанный Nightly-кандидат и прогон на физическом Galaxy A32.
+
+### LOG-1276 — 2026-12-11 — устранены причины падений CI PR #185 (drag-and-drop и гонка кэша pwsh)
+
+- Разобраны все отказы CI [PR #185](https://github.com/Zeyafix/zedone/pull/185) на `dde023f` (33 passed / 6 failed: `linux-checks (shell)`, `windows-checks (shell)`, `android (pairing-placements)` и их обязательные gate-проверки):
+  - `checkBoardMoves` (`scripts/check-ui-moves.mjs:103`) падал в Linux и Windows из-за чтения `event.item.nextElementSibling` в `BoardView.vue`: `vue-draggable-plus` возвращает перетаскиваемый узел в `event.from` до `end`, поэтому `before` указывал на карточку из исходной колонки. Дополнительно новый оконный тест выявил, что `padding-top`/`padding-bottom` на `ul.large-cards` при `box-sizing: border-box` растягивал `clientHeight` контейнера вместо удержания `min(55vh, 540px)`.
+  - `android (pairing-placements)` падал на `build.rs` `zedone-shell` и `zedone-core` из-за `System.IO.FileLoadException` (`PublicKeyToken=b03f5f7f11d50a3`) при параллельном запуске `pwsh` на одном общем `~/.cache/powershell/StartupProfileData-NonInteractive`.
+- Внесены исправления: в `CardsList.vue`/`BoardView.vue`/`style.css` позиция перетаскивания вычисляется по `data-window-start` + `event.newDraggableIndex` (с корректным сдвигом внутри окна и сбросом `windowStart` при выходе из оконного режима), компенсация высоты окна перенесена на `--window-top`/`--window-bottom` у `::before`/`::after`, в `scripts/check-ui-moves.mjs` добавлена регрессия оконного drag-and-drop (64 карточки, прокрутка до `windowStart >= 8`, перенос внутри окна, в окно из соседней колонки и обратно), в `scripts/source-comments.mjs` каждый запуск `pwsh` изолирован по `XDG_CACHE_HOME`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME`, `POWERSHELL_UPDATECHECK=Off`, `POWERSHELL_TELEMETRY_OPTOUT=1` во временной папке вызова. Обновлены [ui-shell.md](../development/ui-shell.md), [source-comments.md](../development/source-comments.md) и [EV-222](verification/EV-222-p09-blockers-runtime-memory.md).
+- Локальные проверки пройдены: `bun run check:comments` (594 файла), `bun test ./tests/source-comments.test.mjs` (30 pass), проба отказа и восстановления `cargo +1.99.1 check -p zedone-core --locked --offline` на временном `.ps1`-комментарии (`exit 101` → `exit 0`) и полный `bun run ui:check --main` (с `UI_NODE_VERSION=26.8.1`, 7m49s, exit 0, включая `vue-tsc`, `ui:build`, Cargo `fmt`/`clippy`/`test`, `check-desktop-lifecycle`, `check-ui-browser --main`, `check-ui-large-import`, `check-ui-maintenance`, `check-ui-installation-cleanup`).
+- BUG-038/039/040, GAP-065 и P09.01 сохраняют статусы до полного зелёного CI PR #185, слияния в `nightly` и приёмки подписанного Nightly-кандидата на Windows и физическом Galaxy A32.

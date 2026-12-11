@@ -172,7 +172,10 @@ footer { padding: 22px 44px; color: var(--muted); font-size: 12px; display: flex
 .cards-blocked { pointer-events: none; opacity: .72; }
 .cards-list { list-style: none; padding: 0; margin: 18px 0; display: grid; gap: 12px; }
 .card-note { min-width: 0; padding: 14px; border: 1px solid var(--border); border-radius: 5px; background: var(--canvas); }
-.large-cards { pointer-events: auto; display: block; max-height: min(55vh, 540px); height: min(55vh, 540px); overflow-y: auto; contain: strict; padding-inline: 4px; }
+.large-cards { pointer-events: auto; display: block; max-height: min(55vh, 540px); height: min(55vh, 540px); overflow-y: auto; contain: strict; padding: 4px; }
+.large-cards::before, .large-cards::after { content: ""; display: block; pointer-events: none; }
+.large-cards::before { height: var(--window-top, 0px); }
+.large-cards::after { height: var(--window-bottom, 0px); }
 .large-cards .card-note { margin-bottom: 12px; }
 .large-hits > li { content-visibility: auto; contain-intrinsic-block-size: auto 10em; }
 .column-heading { display: flex; align-items: center; gap: 8px; }

@@ -25,16 +25,16 @@ let scrollRaf = 0;
 
 const isWindowed = computed(() => presented.value.length > WINDOW_THRESHOLD);
 const windowEnd = computed(() => isWindowed.value ? Math.min(presented.value.length, windowStart.value + WINDOW_SIZE) : presented.value.length);
-const windowEndCard = computed(() => isWindowed.value ? presented.value[windowEnd.value]?.card ?? "" : "");
 const listStyle = computed(() => {
   if (!isWindowed.value) return undefined;
   const top = windowStart.value * rowHeight.value;
   const bottom = Math.max(0, presented.value.length - windowEnd.value) * rowHeight.value;
-  return { paddingTop: `${top + 4}px`, paddingBottom: `${bottom + 4}px` };
+  return { "--window-top": `${top}px`, "--window-bottom": `${bottom}px` };
 });
 
 function syncSlice() {
   if (!isWindowed.value) {
+    if (windowStart.value !== 0) windowStart.value = 0;
     visibleSlice.value = [...presented.value];
   } else {
     const maxStart = Math.max(0, presented.value.length - WINDOW_SIZE);
@@ -109,7 +109,7 @@ function onListClick(event: MouseEvent) {
 
 <template>
   <fieldset :disabled="!isWindowed && blocked" :aria-busy="blocked || undefined" class="cards-fieldset" :class="{ 'cards-blocked': isWindowed && blocked }">
-    <VueDraggable v-model="visibleSlice" tag="ul" class="cards-list" :class="{ 'movable-cards': movable, 'large-cards': isWindowed }" :style="listStyle" aria-label="Карточки" :data-column="column" :data-window-end-card="windowEndCard"
+    <VueDraggable v-model="visibleSlice" tag="ul" class="cards-list" :class="{ 'movable-cards': movable, 'large-cards': isWindowed }" :style="listStyle" aria-label="Карточки" :data-column="column" :data-window-start="isWindowed ? windowStart : 0"
       v-bind="dragOptions" :group="group" handle=".card-handle" draggable=".card-note" filter=".move-locked" :prevent-on-filter="false"
       :disabled="!movable || blocked || readonly" @scroll.passive="onScroll" @click="onListClick" @start="emit('start', $event)" @end="emit('end', $event)">
       <li v-for="card in visibleSlice" :key="card.card" v-memo="[card, tags, readonly, movable, resolvePlacement]" class="card-note" :class="{ 'move-locked': !movableCard(card) }" :data-card="card.card">

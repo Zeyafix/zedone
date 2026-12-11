@@ -112,8 +112,7 @@ function start(event: DraggableEvent, kind: MoveTarget["kind"]) {
 async function end(event: DraggableEvent) {
   const target = dragged; dragged = undefined;
   const identity = dragIdentity; dragIdentity = undefined;
-  const nextSiblingCard = event.item.nextElementSibling instanceof HTMLElement ? event.item.nextElementSibling.dataset.card : undefined;
-  const windowEndCard = event.to.dataset.windowEndCard || null;
+  const windowStart = Number(event.to.dataset.windowStart ?? 0);
   await nextTick();
   resetColumns(); reset.value++;
   dragging.value = false;
@@ -122,9 +121,17 @@ async function end(event: DraggableEvent) {
   if (!column) return;
   const originalSubject = await identity;
   if (!originalSubject) { failure.value = errorMessage(new Error("credential_unavailable")); return; }
-  const before = target.kind === "card.move"
-    ? (nextSiblingCard ?? windowEndCard)
-    : (props.columns.filter(item => item.positions.length === 1 && item.column !== target.target.column).map(item => item.column)[event.newDraggableIndex] ?? null);
+  let before: string | null;
+  if (target.kind === "card.move") {
+    const targetCards = columnCards(column);
+    const oldIndex = targetCards.findIndex(item => item.card === target.target.card);
+    const offset = oldIndex >= 0 && oldIndex < windowStart ? windowStart - 1 : windowStart;
+    const candidates = targetCards.filter(item => item.card !== target.target.card).map(item => item.card);
+    before = candidates[offset + event.newDraggableIndex] ?? null;
+  } else {
+    const candidates = props.columns.filter(item => item.positions.length === 1 && item.column !== target.target.column).map(item => item.column);
+    before = candidates[event.newDraggableIndex] ?? null;
+  }
   await move(target, { column, before }, originalSubject);
 }
 </script>

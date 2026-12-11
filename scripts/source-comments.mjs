@@ -275,7 +275,18 @@ export function comments(text, file) {
       try {
         const source = resolve(directory, "source.ps1");
         writeFileSync(source, text);
-        return JSON.parse(execFileSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", command], { env: { ...process.env, ZEDONE_COMMENT_SOURCE: source }, encoding: "utf8" }));
+        return JSON.parse(execFileSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", command], {
+          env: {
+            ...process.env,
+            ZEDONE_COMMENT_SOURCE: source,
+            XDG_CACHE_HOME: directory,
+            XDG_CONFIG_HOME: directory,
+            XDG_DATA_HOME: directory,
+            POWERSHELL_UPDATECHECK: "Off",
+            POWERSHELL_TELEMETRY_OPTOUT: "1",
+          },
+          encoding: "utf8",
+        }));
       } finally { rmSync(directory, { recursive: true, force: true }); }
     }
     default: throw new Error(`Unsupported source type: ${file}`);

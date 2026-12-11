@@ -94,6 +94,106 @@ impl SpaceSnapshot {
         Ok(bytes)
     }
 
+    pub(crate) fn decode_hex_changes_with_digest(
+        hex: &str,
+        limits: SnapshotLimits,
+    ) -> Result<(Self, [u8; 32]), SnapshotError> {
+        if hex.is_empty()
+            || !hex.len().is_multiple_of(2)
+            || hex.len() / 2 > limits.max_bytes
+            || hex.len() / 2 < HEADER + DIGEST
+        {
+            return Err(SnapshotError::Invalid);
+        }
+        let total_len = hex.len() / 2;
+        check_limits(total_len, 0, limits)?;
+        let mut reader = HexReader {
+            bytes: hex.as_bytes(),
+            pos: 0,
+        };
+        let mut hasher = Sha256::new();
+        let mut header = [0u8; HEADER];
+        reader
+            .read_exact(&mut header)
+            .map_err(|_| SnapshotError::Invalid)?;
+        if &header[..8] != MAGIC {
+            return Err(SnapshotError::Invalid);
+        }
+        if header[8..12] != VERSION.to_le_bytes() {
+            return Err(SnapshotError::UnsupportedVersion);
+        }
+        hasher.update(header);
+        let metadata_len = usize::try_from(u64::from_le_bytes(header[12..20].try_into().unwrap()))
+            .map_err(|_| SnapshotError::Invalid)?;
+        let count = usize::try_from(u64::from_le_bytes(header[20..28].try_into().unwrap()))
+            .map_err(|_| SnapshotError::Invalid)?;
+        check_limits(total_len, count, limits)?;
+        let body_end = total_len - DIGEST;
+        let mut pos = HEADER;
+        if metadata_len > body_end.saturating_sub(pos) {
+            return Err(SnapshotError::Invalid);
+        }
+        let mut meta_buf = vec![0u8; metadata_len];
+        reader
+            .read_exact(&mut meta_buf)
+            .map_err(|_| SnapshotError::Invalid)?;
+        hasher.update(&meta_buf);
+        pos += metadata_len;
+        let metadata: SnapshotMetadata =
+            serde_json::from_slice(&meta_buf).map_err(|_| SnapshotError::Invalid)?;
+        metadata_bytes(&metadata)?;
+        drop(meta_buf);
+        if count > body_end.saturating_sub(pos) / 9 {
+            return Err(SnapshotError::Invalid);
+        }
+        let mut changes = Vec::with_capacity(count);
+        let mut buf = Vec::new();
+        for _ in 0..count {
+            if body_end.saturating_sub(pos) < 8 {
+                return Err(SnapshotError::Invalid);
+            }
+            let mut len_bytes = [0u8; 8];
+            reader
+                .read_exact(&mut len_bytes)
+                .map_err(|_| SnapshotError::Invalid)?;
+            hasher.update(len_bytes);
+            pos += 8;
+            let len = usize::try_from(u64::from_le_bytes(len_bytes))
+                .map_err(|_| SnapshotError::Invalid)?;
+            if len > body_end.saturating_sub(pos) {
+                return Err(SnapshotError::Invalid);
+            }
+            buf.resize(len, 0);
+            reader
+                .read_exact(&mut buf)
+                .map_err(|_| SnapshotError::Invalid)?;
+            hasher.update(&buf);
+            pos += len;
+            let change = parse_change(&buf)?;
+            if changes
+                .last()
+                .is_some_and(|previous: &Change| previous.hash() >= change.hash())
+            {
+                return Err(SnapshotError::Invalid);
+            }
+            changes.push(change);
+        }
+        if pos != body_end {
+            return Err(SnapshotError::Invalid);
+        }
+        let mut digest = [0u8; DIGEST];
+        reader
+            .read_exact(&mut digest)
+            .map_err(|_| SnapshotError::Invalid)?;
+        let body_digest = hasher.clone().finalize();
+        if body_digest.as_slice() != digest {
+            return Err(SnapshotError::Invalid);
+        }
+        hasher.update(digest);
+        let file_digest: [u8; 32] = hasher.finalize().into();
+        Ok((Self { metadata, changes }, file_digest))
+    }
+
     pub fn decode(bytes: &[u8], limits: SnapshotLimits) -> Result<Self, SnapshotError> {
         check_limits(bytes.len(), 0, limits)?;
         if bytes.len() < HEADER + DIGEST || &bytes[..8] != MAGIC {
@@ -134,6 +234,263 @@ impl SpaceSnapshot {
         validate_graph(&changes)?;
         Ok(Self { metadata, changes })
     }
+}
+
+pub(crate) struct HexReader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> HexReader<'a> {
+    pub(crate) fn new(hex: &'a str) -> Self {
+        Self {
+            bytes: hex.as_bytes(),
+            pos: 0,
+        }
+    }
+}
+
+fn hex_nibble(byte: u8) -> Result<u8, std::io::Error> {
+    match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        _ => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "invalid hex",
+        )),
+    }
+}
+
+impl Read for HexReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let remaining_bytes = (self.bytes.len() - self.pos) / 2;
+        let to_read = buf.len().min(remaining_bytes);
+        for slot in &mut buf[..to_read] {
+            let hi = hex_nibble(self.bytes[self.pos])?;
+            let lo = hex_nibble(self.bytes[self.pos + 1])?;
+            *slot = (hi << 4) | lo;
+            self.pos += 2;
+        }
+        Ok(to_read)
+    }
+}
+
+impl Seek for HexReader<'_> {
+    fn seek(&mut self, from: SeekFrom) -> std::io::Result<u64> {
+        let len = (self.bytes.len() / 2) as i128;
+        let cur = (self.pos / 2) as i128;
+        let target = match from {
+            SeekFrom::Start(offset) => offset as i128,
+            SeekFrom::End(delta) => len + delta as i128,
+            SeekFrom::Current(delta) => cur + delta as i128,
+        };
+        if target < 0 || target > len {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid hex seek",
+            ));
+        }
+        self.pos = (target as usize) * 2;
+        Ok(target as u64)
+    }
+}
+
+const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+
+pub(crate) struct HexWriter {
+    out: Vec<u8>,
+}
+
+impl HexWriter {
+    pub(crate) fn with_byte_capacity(raw_bytes: usize) -> Self {
+        Self {
+            out: Vec::with_capacity(raw_bytes.saturating_mul(2).saturating_add(64)),
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.out.clear();
+    }
+
+    pub(crate) fn into_string(self) -> String {
+        String::from_utf8(self.out).expect("hex digits are valid UTF-8")
+    }
+}
+
+impl std::io::Write for HexWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.out.reserve(buf.len().saturating_mul(2));
+        for &byte in buf {
+            self.out.push(HEX_DIGITS[(byte >> 4) as usize]);
+            self.out.push(HEX_DIGITS[(byte & 0x0f) as usize]);
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+struct TeeHexReader<'a, R: Read + Seek> {
+    inner: &'a mut R,
+    hex: HexWriter,
+}
+
+impl<R: Read + Seek> Read for TeeHexReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        if n > 0 {
+            std::io::Write::write_all(&mut self.hex, &buf[..n])?;
+        }
+        Ok(n)
+    }
+}
+
+impl<R: Read + Seek> Seek for TeeHexReader<'_, R> {
+    fn seek(&mut self, from: SeekFrom) -> std::io::Result<u64> {
+        let pos = self.inner.seek(from)?;
+        if pos == 0 {
+            self.hex.clear();
+        }
+        Ok(pos)
+    }
+}
+
+pub(crate) fn verify_raw_change_hash(
+    bytes: &[u8],
+    expected_hash: &[u8],
+) -> Result<(), SnapshotError> {
+    if expected_hash.len() != DIGEST {
+        return Err(SnapshotError::Invalid);
+    }
+    if bytes.len() > 8
+        && bytes[0..4] == [0x85, 0x6f, 0x4a, 0x83]
+        && bytes[8] == 1
+        && bytes[4..8] == expected_hash[..4]
+    {
+        if Sha256::digest(&bytes[8..]).as_slice() == expected_hash {
+            return Ok(());
+        }
+        return Err(SnapshotError::Invalid);
+    }
+    let change = parse_change(bytes)?;
+    if change.hash().as_ref() != expected_hash {
+        return Err(SnapshotError::Invalid);
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_header_and_digest<R: Read + Seek>(
+    reader: &mut R,
+    total_len: u64,
+    expected_sha256: &[u8; 32],
+    expected_space: &str,
+    expected_created_at_unix_ms: u64,
+    limits: SnapshotLimits,
+) -> Result<(), SnapshotError> {
+    let total_usize = usize::try_from(total_len).map_err(|_| SnapshotError::LimitExceeded)?;
+    check_limits(total_usize, 0, limits)?;
+    if total_usize < HEADER + DIGEST {
+        return Err(SnapshotError::Invalid);
+    }
+    reader
+        .seek(SeekFrom::Start(0))
+        .map_err(|_| SnapshotError::Invalid)?;
+    let mut buffered = BufReader::with_capacity(STREAM_BUF_BYTES, reader);
+    let mut hasher = Sha256::new();
+    let mut header = [0u8; HEADER];
+    buffered
+        .read_exact(&mut header)
+        .map_err(|_| SnapshotError::Invalid)?;
+    if &header[..8] != MAGIC {
+        return Err(SnapshotError::Invalid);
+    }
+    if header[8..12] != VERSION.to_le_bytes() {
+        return Err(SnapshotError::UnsupportedVersion);
+    }
+    hasher.update(header);
+    let metadata_len = usize::try_from(u64::from_le_bytes(header[12..20].try_into().unwrap()))
+        .map_err(|_| SnapshotError::Invalid)?;
+    let count = usize::try_from(u64::from_le_bytes(header[20..28].try_into().unwrap()))
+        .map_err(|_| SnapshotError::Invalid)?;
+    check_limits(total_usize, count, limits)?;
+    let body_end = total_usize - DIGEST;
+    let mut pos = HEADER;
+    if metadata_len > body_end.saturating_sub(pos) {
+        return Err(SnapshotError::Invalid);
+    }
+    let mut meta_buf = vec![0u8; metadata_len];
+    buffered
+        .read_exact(&mut meta_buf)
+        .map_err(|_| SnapshotError::Invalid)?;
+    hasher.update(&meta_buf);
+    pos += metadata_len;
+    let metadata: SnapshotMetadata =
+        serde_json::from_slice(&meta_buf).map_err(|_| SnapshotError::Invalid)?;
+    metadata_bytes(&metadata)?;
+    if metadata.space != expected_space
+        || metadata.created_at_unix_ms != expected_created_at_unix_ms
+    {
+        return Err(SnapshotError::Invalid);
+    }
+    drop(meta_buf);
+    if count > body_end.saturating_sub(pos) / 9 {
+        return Err(SnapshotError::Invalid);
+    }
+    let mut buf = [0u8; STREAM_BUF_BYTES];
+    while pos < body_end {
+        let want = (body_end - pos).min(buf.len());
+        let n = buffered
+            .read(&mut buf[..want])
+            .map_err(|_| SnapshotError::Invalid)?;
+        if n == 0 {
+            return Err(SnapshotError::Invalid);
+        }
+        hasher.update(&buf[..n]);
+        pos += n;
+    }
+    let mut digest = [0u8; DIGEST];
+    buffered
+        .read_exact(&mut digest)
+        .map_err(|_| SnapshotError::Invalid)?;
+    let body_digest = hasher.clone().finalize();
+    if body_digest.as_slice() != digest {
+        return Err(SnapshotError::Invalid);
+    }
+    hasher.update(digest);
+    if hasher.finalize().as_slice() != expected_sha256 {
+        return Err(SnapshotError::Invalid);
+    }
+    let mut trailing = [0u8; 1];
+    if matches!(buffered.read(&mut trailing), Ok(n) if n > 0) {
+        return Err(SnapshotError::Invalid);
+    }
+    Ok(())
+}
+
+pub(crate) fn read_verified_hex<R: Read + Seek>(
+    reader: &mut R,
+    total_len: u64,
+    expected_sha256: &[u8; 32],
+    expected_space: &str,
+    expected_created_at_unix_ms: u64,
+    limits: SnapshotLimits,
+) -> Result<String, SnapshotError> {
+    let cap = usize::try_from(total_len).map_err(|_| SnapshotError::LimitExceeded)?;
+    let mut tee = TeeHexReader {
+        inner: reader,
+        hex: HexWriter::with_byte_capacity(cap),
+    };
+    verify_header_and_digest(
+        &mut tee,
+        total_len,
+        expected_sha256,
+        expected_space,
+        expected_created_at_unix_ms,
+        limits,
+    )?;
+    Ok(tee.hex.into_string())
 }
 
 pub(crate) fn metadata_bytes(metadata: &SnapshotMetadata) -> Result<Vec<u8>, SnapshotError> {

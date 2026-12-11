@@ -95,6 +95,10 @@ impl ReplayTransaction for Session<'_, '_> {
     fn record(&mut self, key: &[u8], command: &RecordedCommand) -> CommandResult<()> {
         Ok(self.ctx.record(key, command)?)
     }
+    fn digest_bytes(&self, bytes: &[u8]) -> [u8; 32] {
+        use sha2::Digest;
+        sha2::Sha256::digest(bytes).into()
+    }
 }
 
 fn load(ctx: &mut ReadContext<'_>, space: &str) -> StorageResult<Card> {

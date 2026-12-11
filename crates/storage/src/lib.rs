@@ -230,6 +230,16 @@ impl Storage {
         response.await.map_err(|_| StorageError::OutcomeUnknown)?
     }
 
+    #[cfg(test)]
+    pub(crate) async fn set_slim_threshold(&self, bytes: usize) -> StorageResult<()> {
+        self.run_cached(move |_, cache| {
+            cache.clear();
+            cache.set_slim_threshold(bytes);
+            Ok(())
+        })
+        .await
+    }
+
     async fn run<R: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Connection) -> StorageResult<R> + Send + 'static,

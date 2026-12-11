@@ -152,12 +152,7 @@ pub(crate) fn snapshots(
                 for (card_root, ops) in cards {
                     hasher.update((card_root.len() as u64).to_le_bytes());
                     hasher.update(card_root.as_bytes());
-                    hasher.update((ops.len() as u64).to_le_bytes());
-                    for (op_id, op_hash) in ops {
-                        hasher.update((op_id.len() as u64).to_le_bytes());
-                        hasher.update(op_id.as_bytes());
-                        hasher.update(op_hash);
-                    }
+                    hasher.update(ops.digest());
                 }
             } else {
                 hasher.update(0u64.to_le_bytes());
@@ -279,7 +274,8 @@ impl TagStore for WriteContext<'_> {
         let result = (|| -> StorageResult<_> {
             if !self
                 .read()
-                .document(&p.space)?
+                .space(&p.space)?
+                .0
                 .get_all(ROOT, key(&p.tag))?
                 .is_empty()
             {

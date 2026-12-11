@@ -1,12 +1,12 @@
 use crate::{Storage, StorageError, StorageResult, WriteContext, snapshot::SnapshotLimits};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashMap},
     path::PathBuf,
     sync::{Mutex, OnceLock},
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use zedone_core::{
     backups::{
@@ -29,7 +29,7 @@ const LIMITS: SnapshotLimits = SnapshotLimits {
     max_bytes: MAX_ARCHIVE_BYTES,
     max_changes: MAX_ARCHIVE_CHANGES,
 };
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Global {
     installation: String,
@@ -387,47 +387,201 @@ impl Storage {
         let mut failed = false;
         let mut completed = false;
         for space in spaces {
-            let outcome = self
-                .transact(move |ctx| {
-                    let s = state(ctx.connection(), &space)?;
+            enum Plan {
+                Done(bool),
+                FailObsolete,
+                Capture {
+                    db_path: Option<PathBuf>,
+                    global: Global,
+                    started_now: Moment,
+                    date: u64,
+                },
+            }
+            let space_for_plan = space.clone();
+            let plan = match self
+                .read(move |ctx| {
+                    let s = state(ctx.connection(), &space_for_plan)?;
                     let mut g = global(ctx.connection())?;
-                    let (now, _) = sample(&mut g)?;
+                    let (now, date) = sample(&mut g)?;
                     if s.policy
                         .last_success()
                         .is_some_and(|last| last.finished.local_day >= now.local_day)
                     {
-                        return Ok((false, false));
+                        return Ok(Plan::Done(false));
                     }
                     if let Some(failure) = s.policy.last_failure()
                         && now.elapsed_ms.saturating_sub(failure.finished_ms) < RETRY_DELAY_MS
                     {
-                        return Ok((true, false));
+                        return Ok(Plan::Done(true));
                     }
-                    if changed || s.policy.last_failure().is_some() {
-                        let supported =
-                            if let Some((graph, index)) = ctx.read().cached_space(&space)? {
-                                crate::spaces::has_supported_contents(graph, index)?
-                            } else if let Some((graph, index)) =
-                                crate::document::load_large_space_summary(ctx.connection(), &space)?
-                            {
-                                crate::spaces::has_supported_contents(&graph, &index)?
-                            } else {
-                                let (graph, index) = ctx.read().space(&space)?;
-                                crate::spaces::has_supported_contents(graph, index)?
-                            };
-                        if !supported {
-                            return Ok((false, false));
-                        }
-                        let _ = attempt(ctx.connection(), &space, Trigger::Automatic, &sample)?;
+                    if !(changed || s.policy.last_failure().is_some()) {
+                        return Ok(Plan::Done(s.policy.last_failure().is_some()));
                     }
-                    let updated = state(ctx.connection(), &space)?;
-                    Ok((
-                        updated.policy.last_failure().is_some(),
-                        updated.policy.last_success() != s.policy.last_success()
-                            || updated.policy.last_failure() != s.policy.last_failure(),
-                    ))
+                    let current = revision(ctx.connection(), &space_for_plan)?;
+                    let mut probe = s.policy.clone();
+                    let admission = probe
+                        .begin(now, current, Trigger::Automatic)
+                        .map_err(|_| invalid())?;
+                    if !matches!(admission, Admission::Start(_)) {
+                        return Ok(Plan::Done(s.policy.last_failure().is_some()));
+                    }
+                    if s.obsolete.len() >= 64 {
+                        return Ok(Plan::FailObsolete);
+                    }
+                    if let Some((graph, index)) = ctx.cached_space(&space_for_plan)?
+                        && !crate::spaces::has_supported_contents(graph, index)?
+                    {
+                        return Ok(Plan::Done(false));
+                    }
+                    let db_path = ctx
+                        .connection()
+                        .path()
+                        .filter(|p| !p.is_empty())
+                        .map(PathBuf::from);
+                    Ok(Plan::Capture {
+                        db_path,
+                        global: g,
+                        started_now: now,
+                        date,
+                    })
                 })
-                .await;
+                .await
+            {
+                Ok(plan) => plan,
+                Err(_) => {
+                    failed = true;
+                    continue;
+                }
+            };
+
+            let outcome = match plan {
+                Plan::Done(pending) => Ok((pending, false)),
+                Plan::FailObsolete => {
+                    let space_name = space.clone();
+                    self.transact(move |ctx| {
+                        let before = state(ctx.connection(), &space_name)?;
+                        let _ =
+                            attempt(ctx.connection(), &space_name, Trigger::Automatic, &sample)?;
+                        let updated = state(ctx.connection(), &space_name)?;
+                        Ok((
+                            updated.policy.last_failure().is_some(),
+                            updated.policy.last_success() != before.policy.last_success()
+                                || updated.policy.last_failure() != before.policy.last_failure(),
+                        ))
+                    })
+                    .await
+                }
+                Plan::Capture {
+                    db_path: Some(path),
+                    mut global,
+                    started_now,
+                    date,
+                } => {
+                    let space_capture = space.clone();
+                    let captured = tokio::task::spawn_blocking(move || -> StorageResult<(StateVersion, bool, StorageResult<Option<Reference>>)> {
+                        let mut conn = Connection::open_with_flags(
+                            &path,
+                            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                        )?;
+                        conn.busy_timeout(Duration::from_secs(5))?;
+                        let tx = conn.transaction()?;
+                        let captured_rev = revision(&tx, &space_capture)?;
+                        let outcome = files::capture_checked(&tx, &mut global, &space_capture, date);
+                        Ok((captured_rev, global.folder_initialized, outcome))
+                    })
+                    .await
+                    .map_err(|_| unavailable());
+                    let (captured_rev, folder_initialized, capture_outcome) = match captured {
+                        Ok(Ok(result)) => result,
+                        _ => {
+                            failed = true;
+                            continue;
+                        }
+                    };
+                    if matches!(capture_outcome, Ok(None)) {
+                        Ok((false, false))
+                    } else {
+                        let space_commit = space.clone();
+                        self.transact(move |ctx| {
+                            let before = state(ctx.connection(), &space_commit)?;
+                            let mut s = state(ctx.connection(), &space_commit)?;
+                            let mut g = self::global(ctx.connection())?;
+                            if folder_initialized {
+                                g.folder_initialized = true;
+                            }
+                            let (finished, _) = sample(&mut g)?;
+                            let begin_now = Moment {
+                                local_day: started_now.local_day,
+                                elapsed_ms: finished.elapsed_ms,
+                            };
+                            let admitted = s
+                                .policy
+                                .begin(begin_now, captured_rev, Trigger::Automatic)
+                                .map_err(|_| invalid())?;
+                            let Admission::Start(active) = admitted else {
+                                if let Ok(Some(reference)) = capture_outcome {
+                                    s.obsolete.push(reference);
+                                    save(ctx.connection(), &state_key(&space_commit), &s)?;
+                                    save(ctx.connection(), GLOBAL, &g)?;
+                                    return Ok((s.policy.last_failure().is_some(), true));
+                                }
+                                return Ok((s.policy.last_failure().is_some(), false));
+                            };
+                            if s.obsolete.len() >= 64 {
+                                s.policy
+                                    .fail(active.sequence, finished)
+                                    .map_err(|_| invalid())?;
+                            } else {
+                                match capture_outcome {
+                                    Ok(Some(reference)) => {
+                                        if s.policy.succeed(active.sequence, finished).is_ok() {
+                                            s.files.push(reference.clone());
+                                            s.last_success = Some(reference);
+                                            if s.files.len() > 7 {
+                                                s.obsolete.push(s.files.remove(0));
+                                            }
+                                        } else {
+                                            s.obsolete.push(reference);
+                                            s.policy
+                                                .fail(active.sequence, finished)
+                                                .map_err(|_| invalid())?;
+                                        }
+                                    }
+                                    Ok(None) => return Ok((false, false)),
+                                    Err(_) => {
+                                        s.policy
+                                            .fail(active.sequence, finished)
+                                            .map_err(|_| invalid())?;
+                                    }
+                                }
+                            }
+                            save(ctx.connection(), &state_key(&space_commit), &s)?;
+                            save(ctx.connection(), GLOBAL, &g)?;
+                            Ok((
+                                s.policy.last_failure().is_some(),
+                                s.policy.last_success() != before.policy.last_success()
+                                    || s.policy.last_failure() != before.policy.last_failure(),
+                            ))
+                        })
+                        .await
+                    }
+                }
+                Plan::Capture { db_path: None, .. } => {
+                    let space_sync = space.clone();
+                    self.transact(move |ctx| {
+                        let s = state(ctx.connection(), &space_sync)?;
+                        let _ =
+                            attempt(ctx.connection(), &space_sync, Trigger::Automatic, &sample)?;
+                        let updated = state(ctx.connection(), &space_sync)?;
+                        Ok((
+                            updated.policy.last_failure().is_some(),
+                            updated.policy.last_success() != s.policy.last_success()
+                                || updated.policy.last_failure() != s.policy.last_failure(),
+                        ))
+                    })
+                    .await
+                }
+            };
             let (pending, finished) = match outcome {
                 Ok(result) => result,
                 Err(_) => {
@@ -522,9 +676,8 @@ impl DailyBackupStore for WriteContext<'_> {
                 .ok_or(StorageError::Rejected(CommandError {
                     code: ErrorCode::NotFound,
                 }))?;
-            let bytes = files::read(self.connection(), r)?;
             Ok(SpaceArchive {
-                archive: bytes.iter().map(|b| format!("{b:02x}")).collect(),
+                archive: files::read_hex(self.connection(), r)?,
             })
         })();
         Ok(self.checked(result)?)

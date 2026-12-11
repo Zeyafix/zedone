@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Stage, Storage, access::PendingAccess};
+use crate::{Stage, Storage, StorageError, access::PendingAccess};
 use std::{
     cell::Cell,
     collections::BTreeMap,

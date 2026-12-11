@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, markRaw, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { newCardId, newColumnId, newSpaceId, newTagId } from "../../client/commands";
 import { createMutation, deliverMutation, errorMessage, forgetMutation, mutationCredential, pendingCommands, read, tagErrorMessage, type Card, type Column, type Mutation, type Pending, type Space, type Tag, type TrashPreview, type TrashSelection } from "./workspace-api";
@@ -75,12 +75,12 @@ const labels: Record<Mutation | "card.read" | "forget" | "forget-draft", string>
 };
 const routeSpace = () => /^#\/spaces\/([a-f0-9]{32})$/.exec(location.hash)?.[1];
 const selected = ref(routeSpace());
-const spaces = ref<Space[]>([]);
-const space = ref<Space>();
-const columns = ref<Column[]>([]);
-const cards = ref<Card[]>([]);
-const tags = ref<Tag[]>([]);
-const editorTags = ref<Tag[]>([]);
+const spaces = shallowRef<Space[]>([]);
+const space = shallowRef<Space>();
+const columns = shallowRef<Column[]>([]);
+const cards = shallowRef<Card[]>([]);
+const tags = shallowRef<Tag[]>([]);
+const editorTags = shallowRef<Tag[]>([]);
 const searchOpen = ref(false);
 const searchRevision = ref(0);
 const searchPanel = ref<InstanceType<typeof SearchPanel>>();
@@ -89,8 +89,8 @@ const tagSubject = ref<string>();
 const scopeTags = ref<Tag[]>([]);
 const trashPreview = ref<TrashPreview>();
 const historyPreview = ref<HistoryPreview>();
-const restoreColumns = ref<Column[]>([]);
-const restoreSpace = ref<Space>();
+const restoreColumns = shallowRef<Column[]>([]);
+const restoreSpace = shallowRef<Space>();
 const restoreColumn = ref("");
 const deletionChoice = ref<"keep" | "trash">();
 const purgeConfirmed = ref(false);
@@ -165,6 +165,7 @@ const purged = (item: Card | Column | Space) => item.deletion_groups.includes("p
 const purgeCards = computed(() => cards.value.filter(item => purged(item) && item.columns.every(id => columns.value.some(column => column.column === id && column.state === "active"))));
 const purgeColumns = computed(() => columns.value.filter(purged));
 const visibleCards = computed(() => cards.value.filter(item => !item.deletion_conflict && !purged(item) && showCardTrash.value === !!item.deletion_groups.length));
+const placementConflictCards = computed(() => visibleCards.value.filter(placementConflict));
 const cardGroups = computed(() => {
   const activeColumns = new Set(columns.value.filter(item => item.state !== "trashed").map(item => item.column));
   const byColumn = new Map<string, Card[]>(), unplaced: Card[] = [];
@@ -211,7 +212,7 @@ async function refreshWith(seeded: Space[] | undefined) {
     if (!spaceId) {
       const listSpaces = seeded ?? (await read("space.list", { include_trashed: true, include_contents: false })).spaces;
       if (current !== generation) return;
-      spaces.value = listSpaces;
+      spaces.value = listSpaces.map(item => markRaw(item));
       space.value = undefined;
       columns.value = [];
       cards.value = [];
@@ -221,11 +222,14 @@ async function refreshWith(seeded: Space[] | undefined) {
       const board = seededBoard?.contents ? seededBoard : await read("space.read", { space: spaceId });
       if (current !== generation) return;
       if (board.contents) {
+        const boardColumns = board.contents.columns.map(column => markRaw({ ...column, contents: null }));
+        const boardCards = board.contents.cards.map(card => markRaw(card));
+        const boardTags = board.contents.tags.map(tag => markRaw(tag));
         spaces.value = [];
-        space.value = board;
-        columns.value = board.contents.columns;
-        cards.value = board.contents.cards;
-        tags.value = board.contents.tags.filter(tag => tag.state !== "deleted");
+        space.value = markRaw({ ...board, contents: { columns: boardColumns, cards: [], tags: boardTags } });
+        columns.value = boardColumns;
+        cards.value = boardCards;
+        tags.value = boardTags.filter(tag => tag.state !== "deleted");
       } else {
         const results = await Promise.allSettled([
           read("column.list", { space: spaceId, include_trashed: true }),
@@ -237,10 +241,10 @@ async function refreshWith(seeded: Space[] | undefined) {
         if (failure?.status === "rejected") throw failure.reason;
         const [children, notes, labels] = results;
         spaces.value = [];
-        space.value = board;
-        columns.value = children?.status === "fulfilled" ? children.value.columns : [];
-        cards.value = notes?.status === "fulfilled" ? notes.value.cards : [];
-        tags.value = labels?.status === "fulfilled" ? labels.value.tags : [];
+        space.value = markRaw(board);
+        columns.value = children?.status === "fulfilled" ? children.value.columns.map(column => markRaw({ ...column, contents: null })) : [];
+        cards.value = notes?.status === "fulfilled" ? notes.value.cards.map(card => markRaw(card)) : [];
+        tags.value = labels?.status === "fulfilled" ? labels.value.tags.map(tag => markRaw(tag)) : [];
       }
     }
   } catch (cause) {
@@ -311,7 +315,7 @@ async function openDraft(item: EditorDraft, event: Event) {
 }
 
 async function open(next: Action, event: Event) {
-  opener = event.currentTarget as HTMLElement;
+  opener = ((event.target instanceof Element ? event.target.closest("button") : null) ?? event.currentTarget) as HTMLElement;
   if (busy.value || moving.value) return;
   busy.value = true;
   recovering.value = undefined;
@@ -623,7 +627,7 @@ function pendingName(item: Pending) {
             </li>
           </ul>
         </section>
-        <PlacementConflicts v-if="!showTrash" :key="`placements-${space.space}`" ref="placementResolution" :cards="visibleCards.filter(placementConflict)" :all-cards="cards" :columns="columns" :tags="tagNames" :can-resolve="canResolveCardField" :blocked="boardBlocked || dialogOpen || moving || tagNamesLocked || space.state !== 'active'" :refresh="refresh" @open="open" @lock="placementBusy = $event" />
+        <PlacementConflicts v-if="!showTrash" :key="`placements-${space.space}`" ref="placementResolution" :cards="placementConflictCards" :all-cards="cards" :columns="columns" :tags="tagNames" :can-resolve="canResolveCardField" :blocked="boardBlocked || dialogOpen || moving || tagNamesLocked || space.state !== 'active'" :refresh="refresh" @open="open" @lock="placementBusy = $event" />
         <BoardView v-if="!showTrash" :key="space.space" :space="space" :columns="visibleColumns" :cards="visibleCards" :tags="tagNames" :blocked="boardBlocked || dialogOpen || placementBusy || tagNamesLocked" :trash="showTrash" :card-trash="showCardTrash" :refresh="refresh" @open="open" @lock="moving = $event" />
       </template>
     </template>

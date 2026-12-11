@@ -788,3 +788,341 @@ async fn column_append_state_stays_exact_across_moves_reorders_and_purges() {
     );
     reopened.shutdown().await.unwrap();
 }
+
+#[test]
+fn parse_change_deps_prefix_matches_automerge_deps_across_fanin_sizes() {
+    use automerge::{Automerge, ROOT, ReadDoc, transaction::Transactable};
+    let mut base = Automerge::new();
+    let mut tx = base.transaction();
+    tx.put(ROOT, "k", "v0").unwrap();
+    let (root_hash, _) = tx.commit();
+    let root_change = base.get_change_by_hash(&root_hash.unwrap()).unwrap();
+    assert_eq!(
+        crate::document::parse_change_deps_prefix(root_change.raw_bytes()),
+        Some(root_change.deps().to_vec())
+    );
+
+    let mut branches = Vec::new();
+    for i in 0..20usize {
+        let mut fork = base.fork();
+        let mut tx = fork.transaction();
+        tx.put(ROOT, format!("b{i}"), "x".repeat(600)).unwrap();
+        let (h, _) = tx.commit();
+        let change = fork.get_change_by_hash(&h.unwrap()).unwrap();
+        let prefix_len = change.raw_bytes().len().min(512);
+        assert_eq!(
+            crate::document::parse_change_deps_prefix(&change.raw_bytes()[..prefix_len]),
+            Some(change.deps().to_vec())
+        );
+        branches.push(fork);
+    }
+    for branch in &mut branches {
+        base.merge(branch).unwrap();
+    }
+    let mut tx = base.transaction();
+    tx.put(ROOT, "merged", "ok").unwrap();
+    let (merge_hash, _) = tx.commit();
+    let merge_change = base.get_change_by_hash(&merge_hash.unwrap()).unwrap();
+    assert_eq!(merge_change.deps().len(), 21);
+    assert!(crate::document::parse_change_deps_prefix(&merge_change.raw_bytes()[..512]).is_none());
+    assert_eq!(
+        crate::document::parse_change_deps_prefix(merge_change.raw_bytes()),
+        Some(merge_change.deps().to_vec())
+    );
+}
+
+#[tokio::test]
+async fn slim_cache_mode_matches_full_mode_across_conflicts_history_search_and_mutations() {
+    use automerge::transaction::Transactable;
+    let (_dir, path, storage, admin) = setup_basic().await;
+    let secret = admin.credential().0.to_vec();
+    let long_desc = "Строка описания для проверки slim-кэша.\n".repeat(30);
+    let long_desc_2 = "Обновлённое длинное описание с токенами h:fake и r:literal.\n".repeat(25);
+    let long_desc_clone = long_desc.clone();
+    let long_desc_2_clone = long_desc_2.clone();
+
+    storage
+        .transact(move |ctx| {
+            core_cards::create(
+                ctx,
+                &Credential(&secret),
+                &FixedClock,
+                &req(
+                    300,
+                    CreateCard {
+                        space: hex(1),
+                        card: hex(301),
+                        column: hex(2),
+                        title: "Long card".into(),
+                        description: long_desc_clone.clone(),
+                    },
+                ),
+            )?;
+            core_cards::create(
+                ctx,
+                &Credential(&secret),
+                &FixedClock,
+                &req(
+                    301,
+                    CreateCard {
+                        space: hex(1),
+                        card: hex(302),
+                        column: hex(2),
+                        title: "Token edge".into(),
+                        description: "h:literal-short".into(),
+                    },
+                ),
+            )?;
+            core_cards::create(
+                ctx,
+                &Credential(&secret),
+                &FixedClock,
+                &req(
+                    302,
+                    CreateCard {
+                        space: hex(1),
+                        card: hex(303),
+                        column: hex(2),
+                        title: "Empty".into(),
+                        description: String::new(),
+                    },
+                ),
+            )?;
+            let before = ctx.card_snapshot(&hex(1), &hex(301))?;
+            core_cards::edit(
+                ctx,
+                &Credential(&secret),
+                &FixedClock,
+                &req(
+                    303,
+                    EditCard {
+                        space: hex(1),
+                        card: hex(301),
+                        title: "Long card v2".into(),
+                        description: long_desc_2_clone,
+                        expected: before.version,
+                    },
+                ),
+            )?;
+            let base = ctx.read().document(&hex(1))?.clone();
+            let obj = crate::cards::object(&base, &hex(302))?;
+            let mut left = base.fork();
+            let mut right = base.fork();
+            let mut tx = left.transaction();
+            tx.put(&obj, "description", format!("LEFT {long_desc_clone}"))?;
+            tx.commit();
+            let mut tx = right.transaction();
+            tx.put(&obj, "description", format!("RIGHT {long_desc_clone}"))?;
+            tx.commit();
+            let mut changes = left.get_changes(&base.get_heads());
+            changes.extend(right.get_changes(&base.get_heads()));
+            ctx.apply_changes(&hex(1), changes)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let full_space = storage
+        .transact({
+            let secret = admin.credential().0.to_vec();
+            move |ctx| {
+                Ok(core_spaces::read(
+                    ctx,
+                    &Credential(&secret),
+                    &FixedClock,
+                    &req(310, ReadSpace { space: hex(1) }),
+                )?
+                .result)
+            }
+        })
+        .await
+        .unwrap();
+    let full_history = storage
+        .transact({
+            let secret = admin.credential().0.to_vec();
+            move |ctx| {
+                Ok(core_cards::history(
+                    ctx,
+                    &Credential(&secret),
+                    &FixedClock,
+                    &req(
+                        311,
+                        ReadCardHistory {
+                            space: hex(1),
+                            card: hex(301),
+                            after: None,
+                            limit: 50,
+                            expected: None,
+                        },
+                    ),
+                )?
+                .result)
+            }
+        })
+        .await
+        .unwrap();
+    let full_search = storage
+        .transact({
+            let secret = admin.credential().0.to_vec();
+            move |ctx| {
+                Ok(zedone_core::search::search(
+                    ctx,
+                    &Credential(&secret),
+                    &FixedClock,
+                    &req(
+                        312,
+                        zedone_core::search::SearchCards {
+                            query: "r:literal".into(),
+                            scope: zedone_core::search::SearchScope::space(hex(1)),
+                        },
+                    ),
+                )?
+                .result)
+            }
+        })
+        .await
+        .unwrap();
+
+    storage.shutdown().await.unwrap();
+    let slim_storage = Storage::open(&path).await.unwrap();
+    slim_storage.set_slim_threshold(0).await.unwrap();
+
+    let slim_space = slim_storage
+        .transact({
+            let secret = admin.credential().0.to_vec();
+            move |ctx| {
+                Ok(core_spaces::read(
+                    ctx,
+                    &Credential(&secret),
+                    &FixedClock,
+                    &req(320, ReadSpace { space: hex(1) }),
+                )?
+                .result)
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(slim_space, full_space);
+
+    let slim_history = slim_storage
+        .transact({
+            let secret = admin.credential().0.to_vec();
+            move |ctx| {
+                Ok(core_cards::history(
+                    ctx,
+                    &Credential(&secret),
+                    &FixedClock,
+                    &req(
+                        321,
+                        ReadCardHistory {
+                            space: hex(1),
+                            card: hex(301),
+                            after: None,
+                            limit: 50,
+                            expected: None,
+                        },
+                    ),
+                )?
+                .result)
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(slim_history, full_history);
+
+    let slim_search = slim_storage
+        .transact({
+            let secret = admin.credential().0.to_vec();
+            move |ctx| {
+                Ok(zedone_core::search::search(
+                    ctx,
+                    &Credential(&secret),
+                    &FixedClock,
+                    &req(
+                        322,
+                        zedone_core::search::SearchCards {
+                            query: "r:literal".into(),
+                            scope: zedone_core::search::SearchScope::space(hex(1)),
+                        },
+                    ),
+                )?
+                .result)
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(slim_search, full_search);
+
+    let after_edit = slim_storage
+        .transact({
+            let secret = admin.credential().0.to_vec();
+            move |ctx| {
+                let current = ctx.card_snapshot(&hex(1), &hex(301))?;
+                let updated = core_cards::edit(
+                    ctx,
+                    &Credential(&secret),
+                    &FixedClock,
+                    &req(
+                        323,
+                        EditCard {
+                            space: hex(1),
+                            card: hex(301),
+                            title: "Long card v3".into(),
+                            description: "Третья версия из slim-кэша".into(),
+                            expected: current.version,
+                        },
+                    ),
+                )?
+                .result;
+                let hist = core_cards::history(
+                    ctx,
+                    &Credential(&secret),
+                    &FixedClock,
+                    &req(
+                        324,
+                        ReadCardHistory {
+                            space: hex(1),
+                            card: hex(301),
+                            after: None,
+                            limit: 50,
+                            expected: None,
+                        },
+                    ),
+                )?
+                .result;
+                assert_eq!(hist.versions.len(), 3);
+                assert_eq!(hist.versions[0].description, long_desc);
+                assert_eq!(hist.versions[1].description, long_desc_2);
+                assert_eq!(hist.versions[2].description, "Третья версия из slim-кэша");
+                Ok(updated)
+            }
+        })
+        .await
+        .unwrap();
+
+    slim_storage.shutdown().await.unwrap();
+    let reopened = Storage::open(&path).await.unwrap();
+    let verified = reopened
+        .transact({
+            let secret = admin.credential().0.to_vec();
+            move |ctx| {
+                Ok(core_cards::read(
+                    ctx,
+                    &Credential(&secret),
+                    &FixedClock,
+                    &req(
+                        330,
+                        ReadCard {
+                            space: hex(1),
+                            card: hex(301),
+                        },
+                    ),
+                )?
+                .result)
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(verified, after_edit);
+    reopened.shutdown().await.unwrap();
+}

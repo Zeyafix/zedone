@@ -190,6 +190,51 @@ pub fn read(path: &Path, limit: usize) -> StorageResult<Vec<u8>> {
     Ok(bytes)
 }
 
+pub(crate) fn read_hex_with_digest(path: &Path, limit: usize) -> StorageResult<(String, [u8; 32])> {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    if path.to_str().is_some_and(|text| text.starts_with("saf-")) {
+        let mut hex = crate::snapshot::HexWriter::with_byte_capacity(0);
+        let mut total = 0usize;
+        loop {
+            let part = chunk(path, total as u64)?;
+            if part.len() > limit - total {
+                return Err(StorageError::InvalidDatabase);
+            }
+            hasher.update(&part);
+            io(hex.write_all(&part))?;
+            total += part.len();
+            if part.len() < 65536 {
+                return Ok((hex.into_string(), hasher.finalize().into()));
+            }
+        }
+    }
+    let meta = io(fs::symlink_metadata(path))?;
+    if !meta.file_type().is_file() {
+        return Err(StorageError::InvalidDatabase);
+    }
+    if meta.len() > limit as u64 {
+        return Err(StorageError::InvalidDatabase);
+    }
+    let mut hex = crate::snapshot::HexWriter::with_byte_capacity(meta.len() as usize);
+    let mut file = io(fs::File::open(path))?;
+    let mut buf = [0u8; 65536];
+    let mut total = 0usize;
+    loop {
+        let n = io(file.read(&mut buf))?;
+        if n == 0 {
+            break;
+        }
+        if n > limit - total {
+            return Err(StorageError::InvalidDatabase);
+        }
+        hasher.update(&buf[..n]);
+        io(hex.write_all(&buf[..n]))?;
+        total += n;
+    }
+    Ok((hex.into_string(), hasher.finalize().into()))
+}
+
 pub fn mkdir(path: &Path) -> StorageResult<()> {
     if let Some(r) = external(path, "mkdir", None, 0) {
         return r.map(|_| ());

@@ -50,17 +50,14 @@ pub(super) fn read_or_rebuild(
 
 fn document_fingerprint(connection: &Connection, space: &str) -> StorageResult<[u8; 32]> {
     let mut hash = Sha256::new();
-    let mut query =
-        connection.prepare("SELECT hash, bytes FROM changes WHERE space = ?1 ORDER BY hash")?;
+    hash.update(b"zedone.space-list.fingerprint.v2");
+    let mut query = connection
+        .prepare("SELECT hash, length(bytes) FROM changes WHERE space = ?1 ORDER BY hash")?;
     let mut rows = query.query([space])?;
     while let Some(row) = rows.next()? {
-        let change = row
-            .get_ref(1)?
-            .as_blob()
-            .map_err(|_| StorageError::InvalidDatabase)?;
         hash.update(row.get::<_, [u8; 32]>(0)?);
-        hash.update((change.len() as u64).to_le_bytes());
-        hash.update(change);
+        let len: i64 = row.get(1)?;
+        hash.update(len.to_le_bytes());
     }
     Ok(hash.finalize().into())
 }

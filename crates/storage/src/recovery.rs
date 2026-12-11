@@ -7,7 +7,6 @@ use crate::{
 };
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use zedone_core::{
     command::CommandResult,
@@ -97,25 +96,39 @@ fn witness(connection: &rusqlite::Connection, space: &str) -> StorageResult<Opti
     })
     .transpose()
 }
-fn read_reference(
-    connection: &rusqlite::Connection,
-    reference: &Reference,
-) -> StorageResult<Vec<u8>> {
+fn verify_reference(connection: &rusqlite::Connection, reference: &Reference) -> StorageResult<()> {
     checked(reference, &reference.space)?;
     let directory = folder(connection)?.join(&reference.name);
     bio::directory(&directory)?;
-    let bytes = bio::read(&directory.join(ARCHIVE), reference.bytes)?;
-    if bytes.len() != reference.bytes || Sha256::digest(&bytes).as_slice() != reference.digest {
-        return Err(StorageError::InvalidDatabase);
-    }
-    let snapshot =
-        SpaceSnapshot::decode(&bytes, LIMITS).map_err(|_| StorageError::InvalidDatabase)?;
-    if snapshot.metadata().space != reference.space
-        || snapshot.metadata().created_at_unix_ms != reference.date
-    {
-        return Err(StorageError::InvalidDatabase);
-    }
-    Ok(bytes)
+    let mut reader = bio::open_reader(&directory.join(ARCHIVE), reference.bytes)?;
+    crate::snapshot::verify_header_and_digest(
+        &mut reader,
+        reference.bytes as u64,
+        &reference.digest,
+        &reference.space,
+        reference.date,
+        LIMITS,
+    )
+    .map_err(|_| StorageError::InvalidDatabase)?;
+    Ok(())
+}
+fn read_reference_hex(
+    connection: &rusqlite::Connection,
+    reference: &Reference,
+) -> StorageResult<String> {
+    checked(reference, &reference.space)?;
+    let directory = folder(connection)?.join(&reference.name);
+    bio::directory(&directory)?;
+    let mut reader = bio::open_reader(&directory.join(ARCHIVE), reference.bytes)?;
+    crate::snapshot::read_verified_hex(
+        &mut reader,
+        reference.bytes as u64,
+        &reference.digest,
+        &reference.space,
+        reference.date,
+        LIMITS,
+    )
+    .map_err(|_| StorageError::InvalidDatabase)
 }
 fn save_witness(
     connection: &rusqlite::Connection,
@@ -130,7 +143,7 @@ fn cleanup(connection: &rusqlite::Connection, space: &str) -> StorageResult<()> 
     if let Some(mut value) = witness(connection, space)?
         && let Some(previous) = value.previous.as_ref()
     {
-        read_reference(connection, &value.current)?;
+        verify_reference(connection, &value.current)?;
         let path = folder(connection)?.join(&previous.name);
         if bio::exists(&path)? {
             let entries = bio::list(&path)?;
@@ -166,7 +179,7 @@ impl RecoveryStore for WriteContext<'_> {
         let result = (|| {
             self.flush_document(space)?;
             let (graph, index) = self.read().space(space)?;
-            crate::spaces::snapshot_indexed(graph, index, space, true)?;
+            crate::spaces::snapshot_summary_indexed(graph, index, space, true)?;
             let mut hashes: Vec<Vec<u8>> = self
                 .connection()
                 .prepare("SELECT hash FROM changes WHERE space = ?1 ORDER BY hash")?
@@ -205,26 +218,26 @@ impl RecoveryStore for WriteContext<'_> {
         date: u64,
     ) -> CommandResult<RestoredSnapshot> {
         let result = (|| {
-            if request.archive.is_empty()
-                || request.archive.len() > MAX_ARCHIVE_BYTES * 2
-                || !request.archive.len().is_multiple_of(2)
-                || !request
-                    .archive
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            {
-                return Err(invalid());
-            }
-            let bytes = (0..request.archive.len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(&request.archive[i..i + 2], 16).map_err(|_| invalid()))
-                .collect::<StorageResult<Vec<_>>>()?;
-            let snapshot = SpaceSnapshot::decode(&bytes, LIMITS).map_err(|_| invalid())?;
+            let (snapshot, _) =
+                SpaceSnapshot::decode_hex_changes_with_digest(&request.archive, LIMITS)
+                    .map_err(|_| invalid())?;
             if snapshot.metadata().space != request.space {
                 return Err(invalid());
             }
             self.flush_document(&request.space)?;
-            let changes = graph::plan(self.read().document(&request.space)?, &snapshot)?;
+            self.read().evict_space(&request.space);
+            let pending_count: i64 = self.connection().query_row(
+                "SELECT count(*) FROM card_editing WHERE space = ?1 AND pending_id IS NOT NULL",
+                [&request.space],
+                |r| r.get(0),
+            )?;
+            let (changes, prevalidated_export) = graph::plan_existing(
+                self.connection(),
+                &request.space,
+                &snapshot,
+                pending_count == 0,
+            )?;
+            drop(snapshot);
             cleanup(self.connection(), &request.space)?;
             let previous = witness(self.connection(), &request.space)?.map(|w| w.current);
             let folder = folder(self.connection())?;
@@ -235,28 +248,55 @@ impl RecoveryStore for WriteContext<'_> {
             {
                 bio::mkdir(&folder)?;
             }
-            let snapshot = crate::snapshot::export::capture_export(
-                self.connection(),
-                request.space.clone(),
-                date,
-                LIMITS,
-            )?;
-            let bytes = snapshot
-                .encode(LIMITS)
-                .map_err(|_| StorageError::Unavailable)?;
             let name = format!("zedone-restore-candidate-{}", bio::random_id()?);
             let path = folder.join(&name);
             bio::mkdir(&path)?;
-            bio::write(&path.join(ARCHIVE), &bytes, true)?;
+            let connection = self.connection();
+            let space_name = request.space.clone();
+            let (bytes_len, digest) = bio::write_stream(&path.join(ARCHIVE), true, |writer| {
+                if prevalidated_export {
+                    crate::snapshot::export::export_prevalidated_stream(
+                        connection,
+                        space_name.clone(),
+                        date,
+                        LIMITS,
+                        writer,
+                    )
+                } else {
+                    crate::snapshot::export::export_to_writer(
+                        connection,
+                        space_name.clone(),
+                        date,
+                        LIMITS,
+                        writer,
+                    )
+                }
+            })?;
             let reference = Reference {
                 name,
                 space: request.space.clone(),
                 date,
-                bytes: bytes.len(),
-                digest: Sha256::digest(&bytes).into(),
+                bytes: bytes_len,
+                digest,
             };
-            read_reference(self.connection(), &reference)?;
-            self.apply_changes(&request.space, changes)?;
+            verify_reference(self.connection(), &reference)?;
+            let mut inserted_bumps = 0i64;
+            {
+                let mut insert = self.connection().prepare(
+                    "INSERT INTO changes(space, hash, bytes) VALUES (?1, ?2, ?3) ON CONFLICT(space, hash) DO NOTHING",
+                )?;
+                for change in &changes {
+                    let count = insert.execute((
+                        &request.space,
+                        change.hash().as_ref(),
+                        change.raw_bytes(),
+                    ))?;
+                    inserted_bumps = inserted_bumps
+                        .checked_add(count as i64)
+                        .ok_or(StorageError::Unavailable)?;
+                }
+            }
+            self.record_direct_space_write(&request.space, inserted_bumps)?;
             self.connection().execute(
                 "DELETE FROM card_editing WHERE space = ?1",
                 [&request.space],
@@ -271,7 +311,6 @@ impl RecoveryStore for WriteContext<'_> {
                     previous,
                 },
             )?;
-            read_reference(self.connection(), &reference)?;
             Ok(RestoredSnapshot {
                 space: request.space.clone(),
                 safety: reference.name,
@@ -290,9 +329,8 @@ impl RecoveryStore for WriteContext<'_> {
                 }
                 .into());
             }
-            let bytes = read_reference(self.connection(), &saved.current)?;
             Ok(SpaceArchive {
-                archive: bytes.iter().map(|b| format!("{b:02x}")).collect(),
+                archive: read_reference_hex(self.connection(), &saved.current)?,
             })
         })();
         Ok(self.checked(result)?)

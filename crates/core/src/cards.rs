@@ -224,6 +224,24 @@ pub trait CardStore: ColumnStore {
     fn card_snapshot(&mut self, space: &str, card: &str) -> CommandResult<CardSnapshot>;
     fn card_in_container_group(&mut self, card: &CardSnapshot) -> CommandResult<bool>;
     fn cards(&mut self, space: &str) -> CommandResult<Vec<CardSnapshot>>;
+    fn search_cards_in_space(
+        &mut self,
+        space: &str,
+        needle: &str,
+    ) -> CommandResult<Vec<CardSnapshot>> {
+        Ok(self
+            .cards(space)?
+            .into_iter()
+            .filter(|card| {
+                needle.is_empty()
+                    || card
+                        .titles
+                        .iter()
+                        .chain(&card.descriptions)
+                        .any(|value| crate::text::contains_comparison_key(value, needle))
+            })
+            .collect())
+    }
     fn card_history(&mut self, space: &str, card: &str) -> CommandResult<CardHistory>;
     fn card_histories(&mut self, space: &str, cards: &[String]) -> CommandResult<Vec<CardHistory>>;
     fn edit_card(
@@ -234,6 +252,24 @@ pub trait CardStore: ColumnStore {
     ) -> CommandResult<()>;
     fn set_card_lifecycle(&mut self, space: &str, card: &str, lifecycle: &str)
     -> CommandResult<()>;
+    fn apply_lifecycles(
+        &mut self,
+        space: &str,
+        cards: &[(&str, &str)],
+        columns: &[(&str, &str)],
+        space_lifecycle: Option<&str>,
+    ) -> CommandResult<()> {
+        for (card, lifecycle) in cards {
+            self.set_card_lifecycle(space, card, lifecycle)?;
+        }
+        for (column, lifecycle) in columns {
+            self.set_column_lifecycle(space, column, lifecycle)?;
+        }
+        if let Some(lifecycle) = space_lifecycle {
+            self.set_space_lifecycle(space, lifecycle)?;
+        }
+        Ok(())
+    }
     fn set_card_completed(&mut self, space: &str, card: &str, completed: bool)
     -> CommandResult<()>;
 }
@@ -495,12 +531,7 @@ fn change<C: Command<Output = CardSnapshot>>(
                         return Err(error(ErrorCode::Conflict));
                     }
                     if column != before.columns[0] {
-                        let last = tx
-                            .cards(space)?
-                            .into_iter()
-                            .filter(|c| c.columns.iter().any(|id| id == column))
-                            .flat_map(|c| c.positions.into_iter().map(move |r| r.key(&c.card)))
-                            .max();
+                        let last = tx.column_last_card_rank(space, column)?;
                         let rank = crate::ordering::Rank::between(last.as_deref(), None, card)?;
                         tx.place_card(
                             space,

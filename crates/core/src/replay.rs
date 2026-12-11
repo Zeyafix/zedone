@@ -51,6 +51,7 @@ pub struct RecordedCommand {
 pub trait ReplayTransaction: AccessTransaction {
     fn recorded(&mut self, key: &[u8]) -> CommandResult<Option<RecordedCommand>>;
     fn record(&mut self, key: &[u8], command: &RecordedCommand) -> CommandResult<()>;
+    fn digest_bytes(&self, bytes: &[u8]) -> [u8; 32];
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -66,6 +67,98 @@ fn error(code: ErrorCode) -> CommandError {
 pub fn canonical_json(value: &impl Serialize) -> CommandResult<Vec<u8>> {
     let value = serde_json::to_value(value).map_err(|_| error(ErrorCode::InvalidRequest))?;
     serde_json::to_vec(&value).map_err(|_| error(ErrorCode::InvalidRequest))
+}
+
+pub fn hex_digest(digest: [u8; 32]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push(DIGITS[(byte >> 4) as usize] as char);
+        out.push(DIGITS[(byte & 15) as usize] as char);
+    }
+    out
+}
+
+pub fn execute_with_fingerprint<C, T, F>(
+    transaction: &mut T,
+    credential: &Credential<'_>,
+    clock: &impl Clock,
+    required: &[RequiredAccess<'_>],
+    id: CommandId,
+    target: (&C, &F),
+    operation: impl FnOnce(&mut T) -> CommandResult<C::Output>,
+) -> CommandResult<Execution<C::Output>>
+where
+    C: Command,
+    C::Output: DeserializeOwned,
+    T: ReplayTransaction,
+    F: Serialize,
+{
+    execute_as_with_fingerprint(
+        transaction,
+        credential,
+        clock,
+        required,
+        id,
+        target,
+        |tx, _| operation(tx),
+    )
+}
+
+pub fn execute_as_with_fingerprint<C, T, F>(
+    transaction: &mut T,
+    credential: &Credential<'_>,
+    clock: &impl Clock,
+    required: &[RequiredAccess<'_>],
+    id: CommandId,
+    target: (&C, &F),
+    operation: impl FnOnce(&mut T, &str) -> CommandResult<C::Output>,
+) -> CommandResult<Execution<C::Output>>
+where
+    C: Command,
+    C::Output: DeserializeOwned,
+    T: ReplayTransaction,
+    F: Serialize,
+{
+    let (command, fingerprint) = target;
+    if id == [0; 16] || C::NAME.is_empty() {
+        return Err(error(ErrorCode::InvalidRequest));
+    }
+    let compact = canonical_json(&(2, C::NAME, fingerprint))?;
+    with_authorized(transaction, credential, required, clock, |tx, subject| {
+        let key = canonical_json(&("zedone.command.v1", subject, id))?;
+        if let Some(recorded) = tx.recorded(&key)? {
+            let matched = if recorded.request == compact {
+                true
+            } else if recorded.request.starts_with(b"[1,") {
+                canonical_json(&(1, C::NAME, command))? == recorded.request
+            } else {
+                false
+            };
+            if !matched {
+                return Err(error(ErrorCode::CommandMismatch));
+            }
+            let result = serde_json::from_slice(&recorded.result)
+                .map_err(|_| error(ErrorCode::Unavailable))?;
+            return Ok(Execution {
+                result,
+                replayed: true,
+            });
+        }
+        let result = operation(tx, subject)?;
+        let bytes = serde_json::to_vec(&result).map_err(|_| error(ErrorCode::Unavailable))?;
+        tx.record(
+            &key,
+            &RecordedCommand {
+                request: compact,
+                result: bytes,
+            },
+        )?;
+        Ok(Execution {
+            result,
+            replayed: false,
+        })
+    })
 }
 
 pub fn execute<C, T>(

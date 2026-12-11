@@ -391,6 +391,11 @@ impl ReplayTransaction for WriteContext<'_> {
     fn record(&mut self, key: &[u8], command: &RecordedCommand) -> CommandResult<()> {
         Ok(WriteContext::record(self, key, command)?)
     }
+
+    fn digest_bytes(&self, bytes: &[u8]) -> [u8; 32] {
+        use sha2::Digest;
+        sha2::Sha256::digest(bytes).into()
+    }
 }
 
 impl zedone_core::access_commands::AccessStore for WriteContext<'_> {

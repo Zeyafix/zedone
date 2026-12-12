@@ -41,7 +41,7 @@ jobs:
       matrix:
         suite: [product-native, product-arm64, shell, shell-arm64, pairing-standard, pairing-tags, pairing-positions-agent]
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ (matrix.suite == 'product-native' || matrix.suite == 'shell') && 15 || 12 }}
+    timeout-minutes: 15
     defaults:
       run:
         shell: bash

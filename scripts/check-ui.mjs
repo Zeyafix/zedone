@@ -40,10 +40,7 @@ if (mode === "--conflicts") {
 }
 if (mode !== "--conflicts") run([process.execPath, "scripts/check-desktop-lifecycle.mjs"]);
 run([process.execPath, "scripts/check-ui-browser.mjs", mode || "--main"]);
-if (mode !== "--conflicts") {
-  run(["cargo", `+${versions.rust}`, "build", "--manifest-path", "ui/src-tauri/Cargo.toml", "--example", "shell-fixture", "--release", "--locked", "--offline"]);
-  run([process.execPath, "scripts/check-ui-large-import.mjs"]);
-}
+if (mode !== "--conflicts") run([process.execPath, "scripts/check-ui-large-import.mjs"]);
 if (mode !== "--conflicts") run([process.execPath, "scripts/check-ui-maintenance.mjs"]);
 if (mode !== "--conflicts") run([process.execPath, "scripts/check-ui-installation-cleanup.mjs"]);
 if (!mode) run([process.execPath, "scripts/check-ui-browser.mjs", "--conflicts"]);

@@ -63,10 +63,7 @@ const suites = ["product-native", "product-arm64", "shell", "shell-arm64", "pair
 const pairedSuites = ["pairing-standard", "pairing-tags", "pairing-positions-agent"];
 assert.deepEqual(jobs.strategy.matrix.suite, suites);
 assert.equal(jobs.strategy["fail-fast"], false);
-for (const suite of suites) {
-  const budget = runInNewContext(jobs["timeout-minutes"].replace(/^\$\{\{\s*|\s*\}\}$/g, ""), { matrix: { suite } });
-  assert.equal(budget, ["product-native", "shell"].includes(suite) ? 15 : 12);
-}
+assert.equal(jobs["timeout-minutes"], 15);
 const enabled = (step, suite) => runInNewContext(step.if || "true", { matrix: { suite }, startsWith: (value, prefix) => value.startsWith(prefix) });
 const arm64ShellBuilds = jobs.steps.filter(step => step.run?.includes("bun scripts/build-ui-android.mjs aarch64"));
 assert.equal(arm64ShellBuilds.length, 1, "aarch64 must be built exactly once");

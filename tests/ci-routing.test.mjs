@@ -126,8 +126,8 @@ test("all workflows route both branches without event path filters and retain st
       expect(matrix.needs).toBe("routing");
       expect(matrix.if).toBe("needs.routing.outputs.required == 'true'");
       if (file !== "windows-environment") {
-        const [extended, cold, normal] = file === "android-environment" ? [["product-native", "shell"], 15, 12]
-          : matrices[index] === "linux-checks" ? [[], 10, 10] : [["shell"], 15, 12];
+        const [extended, cold, normal] = file === "android-environment" ? [[], 15, 15]
+          : matrices[index] === "linux-checks" ? [[], 10, 10] : [["shell", "product"], 15, 12];
         for (const suite of matrix.strategy.matrix.suite) {
           const raw = matrix["timeout-minutes"];
           const budget = typeof raw === "number" ? raw : runInNewContext(raw.replace(/^\$\{\{\s*|\s*\}\}$/g, ""), { matrix: { suite } });
@@ -195,7 +195,7 @@ test("main CI executes the current intention and large archive suites after buil
       expect(runs(script) >= 0).toBe(mode === "--main");
     }
     if (mode === "--main") {
-      const fixture = calls.findIndex(args => args[0] === "cargo" && args.includes("build") && args.includes("shell-fixture") && args.includes("--release"));
+      const fixture = calls.findIndex(args => args[0] === "cargo" && args.includes("build") && args.includes("shell-fixture"));
       expect(fixture).toBeGreaterThanOrEqual(0);
       expect(fixture).toBeLessThan(runs("scripts/check-ui-large-import.mjs"));
     }

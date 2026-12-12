@@ -90,7 +90,7 @@ jobs:
       matrix:
         suite: [shell, product, product-build, shell-conflicts]
     runs-on: windows-2025
-    timeout-minutes: ${{ matrix.suite == 'shell' && 15 || 12 }}
+    timeout-minutes: ${{ (matrix.suite == 'shell' || matrix.suite == 'product') && 15 || 12 }}
     defaults:
       run:
         shell: pwsh

@@ -65,7 +65,29 @@ next: "Опубликовать ветку или открыть PR по реш�
 
 ## Ограничения, сохранность состояния и проверка требований AGENTS.md
 
-- Прогнозное wall-time в GitHub Actions на прогретых кэшах `zedone-rust-v2` — ~6.5–8.5 минут; фактическое время `< 10` минут подтверждается только после реального прогона в GitHub Actions (первый прогон прогреет новые Android/host кэши).
+- Первый (холодный) прогон PR #187 на `7f98bd6` (без кэшей `zedone-rust-v2` и с
+  пересборкой SDK-кэша после изменения `android-environment.yml`) дал 18/23
+  успешных проверок: полностью прошли `check (ubuntu-24.04)` (~8м),
+  `environment (windows-2025)` (~3м), `android (product-native)`,
+  `android (product-arm64)`, `android (shell)`, `android (shell-arm64)`,
+  `android (pairing-standard)` (11м 18с), `windows-checks (shell)` (14м 02с,
+  из них 6м 08с — холодная `--release`-сборка `shell-fixture`),
+  `windows-checks (product-build)` и `windows-checks (shell-conflicts)`.
+  Выявлены две причины сбоя и одна крупная точка экономии:
+  1. `windows-checks (product)` упал на одном тесте из 478
+     (`sync_control::tests::two_workers_cannot_overwrite_the_same_read_intention`:
+     `Unavailable` вместо `StaleState` из-за `busy_timeout(1s)` под дисковой
+     нагрузкой Windows CI); `busy_timeout` в `startup.rs`/`schema.rs` согласован
+     с `daily_backup.rs` (`5s`).
+  2. `android (pairing-positions-agent)` прошёл все тесты и cleanup за 11м 54с,
+     но был отменён на post-cleanup по 12-минутному таймауту; `pairing-tags`
+     также исчерпал 12m на холодной сборке. Защитный потолок возвращён к 15m
+     для Android и Windows `product`/`shell`.
+  3. `scripts/check-ui-large-import.mjs` переведён на уже собранный
+     `debug/examples/shell-fixture` (локально **31.97 с** при `opt-level = 2`
+     у `automerge`/`miniz_oxide`), убирая 6м 08с Windows / 3м 13с Linux
+     повторной `--release`-сборки в `shell`.
+- Прогнозное wall-time в GitHub Actions на прогретых кэшах `zedone-rust-v2` — ~5–7.5 минут; фактическое время `< 10` минут подтверждается удалённым прогоном CI (на первом прогоне на `nightly` прогреются новые кэши).
 - Незакоммиченные документы предыдущей ветки `test/p09-01-nightly-88` (`EV-226`) сохранены в локальном `stash@{0}` и не затрагивались; статусы `P09.01`, `BUG-039..042`, `GAP`, `DEC` в `docs/agent/plan-journal.md` не изменены.
 - **Обратимость**: изменения CI/скриптов обратимы обычным `git revert`; все обратные действия в продукте (восстановление/корзина/удаление/отзыв/отвязка) сохранены в тестах.
 - **Человек и агент**: API продукта и CLI/скрипты проверок остаются едиными для человека и агента; все старые локальные флаги (`--tags`, `--fields`, `--standard`, `ui:check`, `check-product.mjs`) сохранили обратную совместимость.

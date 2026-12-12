@@ -150,7 +150,7 @@ pub(crate) fn initialize(
     registry: Registry,
     checkpoint: impl Fn(publication::Point) -> StorageResult<()>,
 ) -> StorageResult<()> {
-    connection.busy_timeout(Duration::from_secs(1))?;
+    connection.busy_timeout(Duration::from_secs(5))?;
     connection.pragma_update(None, "foreign_keys", true)?;
     if schema::empty(connection)? {
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;

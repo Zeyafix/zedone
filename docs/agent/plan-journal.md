@@ -20,8 +20,10 @@ open_decisions: [DEC-001, DEC-002, DEC-003, DEC-004, DEC-005, DEC-006, DEC-007, 
 blocking_current_stage: [BUG-039, BUG-040, BUG-041, BUG-042]
 blocking_current_step: [BUG-039, BUG-040, BUG-041, BUG-042]
 visual_exploration: "Графит, Шов и Минерал интегрированы PR #48 как примеры; в P05.01 применены как ориентиры структуры с утверждёнными цветами. Windows/Android UI проверен локально; EV-064/LOG-308."
-last_event: LOG-1288
+last_event: LOG-1289
 ```
+
+LOG-1289. По результатам первого (холодного) прогона [PR #187](https://github.com/Zeyafix/zedone/pull/187) на `7f98bd6` (18/23 pass: `check (ubuntu-24.04)` ~8м, `environment (windows-2025)` ~3м, 5/7 Android и 3/4 Windows) внесены три точечных исправления в `ci/optimize-tests-and-ci`: SQLite `busy_timeout` в `startup.rs`/`schema.rs` согласован с `daily_backup.rs` (`5s` вместо `1s`, устраняя `Unavailable` в `two_workers_cannot_overwrite_the_same_read_intention` под нагрузкой Windows CI), `check-ui-large-import.mjs` переведён на уже собранный `debug/examples/shell-fixture` (локально 31.97 с, снимая 6м 08с Windows / 3м 13с Linux повторной `--release`-сборки), защитный потолок `timeout-minutes` возвращён к `15` для Android и Windows `product`/`shell`. Статусы P09.01 и BUG-039..042 не менялись. [EV-227](verification/EV-227-ci-test-optimization.md)
 
 LOG-1288. По поручению разработчика в отдельной ветке `ci/optimize-tests-and-ci` от `nightly` (`771343c`) выполнена оптимизация тестов, кэшей и матрицы CI (CI.20): матрица сокращена с 39 до 23 outcomes и с 31 до 16 worker jobs (4 Linux без `max-parallel: 2`, 4 Windows, 7 Android, 1 Windows environment) с сохранением всех 4 обязательных gates и проверок качества; сняты устаревшие P01/P02 prototype CI jobs (активные guards перенесены в `check-product.mjs --host-tests`), 12 Android `pairing-*` консолидированы в 3 подготовленных suite, введены однописательские кэши `zedone-rust-v2`, ускорены release/unsafe/comment/Android-сборки и распараллелены Rust/Playwright-тесты. Все локальные проверки и тесты прошли; фактическое wall-time `< 10` минут в GitHub Actions подтверждается удалённым прогоном после публикации ветки. Статусы P09.01 и BUG-039..042 не менялись; незакоммиченные документы `test/p09-01-nightly-88` сохранены в локальном `stash@{0}`. [EV-227](verification/EV-227-ci-test-optimization.md)
 

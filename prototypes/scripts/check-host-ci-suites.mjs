@@ -219,7 +219,7 @@ for (const [os, runner] of [["linux", "ubuntu-24.04"], ["windows", "windows-2025
   for (const suite of job.strategy.matrix.suite) {
     const raw = job["timeout-minutes"];
     const actual = typeof raw === "number" ? raw : runInNewContext(raw.replace(/^\$\{\{\s*|\s*\}\}$/g, ""), { matrix: { suite } });
-    assert.equal(actual, os === "linux" ? 10 : suite === "shell" ? 15 : 12);
+    assert.equal(actual, os === "linux" ? 10 : ["shell", "product"].includes(suite) ? 15 : 12);
   }
   assert.equal(job.defaults.run.shell, "pwsh");
   assert.equal(job.steps.find(step => step.uses === "./.github/actions/prepare-host-check").with.suite, "${{ matrix.suite }}");

@@ -67,8 +67,15 @@ strict aggregates, SHA-pinning, `contents: read`, `--locked --offline` и зап
     --workspace --bins --tests --all-features --keep-going` по имени цели и
     каноническому пути файла;
   - `scripts/check-ui.mjs` в `--conflicts` собирает только `--example shell-fixture`,
-    а в `--main` собирает `zedone` через `ui/src-tauri/Cargo.toml` для переиспользования
-    скомпилированных крейтов;
+    в `--main` собирает `zedone` через `ui/src-tauri/Cargo.toml` для переиспользования
+    скомпилированных крейтов и запускает `check-ui-large-import.mjs` на уже
+    собранном `debug/examples/shell-fixture` (с `opt-level = 2` у `automerge` и
+    `miniz_oxide`, без повторной `--release`-пересборки `shell-fixture`);
+  - в `crates/storage` `busy_timeout` для основных и preflight-соединений SQLite
+    согласован с `daily_backup` (`5s` вместо `1s`) для устойчивости при дисковой
+    нагрузке; защитные потолки `timeout-minutes` для холодных прогонов сохранены
+    (15m для Android и Windows `product`/`shell`, 12m для Windows `product-build`/
+    `shell-conflicts`, 10m для Linux);
   - `[profile.dev.package.automerge]` и `[profile.dev.package.miniz_oxide]`
     получили `opt-level = 2` (крейты workspace остаются в полном debug);
     из `crates/storage/src/snapshot/tests.rs` убраны неиспользуемые вызовы

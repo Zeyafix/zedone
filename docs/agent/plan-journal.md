@@ -20,8 +20,10 @@ open_decisions: [DEC-001, DEC-002, DEC-003, DEC-004, DEC-005, DEC-006, DEC-007, 
 blocking_current_stage: [BUG-039, BUG-040, BUG-041, BUG-042]
 blocking_current_step: [BUG-039, BUG-040, BUG-041, BUG-042]
 visual_exploration: "Графит, Шов и Минерал интегрированы PR #48 как примеры; в P05.01 применены как ориентиры структуры с утверждёнными цветами. Windows/Android UI проверен локально; EV-064/LOG-308."
-last_event: LOG-1286
+last_event: LOG-1287
 ```
+
+LOG-1287. В [PR #186](https://github.com/Zeyafix/zedone/pull/186) на `cbe30ab` [windows-checks (prototype-native)](https://github.com/Zeyafix/zedone/actions/runs/49005943091/job/150733512582) остановился из-за отсутствия `unzip` в Git Bash. На Windows тест распаковывает архив через Python и проверяет аргументы команды и содержимое файла. Установка SDK в Linux не менялась. Локально на Windows в `prototypes` прошёл `bun run check --host-native` (175 тестов Rust, пять сценариев установки platform-tools). Дождаться CI на исправленной ревизии и после интеграции повторить BUG-039/040/041/042 на подписанном Nightly. P09.01 остаётся заблокирован.
 
 LOG-1286. Начата интеграция FIX.43 (`c41588d`), FIX.44 (`4294398`) и FIX.40 (`383278d`) из `fix/p09-export-sync` в `nightly` от `c843d83`. Сверены хеши восьми файлов Rust с локальными проверками [EV-224](verification/EV-224-p09-export-sync.md) и [EV-225](verification/EV-225-k5-resume.md). После PR и успешного CI на итоговом SHA собрать Nightly и повторить BUG-039/040/041/042. P09.01 остаётся заблокирован.
 

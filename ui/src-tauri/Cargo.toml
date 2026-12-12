@@ -44,3 +44,9 @@ tower = { version = "=0.5.3", features = ["util"] }
 android-shell = ["dep:tauri-build"]
 custom-protocol = ["tauri/custom-protocol"]
 pairing-acceptance = []
+
+[profile.dev.package.automerge]
+opt-level = 2
+
+[profile.dev.package.miniz_oxide]
+opt-level = 2

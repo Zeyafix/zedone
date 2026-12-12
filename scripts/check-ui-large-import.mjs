@@ -107,6 +107,6 @@ export async function checkLargeImport(browser, executable) {
 
 if (import.meta.main) {
   const browser = await chromium.launch({ headless: true });
-  try { await checkLargeImport(browser, resolve(process.env.CARGO_TARGET_DIR || "target", `release/examples/shell-fixture${process.platform === "win32" ? ".exe" : ""}`)); }
+  try { await checkLargeImport(browser, resolve(process.env.CARGO_TARGET_DIR || "target", `debug/examples/shell-fixture${process.platform === "win32" ? ".exe" : ""}`)); }
   finally { await browser.close(); }
 }

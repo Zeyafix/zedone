@@ -10,7 +10,7 @@ const root = resolve(import.meta.dir, "..");
 const versions = await Bun.file(resolve(root, "scripts/environment-versions.json")).json();
 assert.equal(Bun.version, versions.bun, "Use pinned Bun");
 const mode = Bun.argv[2];
-assert.ok(Bun.argv.length <= 3 && [undefined, "--write-openapi", "--check-openapi", "--write-types", "--check-types", "--host-tests", "--host-build", "--android", "--android-native", "--android-runtime", "--android-x86_64", "--android-arm64"].includes(mode));
+assert.ok(Bun.argv.length <= 3 && [undefined, "--write-openapi", "--check-openapi", "--write-types", "--check-types", "--host-tests", "--host-build", "--android", "--android-native", "--android-prepare", "--android-runtime", "--android-x86_64", "--android-arm64", "--android-abi"].includes(mode));
 const env = { ...process.env, CARGO_TARGET_DIR: resolve(root, "target") };
 const suffix = process.platform === "win32" ? ".exe" : "";
 
@@ -81,22 +81,47 @@ async function checkUnsafe(targetArgs = [], extraEnv = {}) {
     } finally { await rm(probe, { force: true }); }
     run(commentCheck, { cwd: temporary, extraEnv });
     console.log(`New source comment rejected; Cargo recovered after removal ${targetArgs.join(" ")}`);
+    const singleTargets = [];
+    const batchTargets = [];
     for (const pkg of packages) {
       for (const target of pkg.targets) {
-        const file = resolve(temporary, relative(root, target.src_path));
-        const original = await Bun.file(file).text();
         assert.ok(target.kind.some(kind => ["lib", "bin", "test", "custom-build"].includes(kind)), `Add unsafe coverage for ${target.kind}`);
-        const selector = target.kind.some(kind => ["lib", "custom-build"].includes(kind)) ? ["--lib"] : [target.kind.includes("bin") ? "--bin" : "--test", target.name];
-        try {
+        const entry = { pkg, target, file: resolve(temporary, relative(root, target.src_path)) };
+        if (target.kind.some(kind => ["lib", "custom-build"].includes(kind))) singleTargets.push(entry);
+        else batchTargets.push(entry);
+      }
+    }
+    if (batchTargets.length) {
+      const originals = new Map();
+      try {
+        for (const { file } of batchTargets) {
+          if (originals.has(file)) continue;
+          const original = await Bun.file(file).text();
+          originals.set(file, original);
           await Bun.write(file, `${original}\n#[allow(unsafe_code)]\nunsafe fn p03_01_forbidden() {}\n`);
-          const result = run(cargo(["check", "-p", pkg.name, ...selector, "--all-features", ...targetArgs, ...locked, "--message-format=json"]), { cwd: temporary, extraEnv, failure: true });
-          const messages = result.stdout.toString().split("\n").filter(Boolean).map(line => JSON.parse(line));
-          assert.notEqual(result.exitCode, 0, `Unsafe compiled in ${target.name}`);
-          assert.ok(messages.some(item => item.reason === "compiler-message" && item.message.level === "error" && item.message.code?.code === "unsafe_code"), `Expected unsafe_code diagnostic in ${target.name}`);
-          console.log(`unsafe rejected: ${pkg.name}/${target.name} ${targetArgs.join(" ")}`);
-        } finally {
-          await Bun.write(file, original);
         }
+        const result = run(cargo(["check", "--workspace", "--bins", "--tests", "--all-features", "--keep-going", ...targetArgs, ...locked, "--message-format=json"]), { cwd: temporary, extraEnv, failure: true });
+        const messages = result.stdout.toString().split("\n").filter(Boolean).map(line => JSON.parse(line));
+        assert.notEqual(result.exitCode, 0, "Unsafe compiled in workspace bin/test batch");
+        for (const { pkg, target, file } of batchTargets) {
+          assert.ok(messages.some(item => item.reason === "compiler-message" && item.target?.name === target.name && resolve(item.target.src_path).toLowerCase() === file.toLowerCase() && item.message.level === "error" && item.message.code?.code === "unsafe_code"), `Expected unsafe_code diagnostic in ${target.name}`);
+          console.log(`unsafe rejected: ${pkg.name}/${target.name} ${targetArgs.join(" ")}`);
+        }
+      } finally {
+        for (const [file, original] of originals) await Bun.write(file, original);
+      }
+    }
+    for (const { pkg, target, file } of singleTargets) {
+      const original = await Bun.file(file).text();
+      try {
+        await Bun.write(file, `${original}\n#[allow(unsafe_code)]\nunsafe fn p03_01_forbidden() {}\n`);
+        const result = run(cargo(["check", "-p", pkg.name, "--lib", "--all-features", ...targetArgs, ...locked, "--message-format=json"]), { cwd: temporary, extraEnv, failure: true });
+        const messages = result.stdout.toString().split("\n").filter(Boolean).map(line => JSON.parse(line));
+        assert.notEqual(result.exitCode, 0, `Unsafe compiled in ${target.name}`);
+        assert.ok(messages.some(item => item.reason === "compiler-message" && item.target?.name === target.name && resolve(item.target.src_path).toLowerCase() === file.toLowerCase() && item.message.level === "error" && item.message.code?.code === "unsafe_code"), `Expected unsafe_code diagnostic in ${target.name}`);
+        console.log(`unsafe rejected: ${pkg.name}/${target.name} ${targetArgs.join(" ")}`);
+      } finally {
+        await Bun.write(file, original);
       }
     }
   } finally {
@@ -108,6 +133,9 @@ async function checkUnsafe(targetArgs = [], extraEnv = {}) {
 
 if (!mode || mode === "--host-tests") {
   run([process.execPath, "test", resolve(root, "tests/source-comments.test.mjs")]);
+  run([process.execPath, resolve(root, "prototypes/scripts/check-host-ci-suites.mjs")]);
+  run([process.execPath, resolve(root, "prototypes/scripts/check-android-ci-suites.mjs")]);
+  run([process.execPath, resolve(root, "prototypes/scripts/check-android-webview-target.mjs")]);
   await checkWithClients(async () => {
     for (const args of [
       ["fmt", "--all", "--", "--check"],
@@ -118,7 +146,7 @@ if (!mode || mode === "--host-tests") {
   requireSearchProbe(run(cargo(["test", "--workspace", "--all-features", ...locked, searchProbe, "--", ...isolatedTestArgs]), { capture: true }).stdout.toString());
 }
 if (!mode || mode === "--host-build") {
-  run(cargo(["build", "--workspace", "--all-targets", "--all-features", "--release", ...locked]));
+  run(cargo(["build", "--workspace", "--lib", "--bins", "--all-features", "--release", ...locked]));
   await checkUnsafe();
 }
 
@@ -202,11 +230,11 @@ async function checkContracts() {
   return generated;
 }
 
-const generated = ["--host-build", "--android-x86_64", "--android-arm64"].includes(mode) ? undefined : await checkContracts();
+const generated = ["--host-build", "--android-x86_64", "--android-arm64", "--android-abi"].includes(mode) ? undefined : await checkContracts();
 
 async function checkAndroid() {
   const serial = env.ANDROID_SERIAL;
-  const runtime = !["--android-x86_64", "--android-arm64"].includes(mode);
+  const runtime = !["--android-prepare", "--android-x86_64", "--android-arm64", "--android-abi"].includes(mode);
   if (runtime) assert.match(serial || "", /^emulator-\d+$/, "Explicit test emulator required");
   assert.ok(env.ANDROID_HOME && env.NDK_HOME, "ANDROID_HOME and NDK_HOME required");
   assert.ok((await Bun.file(resolve(env.NDK_HOME, "source.properties")).text()).includes(versions.android.ndk));
@@ -218,20 +246,39 @@ async function checkAndroid() {
   const host = process.platform === "win32" ? "windows-x86_64" : process.platform === "darwin" ? "darwin-x86_64" : "linux-x86_64";
   const tools = resolve(env.NDK_HOME, `toolchains/llvm/prebuilt/${host}/bin`);
   const linker = resolve(tools, `clang${suffix}`);
-  const targets = ["--android-native", "--android-runtime", "--android-x86_64"].includes(mode) ? ["x86_64-linux-android"]
-    : mode === "--android-arm64" ? ["aarch64-linux-android"]
-    : ["x86_64-linux-android", "aarch64-linux-android"];
-  for (const target of targets) {
+  const targetEnv = target => {
     const prefix = `CARGO_TARGET_${target.replaceAll("-", "_").toUpperCase()}`;
     const lower = target.replaceAll("-", "_");
-    const extraEnv = {
+    return {
       [`CC_${lower}`]: linker,
       [`AR_${lower}`]: resolve(tools, `llvm-ar${suffix}`),
       [`CFLAGS_${lower}`]: `--target=${target}33`,
       [`${prefix}_LINKER`]: linker,
       [`${prefix}_RUSTFLAGS`]: `-C link-arg=--target=${target}33`,
     };
-    run(cargo(["build", "--workspace", mode === "--android-runtime" ? "--bins" : "--all-targets", "--all-features", "--release", "--target", target, ...locked]), { extraEnv });
+  };
+  if (mode === "--android-prepare") {
+    const extraEnv = targetEnv("x86_64-linux-android");
+    run(cargo(["build", "--workspace", "--lib", "--bins", "--all-features", "--release", "--target", "x86_64-linux-android", ...locked]), { extraEnv });
+    run(cargo(["test", "--workspace", "--all-features", "--no-run", "--target", "x86_64-linux-android", ...locked]), { extraEnv });
+    run(cargo(["test", "-p", "zedone-adapters", "--lib", "--no-run", ...locked]));
+    console.log("Android product --android-prepare: host contracts, x86_64 release/tests and paired host probe built.");
+    return;
+  }
+  if (mode === "--android-abi") {
+    const arm64Env = targetEnv("aarch64-linux-android");
+    run(cargo(["build", "--workspace", "--lib", "--bins", "--all-features", "--release", "--target", "aarch64-linux-android", ...locked]), { extraEnv: arm64Env });
+    await checkUnsafe(["--target", "aarch64-linux-android"], arm64Env);
+    await checkUnsafe(["--target", "x86_64-linux-android"], targetEnv("x86_64-linux-android"));
+    console.log("Android product --android-abi: aarch64 release and both ABI unsafe/comment checks passed.");
+    return;
+  }
+  const targets = ["--android-native", "--android-runtime", "--android-x86_64"].includes(mode) ? ["x86_64-linux-android"]
+    : mode === "--android-arm64" ? ["aarch64-linux-android"]
+    : ["x86_64-linux-android", "aarch64-linux-android"];
+  for (const target of targets) {
+    const extraEnv = targetEnv(target);
+    run(cargo(["build", "--workspace", "--lib", "--bins", "--all-features", "--release", "--target", target, ...locked]), { extraEnv });
     if (mode !== "--android-runtime") await checkUnsafe(["--target", target], extraEnv);
     if (!runtime || target !== "x86_64-linux-android") continue;
     const result = run(cargo(["test", "--workspace", "--all-features", "--no-run", "--message-format=json", "--target", target, ...locked]), { extraEnv, capture: true });

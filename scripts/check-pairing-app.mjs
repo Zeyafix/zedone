@@ -24,7 +24,7 @@ if (process.env.CI !== 'true')
 const suite = Bun.argv[2];
 const desktopLifecycle = process.env.P08_DESKTOP_LIFECYCLE === '1';
 assert.ok(!desktopLifecycle || process.platform === 'win32' && ['--standard','--lifecycle'].includes(suite), 'Desktop lifecycle requires Windows lifecycle or standard suite');
-assert.ok(Bun.argv.length <= 3 && [undefined, '--agent', '--standard', '--lifecycle', '--fields', '--fields-card', '--fields-space', '--fields-column', '--history', '--placements', '--positions', '--positions-cross', '--positions-same', '--tags', '--tags-convergence', '--tags-names', '--tags-deletion', '--card-deletion', '--card-restore', '--container-deletion'].includes(suite), 'Unknown pairing acceptance suite');
+assert.ok(Bun.argv.length <= 3 && [undefined, '--agent', '--standard', '--lifecycle', '--fields', '--fields-card', '--fields-space', '--fields-column', '--history', '--placements', '--positions', '--positions-cross', '--positions-same', '--tags', '--tags-convergence', '--tags-names', '--tags-deletion', '--ci-tags', '--card-deletion', '--card-restore', '--container-deletion'].includes(suite), 'Unknown pairing acceptance suite');
 const fields = suite?.startsWith('--fields');
 const fieldScope = ['--fields-card', '--fields-space', '--fields-column'].includes(suite) ? suite.slice('--fields-'.length) : undefined;
 const positions = suite?.startsWith('--positions');
@@ -321,7 +321,7 @@ try {
     const second = await prepare('Reconnected phone');
     assert.notEqual(second.request, pending.request);
     const writableSpaces = { [space]: 'read_write' };
-    const containerSpace = suite === '--container-deletion' ? randomBytes(16).toString('hex') : undefined;
+    const containerSpace = ['--container-deletion', '--ci-tags'].includes(suite) ? randomBytes(16).toString('hex') : undefined;
     if (containerSpace) {
         ok(command(host, 'space.create', { space: containerSpace, name: 'Container deletion acceptance' }));
         writableSpaces[containerSpace] = 'read_write';
@@ -355,11 +355,14 @@ try {
     if (positions) {
         checkPositionConflictsExchange({host,android,space,pairing:second.request,call,command,ok,error,sameColumn:positionScope});
     }
-    if (suite === '--tags-convergence') {
+    if (suite === '--tags-convergence' || suite === '--ci-tags') {
         checkTagConflictsExchange({host,android,space,pairing:second.request,call,command,ok,error});
     }
-    if (suite === '--tags-names' || suite === '--tags-deletion') {
-        checkTagCollisionsExchange({host,android,space,pairing:second.request,call,command,ok,error,scope:suite === '--tags-names' ? 'names' : 'deletion'});
+    if (suite === '--tags-names' || suite === '--ci-tags') {
+        checkTagCollisionsExchange({host,android,space,pairing:second.request,call,command,ok,error,scope:'names'});
+    }
+    if (suite === '--tags-deletion' || suite === '--ci-tags') {
+        checkTagCollisionsExchange({host,android,space,pairing:second.request,call,command,ok,error,scope:'deletion'});
     }
     if (suite === '--card-deletion') {
         checkCardDeletionExchange({host,android,space,pairing:second.request,call,command,ok,error});
@@ -367,7 +370,7 @@ try {
     if (suite === '--card-restore') {
         checkCardRestoreExchange({host,android,space,call,command,ok,error});
     }
-    if (suite === '--container-deletion') {
+    if (suite === '--container-deletion' || suite === '--ci-tags') {
         checkCardDeletionExchange({host,android,space,pairing:second.request,call,command,ok,error});
         checkCardRestoreExchange({host,android,space,call,command,ok,error});
         checkContainerDeletionExchange({host,android,space:containerSpace,pairing:second.request,call,command,ok,error});
@@ -477,7 +480,7 @@ try {
         await cleanupUiFixture();
         assert.equal(outcome,'passed','Device UI exchange verification did not pass');
     }
-    passedChecks = [suite === '--lifecycle' ? 'desktop lifecycle/real host/browser closure/owner stop/space exchange/rights/restart/reverse' : tags ? suite === '--tags-convergence' ? 'tag convergence/aliases/spelling/S05/independent decisions/late bridge/whole names/preservation/reverse' : suite === '--tags-names' ? 'tag name collisions/A52/A53/IDs/Unicode/independent decisions/preservation/reverse' : 'tag deletion/A40/both choices/all decision pairs/old and new assignments/preservation/reverse'
+    passedChecks = [suite === '--lifecycle' ? 'desktop lifecycle/real host/browser closure/owner stop/space exchange/rights/restart/reverse' : suite === '--ci-tags' ? 'tag convergence/name collisions/deletion/card deletion and restore/column and space deletion/late changes after purge/minimal recovery' : tags ? suite === '--tags-convergence' ? 'tag convergence/aliases/spelling/S05/independent decisions/late bridge/whole names/preservation/reverse' : suite === '--tags-names' ? 'tag name collisions/A52/A53/IDs/Unicode/independent decisions/preservation/reverse' : 'tag deletion/A40/both choices/all decision pairs/old and new assignments/preservation/reverse'
         : fields ? `field conflicts/${fieldScope || 'all'}/preservation/reverse`
         : suite === '--history' ? 'history cleanup/both scopes and directions/independent versions and cards/old delivery/restore/conflicts'
         : suite === '--placements' ? 'card-placement and column-position conflicts/neighbors/preservation/reverse'

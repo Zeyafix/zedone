@@ -19,10 +19,10 @@ async function tree(path) {
   return result;
 }
 const paths = process.env.UI_BROWSER_PATHS ? JSON.parse(process.env.UI_BROWSER_PATHS) : [undefined];
-for (const executablePath of paths) for (const touch of [false, true]) for (const [working, copies] of [[false, true], [true, false], [true, true]]) {
+async function runCleanupCase(browser, touch, working, copies) {
   const directory = await mkdtemp(resolve(tmpdir(), "zedone-cleanup-ui-"));
   const fixture = Bun.spawn([binary, "--serve", directory], { stdout: "pipe", stderr: "inherit" });
-  let browser, releaseUpdates;
+  let context, page, releaseUpdates;
   try {
     const reader = fixture.stdout.getReader(); let address = "";
     while (!address.includes("\n")) { const next = await reader.read(); assert.ok(!next.done, "Fixture readiness"); address += new TextDecoder().decode(next.value); }
@@ -31,8 +31,8 @@ for (const executablePath of paths) for (const touch of [false, true]) for (cons
     const originalCopies = await tree(backups);
     const otherDevice = await tree(resolve(directory, "other-device"));
     const exported = await readFile(resolve(directory, "manual-export.zedone"));
-    browser = await chromium.launch({ headless: true, executablePath });
-    const page = await browser.newPage({ viewport: touch ? { width: 412, height: 860 } : { width: 1280, height: 900 }, hasTouch: touch, isMobile: touch });
+    context = await browser.newContext({ viewport: touch ? { width: 412, height: 860 } : { width: 1280, height: 900 }, hasTouch: touch, isMobile: touch });
+    page = await context.newPage();
     page.setDefaultTimeout(30000);
     page.on("pageerror", error => console.error(error.message));
     let credentialReady = false, holdUpdates = false;
@@ -175,15 +175,33 @@ for (const executablePath of paths) for (const touch of [false, true]) for (cons
     assert.equal((await readPending(page, "installation-cleanup")).length, 0);
     console.log(`Installation cleanup ${working}/${copies}/${touch ? "touch" : "desktop"}: default off, cancel, warning, lost outcome/reload/original replay, independent scope, foreign data and reopen passed.`);
   } catch (error) {
-    const page = browser?.contexts()[0]?.pages()[0];
     if (page) {
-      await page.screenshot({ path: resolve(reports, "failure.png"), fullPage: true }).catch(() => {});
-      await writeFile(resolve(reports, "failure.txt"), await page.locator("body").innerText().catch(() => "Unavailable page"));
+      const prefix = `${working}-${copies}-${touch ? "touch" : "desktop"}`;
+      await page.screenshot({ path: resolve(reports, `${prefix}-failure.png`), fullPage: true }).catch(() => {});
+      await writeFile(resolve(reports, `${prefix}-failure.txt`), await page.locator("body").innerText().catch(() => "Unavailable page"));
     }
     throw error;
   } finally {
     releaseUpdates?.();
-    await browser?.close(); fixture.kill(); await fixture.exited;
+    await context?.close(); fixture.kill(); await fixture.exited;
     await rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
+}
+for (const executablePath of paths) {
+  const browser = await chromium.launch({ headless: true, executablePath });
+  const cases = [false, true].flatMap(touch => [[false, true], [true, false], [true, true]].map(([working, copies]) => [touch, working, copies]));
+  const failures = [];
+  let next = 0;
+  try {
+    await Promise.all(Array.from({ length: Math.min(3, cases.length) }, async () => {
+      while (next < cases.length) {
+        const [touch, working, copies] = cases[next++];
+        try { await runCleanupCase(browser, touch, working, copies); }
+        catch (error) { failures.push(error); }
+      }
+    }));
+  } finally {
+    await browser.close();
+  }
+  if (failures.length) throw new AggregateError(failures, "Installation cleanup UI checks failed");
 }

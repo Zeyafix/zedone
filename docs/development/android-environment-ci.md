@@ -1,5 +1,22 @@
 # Проверка Android-окружения в Linux (P00.06)
 
+CI.20: матрица Android сокращена с 20 до 7 обязательных suites (`product-native`,
+`product-arm64`, `shell`, `shell-arm64`, `pairing-standard`, `pairing-tags`,
+`pairing-positions-agent`), итоговый gate `android` требует успеха всех семи.
+Общие Android infra/installer/compiler-failure negative controls, сохранение
+SDK-кэша и пробы всех 4 ABI перенесены в обязательный `product-native` (с
+перекрытием `--android-prepare` и загрузки эмулятора `-cores 4`). `product-arm64`
+выполняет `--android-abi` (release `aarch64` и `checkUnsafe` обоих ABI без
+`setup-java` и без дублирующего `product-x86_64`). `shell` и три парных suite
+ставят только нужные Rust targets, кэшируют Gradle по `ui/src-tauri/` и
+используют четыре однописательских кэша `zedone-rust-v2`; в парных suites
+подготовка APK и хост-бинарников перекрывается с загрузкой эмулятора.
+Устаревшие prototype Android jobs удалены из обязательного CI; детали и
+локальные проверки — в [ci-checks.md](ci-checks.md) и
+[EV-227](../agent/verification/EV-227-ci-test-optimization.md).
+
+Ниже сохранена история распределения CI.12–FIX.17 и инструкция локального воспроизведения.
+
 CI.12: проверки распределены между параллельными `product-native`,
 `product-arm64`, `prototype-native`, `prototype-ui`, `shell`, `pairing` и
 `shell-arm64` jobs с отдельными SDK и прежним лимитом 15 минут на job.

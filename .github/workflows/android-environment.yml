@@ -39,9 +39,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [product-native, product-x86_64, product-arm64, prototype-native, prototype-ui, prototype-arm64, shell, pairing-agent, pairing-tags-convergence, pairing-tags-names, pairing-tags-deletion, pairing-fields, pairing-fields-space, pairing-fields-column, pairing-history, pairing-placements, pairing-container-deletion, pairing-positions-cross, pairing-positions-same, shell-arm64]
+        suite: [product-native, product-arm64, shell, shell-arm64, pairing-standard, pairing-tags, pairing-positions-agent]
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ (matrix.suite == 'product-native' || matrix.suite == 'product-arm64') && 25 || 15 }}
+    timeout-minutes: 15
     defaults:
       run:
         shell: bash
@@ -51,6 +51,8 @@ jobs:
           persist-credentials: false
       - name: Read pinned versions
         id: versions
+        env:
+          SUITE: ${{ matrix.suite }}
         run: |
           {
             echo "rust=$(jq -r .rust scripts/environment-versions.json)"
@@ -59,19 +61,44 @@ jobs:
             echo "ndk=$(jq -r .android.ndk scripts/environment-versions.json)"
             echo "tauri=$(jq -r .android.tauri_cli scripts/environment-versions.json)"
           } >> "$GITHUB_OUTPUT"
+          case "$SUITE" in
+            product-native)
+              cache_key="android-product-native-ndk-$(jq -r .android.ndk scripts/environment-versions.json)"
+              workspaces=". -> target"
+              ;;
+            product-arm64)
+              cache_key="android-product-arm64-ndk-$(jq -r .android.ndk scripts/environment-versions.json)"
+              workspaces=". -> target"
+              ;;
+            shell-arm64)
+              cache_key="android-shell-arm64-ndk-$(jq -r .android.ndk scripts/environment-versions.json)"
+              workspaces="ui/src-tauri -> ../../target"
+              ;;
+            *)
+              cache_key="android-shell-x86_64-ndk-$(jq -r .android.ndk scripts/environment-versions.json)"
+              workspaces=$'. -> target\nui/src-tauri -> ../../target'
+              ;;
+          esac
+          {
+            echo "rust-cache-key=$cache_key"
+            echo "rust-workspaces<<WORKSPACES"
+            echo "$workspaces"
+            echo "WORKSPACES"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        if: matrix.suite != 'product-arm64'
         with:
           distribution: temurin
           java-version: ${{ steps.versions.outputs.jdk }}
-          cache: ${{ (matrix.suite == 'prototype-ui' || matrix.suite == 'prototype-arm64' || matrix.suite == 'shell' || startsWith(matrix.suite, 'pairing-') || matrix.suite == 'shell-arm64') && 'gradle' || '' }}
+          cache: ${{ (matrix.suite == 'shell' || matrix.suite == 'shell-arm64' || startsWith(matrix.suite, 'pairing-')) && 'gradle' || '' }}
           cache-jdk: false
           cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/nightly' }}
           cache-dependency-path: |
             scripts/environment-versions.json
-            prototypes/Cargo.lock
-            prototypes/src-tauri/gen/android/**/*.gradle*
-            prototypes/src-tauri/gen/android/gradle.properties
-            prototypes/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties
+            ui/src-tauri/Cargo.lock
+            ui/src-tauri/gen/android/**/*.gradle*
+            ui/src-tauri/gen/android/gradle.properties
+            ui/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ steps.versions.outputs.bun }}
@@ -79,10 +106,10 @@ jobs:
       - name: Report disk before Android setup
         run: df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
       - name: Check Tauri CLI cache fallback and cleanup
-        if: matrix.suite == 'prototype-native'
+        if: matrix.suite == 'product-native'
         run: |
           bun prototypes/scripts/check-android-ci-suites.mjs
-          shellcheck scripts/check-android-preparation.sh scripts/prepare-android-prototype-ci.sh scripts/prepare-android-shell-ci.sh scripts/check-android-shell-preparation.sh
+          shellcheck scripts/check-android-preparation.sh scripts/prepare-android-shell-ci.sh scripts/check-android-shell-preparation.sh
           bash scripts/check-android-shell-preparation.sh
           timeout 90 bash scripts/check-android-preparation.sh
           shellcheck scripts/install-ci-tauri.sh scripts/check-ci-tauri.sh
@@ -155,6 +182,8 @@ jobs:
           rm -- "$RUNNER_TEMP/android-tools.zip" "$RUNNER_TEMP/android-platform-tools.zip" "$RUNNER_TEMP/android-emulator.zip"
           rm -r -- "$RUNNER_TEMP/zedone-unpinned-emulator"
       - name: Verify SDK identity and install pinned Rust targets
+        env:
+          SUITE: ${{ matrix.suite }}
         run: |
           versions="$GITHUB_WORKSPACE/scripts/environment-versions.json"
           sdk="$RUNNER_TEMP/zedone-android-sdk"
@@ -165,104 +194,70 @@ jobs:
             echo "ANDROID_SDK_ROOT=$sdk"
             echo "NDK_HOME=$sdk/ndk/$(jq -r .android.ndk "$versions")"
           } >> "$GITHUB_ENV"
-          rustup toolchain install "$(jq -r .rust "$versions")" --profile minimal \
-            --target aarch64-linux-android --target armv7-linux-androideabi \
-            --target i686-linux-android --target x86_64-linux-android
+          case "$SUITE" in
+            product-native)
+              targets=(--target aarch64-linux-android --target armv7-linux-androideabi --target i686-linux-android --target x86_64-linux-android)
+              ;;
+            product-arm64)
+              targets=(--target aarch64-linux-android --target x86_64-linux-android)
+              ;;
+            shell-arm64)
+              targets=(--target aarch64-linux-android)
+              ;;
+            *)
+              targets=(--target x86_64-linux-android)
+              ;;
+          esac
+          rustup toolchain install "$(jq -r .rust "$versions")" --profile minimal "${targets[@]}"
       - name: Keep only pinned Rust in the cache fingerprint
         shell: pwsh
         run: ./scripts/prepare-ci-rust.ps1
-      - name: Look up the prototype UI Rust cache
-        if: matrix.suite == 'prototype-ui'
-        id: prototype-rust-cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        env:
-          RUSTUP_TOOLCHAIN: ${{ steps.versions.outputs.rust }}
-        with:
-          prefix-key: zedone-rust-v1
-          shared-key: prototype-android-ui-ndk-${{ steps.versions.outputs.ndk }}
-          workspaces: prototypes -> target
-          cache-bin: false
-          lookup-only: true
-          save-if: false
       - name: Restore Rust dependencies and Android build cache
-        if: matrix.suite != 'prototype-ui' || steps.prototype-rust-cache.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.versions.outputs.rust }}
         with:
-          prefix-key: zedone-rust-v1
-          shared-key: prototype-android-ndk-${{ steps.versions.outputs.ndk }}
-          workspaces: |
-            . -> target
-            prototypes -> target
+          prefix-key: zedone-rust-v2
+          shared-key: ${{ steps.versions.outputs.rust-cache-key }}
+          workspaces: ${{ steps.versions.outputs.rust-workspaces }}
           cache-bin: false
-          # One writer retains the existing cache namespace and restore paths;
-          # parallel suites must not race to publish different subsets.
-          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly') && matrix.suite == 'product-native' }}
-      - name: Restore and retain prototype UI Rust dependencies
-        if: matrix.suite == 'prototype-ui'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        env:
-          RUSTUP_TOOLCHAIN: ${{ steps.versions.outputs.rust }}
-        with:
-          prefix-key: zedone-rust-v1
-          shared-key: prototype-android-ui-ndk-${{ steps.versions.outputs.ndk }}
-          workspaces: prototypes -> target
-          cache-bin: false
-          # This suite owns its namespace; PR saves stay scoped to that PR.
-          save-if: true
+          # One writer per cache namespace avoids concurrent subset races.
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly') && (matrix.suite == 'product-native' || matrix.suite == 'product-arm64' || matrix.suite == 'pairing-standard' || matrix.suite == 'shell-arm64') }}
       - name: Restore pinned Tauri CLI
+        if: matrix.suite == 'shell' || matrix.suite == 'shell-arm64' || startsWith(matrix.suite, 'pairing-')
         id: tauri-cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ runner.temp }}/zedone-tauri-cli/bin/cargo-tauri
           key: zedone-tauri-v1-${{ runner.os }}-${{ runner.arch }}-rust-${{ steps.versions.outputs.rust }}-cli-${{ steps.versions.outputs.tauri }}
       - name: Install or verify pinned Tauri CLI
+        if: matrix.suite == 'shell' || matrix.suite == 'shell-arm64' || startsWith(matrix.suite, 'pairing-')
         run: |
           shellcheck scripts/install-ci-tauri.sh
           df -h "$RUNNER_TEMP"
           bash scripts/install-ci-tauri.sh
           echo "$RUNNER_TEMP/zedone-tauri-cli/bin" >> "$GITHUB_PATH"
-      - name: Prepare locked product JavaScript dependencies
-        if: matrix.suite == 'product-native' || matrix.suite == 'product-x86_64' || matrix.suite == 'product-arm64' || matrix.suite == 'shell' || startsWith(matrix.suite, 'pairing-') || matrix.suite == 'shell-arm64'
+      - name: Prepare locked product JavaScript and Rust dependencies
         env:
           SUITE: ${{ matrix.suite }}
         run: |
           bun install --frozen-lockfile --ignore-scripts
           rust=$(jq -r .rust scripts/environment-versions.json)
-          if [[ "$SUITE" == shell || "$SUITE" == pairing-* || "$SUITE" == shell-arm64 ]]; then
+          if [[ "$SUITE" == shell || "$SUITE" == shell-arm64 ]]; then
             cargo "+$rust" fetch --locked --manifest-path ui/src-tauri/Cargo.toml
+          elif [[ "$SUITE" == pairing-* ]]; then
+            cargo "+$rust" fetch --locked --manifest-path ui/src-tauri/Cargo.toml
+            cargo "+$rust" fetch --locked
           else
             cargo "+$rust" fetch --locked
           fi
-      - name: Prepare locked shared viewer dependencies
-        if: matrix.suite == 'prototype-ui' || matrix.suite == 'prototype-arm64'
-        run: bun install --frozen-lockfile --ignore-scripts
-      - name: Prepare locked prototype dependencies and contracts
-        if: matrix.suite == 'prototype-native' || matrix.suite == 'prototype-ui' || matrix.suite == 'prototype-arm64'
-        working-directory: prototypes
-        run: |
-          versions="$GITHUB_WORKSPACE/scripts/environment-versions.json"
-          rust=$(jq -r .rust "$versions")
-          cargo "+$rust" fetch --locked
-          bun install --frozen-lockfile
-          if [[ '${{ matrix.suite }}' == prototype-native ]]; then bun run check:types; fi
-          chmod +x src-tauri/gen/android/gradlew
-      - name: Build Android arm64 APK and instrumentation
-        if: matrix.suite == 'prototype-arm64'
-        working-directory: prototypes
-        run: bun run android:build aarch64
       - name: Build arm64 UI shell on a separate runner
         if: matrix.suite == 'shell-arm64'
         run: |
           chmod +x ui/src-tauri/gen/android/gradlew
           bun scripts/build-ui-android.mjs aarch64
-      - name: Check host Automerge probe
-        if: matrix.suite == 'prototype-native'
-        working-directory: prototypes
-        run: bun run check:automerge
       - name: Prepare emulator runtime and KVM
-        if: matrix.suite != 'product-x86_64' && matrix.suite != 'product-arm64' && matrix.suite != 'prototype-arm64' && matrix.suite != 'shell-arm64'
+        if: matrix.suite != 'product-arm64' && matrix.suite != 'shell-arm64'
         run: |
           # Keep the runner's signed Ubuntu sources; bypass the stalled Azure mirror.
           test -f /etc/apt/apt-mirrors.txt
@@ -279,23 +274,21 @@ jobs:
           sudo udevadm settle --timeout=10
           test -r /dev/kvm && test -w /dev/kvm
       - name: Check Android environment
-        if: matrix.suite != 'product-x86_64' && matrix.suite != 'product-arm64' && matrix.suite != 'prototype-arm64' && matrix.suite != 'shell-arm64'
+        if: matrix.suite != 'product-arm64' && matrix.suite != 'shell-arm64'
         env:
           SUITE: ${{ matrix.suite }}
         run: |
           shellcheck scripts/check-android-environment.sh
-          if [[ "$SUITE" == prototype-ui ]]; then
-            bash scripts/check-android-environment.sh --prepare bash scripts/prepare-android-prototype-ci.sh -- bun prototypes/scripts/check-android-ci.mjs "$SUITE"
-          elif [[ "$SUITE" == shell || "$SUITE" == pairing-* ]]; then
-            bash scripts/check-android-environment.sh --prepare bash scripts/prepare-android-shell-ci.sh "$SUITE" -- bun prototypes/scripts/check-android-ci.mjs "$SUITE"
+          if [[ "$SUITE" == product-native ]]; then
+            bash scripts/check-android-environment.sh --prepare bun scripts/check-product.mjs --android-prepare -- bun prototypes/scripts/check-android-ci.mjs "$SUITE"
           else
-            bash scripts/check-android-environment.sh bun prototypes/scripts/check-android-ci.mjs "$SUITE"
+            ZEDONE_ANDROID_PROBE_TARGETS=x86_64-linux-android bash scripts/check-android-environment.sh --prepare bash scripts/prepare-android-shell-ci.sh "$SUITE" -- bun prototypes/scripts/check-android-ci.mjs "$SUITE"
           fi
       - name: Check product ABI build without emulator
-        if: matrix.suite == 'product-x86_64' || matrix.suite == 'product-arm64'
+        if: matrix.suite == 'product-arm64'
         run: bun prototypes/scripts/check-android-ci.mjs '${{ matrix.suite }}'
       - name: Check rejection and cleanup on compiler failure
-        if: matrix.suite == 'prototype-native'
+        if: matrix.suite == 'product-native'
         run: |
           test_dir=$(mktemp -d "$RUNNER_TEMP/android-failure.XXXXXXXX")
           trap 'status=$?; if (( status != 0 )); then cat "$test_dir/"*.log; fi; rm -rf -- "$test_dir"; exit "$status"' EXIT
@@ -326,18 +319,18 @@ jobs:
         run: |
           df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
           for directory in "$ANDROID_HOME" "$HOME/.cargo" "$HOME/.gradle" \
-            "$GITHUB_WORKSPACE/prototypes/target" "$GITHUB_WORKSPACE/temp" \
+            "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/temp" \
             "$RUNNER_TEMP/zedone-tauri-cli"; do
             if [[ -d $directory ]]; then du -sh -- "$directory"; fi
           done
       - name: Save pinned Tauri CLI from successful integration checks
-        if: success() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly') && steps.tauri-cache.outputs.cache-hit != 'true' && steps.tauri-cache.outputs.cache-primary-key != ''
+        if: success() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly') && matrix.suite == 'shell' && steps.tauri-cache.outputs.cache-hit != 'true' && steps.tauri-cache.outputs.cache-primary-key != ''
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ runner.temp }}/zedone-tauri-cli/bin/cargo-tauri
           key: ${{ steps.tauri-cache.outputs.cache-primary-key }}
       - name: Save verified Android SDK
-        if: success() && matrix.suite == 'prototype-native' && steps.sdk-cache.outputs.cache-hit != 'true' && steps.sdk-cache.outputs.cache-primary-key != ''
+        if: success() && matrix.suite == 'product-native' && steps.sdk-cache.outputs.cache-hit != 'true' && steps.sdk-cache.outputs.cache-primary-key != ''
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ runner.temp }}/zedone-android-sdk

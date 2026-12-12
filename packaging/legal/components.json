@@ -3,13 +3,13 @@
   "inputs": {
     "bun.lock": "a1f6952d11cbf4df13a4a457b164c787ce89bc8cf4a1e84b2493ed9775551d37",
     "Cargo.lock": "5edad8a4f3f25f17d989236d649b9b2b7b8ea8aa421e0407168a38ad621cb809",
-    "Cargo.toml": "abb5bfc192ffdcb68238db5fc9aa3e0d389dc906f60285a4061bbcb61119de72",
+    "Cargo.toml": "0a49eaa36cff08ac72e871a7cb5123bacd6c60ba2cac4656129a721abfd1c064",
     "crates/core/Cargo.toml": "49907dc78a514a4bcc6e47e7ec9685a91e2e5f12d89c6575edac6a56a9e70674",
     "crates/storage/Cargo.toml": "3f241342d85f6bb2e2ba80e180ae150f2ed59c97e4eec0c616660ce32c6aa836",
     "crates/adapters/Cargo.toml": "f57fafe969491cf21dff9737f022c1c040e32ac780b5c244ac6e94d5b4c49a8b",
     "ui/src-tauri/Cargo.lock": "0451ac5b2d8e770fe1324b99d439e3b40dc7cf3bbe177c71d27bce1c32b91f84",
     "package.json": "005205a7e5bd2b8a40671ccd6ca5b251008a424264ddcf169cf579592ead484d",
-    "ui/src-tauri/Cargo.toml": "dc1336b875510063bc4de0dd90734c9801af0abbe6e9502b7a9278849c8c869c",
+    "ui/src-tauri/Cargo.toml": "1c89477be5cfc8bb363715a68d97e19ad01da03f331a6e70929ea1a3527cd56f",
     "ui/src-tauri/gen/android/app/build.gradle.kts": "505a63795c8fb0ce5d18c2a8652a90736a4b93fe152fa262113fa8714ea62ecd",
     "ui/src-tauri/gen/android/build.gradle.kts": "dccfffa5c1a83c4e644b4d0b1848d7ff1277d30b2a641951bba02315ee5b8199",
     "prototypes/patches/vue-draggable-plus@0.6.1.patch": "eb0cfce832b36afba919e2374523faf026038f29748e642a4506b7cb8eabda44"

@@ -122,7 +122,7 @@ pub(crate) fn preflight_with(path: &Path, registry: Registry) -> StorageResult<(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
-    connection.busy_timeout(Duration::from_secs(1))?;
+    connection.busy_timeout(Duration::from_secs(5))?;
     let tx = connection.transaction()?;
     if !empty(&tx)? {
         registry.validate(&tx)?;

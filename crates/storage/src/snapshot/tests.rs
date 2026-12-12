@@ -46,7 +46,10 @@ fn product_archive_roundtrips_legacy_space_trash_and_restore_history() {
     };
     let mut doc = Automerge::new().with_actor(ActorId::from(vec![1]));
     for index in 0..CHANGES {
-        commit(&mut doc, "title", &index.to_string());
+        let mut tx = doc.transaction();
+        tx.put(ROOT, "title", index.to_string()).unwrap();
+        let (hash, _) = tx.commit();
+        assert!(hash.is_some());
     }
     let mut changes = doc.get_changes(&[]);
     changes.sort_by_key(|change| change.hash());

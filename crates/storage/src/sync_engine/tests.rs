@@ -7,6 +7,127 @@ mod recovery;
 mod snapshot_recovery;
 
 #[tokio::test]
+async fn compact_pages_keep_original_bytes_frontiers_and_catalog_visibility() {
+    use zedone_core::{
+        cards::{CardStore, CreateCard},
+        columns::ColumnStore,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let db = Storage::open(dir.path().join("source")).await.unwrap();
+    let owner = PendingAccess::generate().unwrap();
+    let subject = owner.subject().to_owned();
+    db.transact(move |tx| {
+        tx.bootstrap_access(&owner)?;
+        tx.create_space(SPACE, "Initial", owner.subject())?;
+        tx.create_column(SPACE, PEER, "Inbox")?;
+        tx.create_card(
+            &CreateCard {
+                space: SPACE.into(),
+                column: PEER.into(),
+                card: SPACE.into(),
+                title: "Task".into(),
+                description: "Original description".into(),
+            },
+            owner.subject(),
+            SPACE,
+        )?;
+        for i in 0..270 {
+            tx.rename_space(SPACE, &format!("Name {i}"))?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    db.set_slim_threshold(0).await.unwrap();
+    db.transact(move |tx| {
+        let catalog = tx.sync_catalog_spaces(&subject)?;
+        assert_eq!(catalog.len(), 1);
+        assert!(catalog[0].contents.is_none());
+        assert_eq!(catalog[0].names, ["Name 269"]);
+        let mut known = vec![];
+        for expected_complete in [false, true] {
+            let actual = tx.pull_sync(SPACE, PEER, &known)?;
+            let expected = page(tx.read().document(SPACE)?, SPACE, &known)?;
+            assert_eq!(actual.changes, expected.changes);
+            assert_eq!(actual.heads, expected.heads);
+            assert_eq!(actual.complete, expected_complete);
+            known = actual.heads;
+        }
+        let ack = tx.push_sync(SPACE, PEER, &known, &[])?;
+        assert_eq!(ack.heads, known);
+        tx.receive_sync_page(SPACE, PEER, &subject, &ack)?;
+        assert!(tx.outgoing_sync_page(SPACE, PEER)?.changes.is_empty());
+        tx.set_space_lifecycle(SPACE, "purged")?;
+        assert_eq!(tx.sync_catalog_spaces(&subject)?.len(), 1);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let before = db.transact(|tx| tx.sync_known(SPACE, PEER)).await.unwrap();
+    assert!(
+        db.transact(|tx| Ok(tx.pull_sync(SPACE, PEER, &vec![[9; 32]])?))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        db.transact(|tx| tx.sync_known(SPACE, PEER)).await.unwrap(),
+        before
+    );
+    db.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn compact_pages_respect_raw_size_and_concurrent_heads() {
+    use automerge::transaction::Transactable;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Storage::open(dir.path().join("source")).await.unwrap();
+    db.transact(|tx| {
+        tx.create_document(SPACE)?;
+        tx.edit(SPACE, |doc| {
+            doc.put(automerge::ROOT, "name", "shared")?;
+            Ok(())
+        })?;
+        let original = tx.read().document(SPACE)?.clone();
+        for value in ["a", "b"] {
+            let mut branch = original.fork();
+            let mut edit = branch.transaction();
+            edit.put(automerge::ROOT, "description", value.repeat(PAGE_BYTES / 2))?;
+            edit.commit();
+            tx.apply_changes(SPACE, branch.get_changes(&original.get_heads()))?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    db.set_slim_threshold(0).await.unwrap();
+    db.transact(|tx| {
+        let mut received = Automerge::new();
+        for complete in [false, true] {
+            let page = tx.stored_page(SPACE, &heads(&received))?;
+            assert_eq!(page.complete, complete);
+            received.apply_changes(decode_changes(&page.changes)?)?;
+            assert_eq!(heads(&received), page.heads);
+        }
+        let known = heads(&received);
+        assert_eq!(known.len(), 2);
+        assert_eq!(known, heads(tx.read().document(SPACE)?));
+        tx.edit(SPACE, |doc| {
+            doc.put(automerge::ROOT, "name", "merged")?;
+            Ok(())
+        })?;
+        let merged = tx.stored_page(SPACE, &known)?;
+        assert_eq!(merged.changes.len(), 1);
+        received.apply_changes(decode_changes(&merged.changes)?)?;
+        assert_eq!(heads(&received), merged.heads);
+        assert_eq!(merged.heads.len(), 1);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    db.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn incoming_changes_only_finish_pending_series_of_affected_cards() {
     use automerge::transaction::Transactable;
     use zedone_core::{

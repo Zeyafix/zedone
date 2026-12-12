@@ -999,6 +999,62 @@ impl<'a> ReadContext<'a> {
         Ok(entry.graph.get_change_by_hash(hash).is_some())
     }
 
+    pub(crate) fn real_heads(&mut self, space: &str) -> StorageResult<Vec<ChangeHash>> {
+        let entry = self.space_entry(space)?;
+        let mut heads = entry.graph.get_heads();
+        if let Some(slim) = &entry.slim {
+            for head in &mut heads {
+                *head = *slim
+                    .compact_to_real
+                    .get(head)
+                    .ok_or(StorageError::InvalidDatabase)?;
+            }
+            heads.sort_unstable();
+        }
+        Ok(heads)
+    }
+
+    pub(crate) fn slim_sync_hashes(
+        &mut self,
+        space: &str,
+        known: &[ChangeHash],
+        limit: usize,
+    ) -> StorageResult<Option<Vec<ChangeHash>>> {
+        let entry = self.space_entry(space)?;
+        let Some(slim) = &entry.slim else {
+            return Ok(None);
+        };
+        let Some(base) = known
+            .iter()
+            .map(|hash| slim.real_to_compact.get(hash).copied())
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Ok(None);
+        };
+        for (i, &a) in base.iter().enumerate() {
+            for &b in &base[..i] {
+                if entry.index.is_ancestor(a, b) != Some(false)
+                    || entry.index.is_ancestor(b, a) != Some(false)
+                {
+                    return Ok(None);
+                }
+            }
+        }
+        let hashes = entry
+            .graph
+            .get_changes_meta(&base)
+            .into_iter()
+            .take(limit)
+            .map(|change| {
+                slim.compact_to_real
+                    .get(&change.hash)
+                    .copied()
+                    .ok_or(StorageError::InvalidDatabase)
+            })
+            .collect::<StorageResult<Vec<_>>>()?;
+        Ok(Some(hashes))
+    }
+
     pub fn document(&mut self, space: &str) -> StorageResult<&Automerge> {
         let is_slim = self.space_entry(space)?.slim.is_some();
         if !is_slim {

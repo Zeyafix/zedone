@@ -387,7 +387,7 @@ impl SpaceStore for WriteContext<'_> {
         if include_contents {
             self.subject_spaces(subject, false)
         } else {
-            self.subject_spaces_summary(subject)
+            self.subject_spaces_summary(subject, false)
         }
     }
 
@@ -416,7 +416,11 @@ impl SpaceStore for WriteContext<'_> {
 }
 
 impl WriteContext<'_> {
-    fn subject_spaces_summary(&mut self, subject: &str) -> CommandResult<Vec<SpaceSnapshot>> {
+    pub(crate) fn subject_spaces_summary(
+        &mut self,
+        subject: &str,
+        include_purged: bool,
+    ) -> CommandResult<Vec<SpaceSnapshot>> {
         let spaces = self
             .connection()
             .prepare("SELECT space FROM access_spaces WHERE subject = ?1 ORDER BY space")
@@ -440,7 +444,7 @@ impl WriteContext<'_> {
             } else {
                 let snap = {
                     let (graph, index) = self.read().space(&space)?;
-                    snapshot_indexed(graph, index, &space, false)
+                    snapshot_indexed(graph, index, &space, include_purged)
                 };
                 match snap {
                     Ok(mut space) => {

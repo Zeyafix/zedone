@@ -36,13 +36,16 @@ fn fixture() -> SpaceSnapshot {
 }
 
 #[test]
-fn product_archive_roundtrips_more_than_ten_thousand_changes() {
+fn product_archive_roundtrips_legacy_space_trash_and_restore_history() {
+    const CREATION_AND_EDITS: usize = 15_511;
+    const ACTIVE_OBJECTS: usize = 4_500 + 10 + 1;
+    const CHANGES: usize = CREATION_AND_EDITS + 3 * 2 * ACTIVE_OBJECTS;
     let limits = SnapshotLimits {
         max_bytes: zedone_core::snapshots::MAX_ARCHIVE_BYTES,
         max_changes: zedone_core::snapshots::MAX_ARCHIVE_CHANGES,
     };
     let mut doc = Automerge::new().with_actor(ActorId::from(vec![1]));
-    for index in 0..15_511 {
+    for index in 0..CHANGES {
         commit(&mut doc, "title", &index.to_string());
     }
     let mut changes = doc.get_changes(&[]);
@@ -56,16 +59,17 @@ fn product_archive_roundtrips_more_than_ten_thousand_changes() {
     };
     let archive = snapshot.encode(limits).unwrap();
     let decoded = SpaceSnapshot::decode(&archive, limits).unwrap();
-    assert_eq!(decoded.changes().len(), 15_511);
+    assert_eq!(decoded.changes().len(), CHANGES);
     assert_eq!(graph(&decoded).get_heads(), doc.get_heads());
     assert_eq!(decoded.encode(limits).unwrap(), archive);
-    assert!(
-        snapshot
-            .encode(SnapshotLimits {
-                max_changes: 10_000,
-                ..limits
-            })
-            .is_err()
+    let previous = SnapshotLimits {
+        max_changes: 32_768,
+        ..limits
+    };
+    assert_eq!(snapshot.encode(previous), Err(SnapshotError::LimitExceeded));
+    assert_eq!(
+        SpaceSnapshot::decode(&archive, previous).unwrap_err(),
+        SnapshotError::LimitExceeded
     );
 }
 

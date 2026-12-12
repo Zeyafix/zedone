@@ -2,6 +2,7 @@ use crate::{StorageError, StorageResult, WriteContext};
 #[cfg(test)]
 mod tests;
 use automerge::{Automerge, Change, ChangeHash, ReadDoc, sync::State};
+use std::{collections::BTreeSet, io::Write};
 #[cfg(test)]
 use zedone_core::spaces::SpaceStore;
 use zedone_core::{
@@ -9,6 +10,8 @@ use zedone_core::{
     error::{CommandError, ErrorCode},
     sync::{Heads, PAGE_BYTES, PROTOCOL, PauseSync, SelectSync, SyncControl, SyncPage, SyncStore},
 };
+
+const PAGE_CHANGES: usize = 256;
 
 fn invalid() -> StorageError {
     CommandError {
@@ -42,7 +45,8 @@ fn heads(graph: &Automerge) -> Heads {
     graph.get_heads().into_iter().map(|h| h.0).collect()
 }
 pub fn decode_changes(values: &[String]) -> StorageResult<Vec<Change>> {
-    if values.len() > 256 || values.iter().map(|v| v.len()).sum::<usize>() > 2 * PAGE_BYTES {
+    if values.len() > PAGE_CHANGES || values.iter().map(|v| v.len()).sum::<usize>() > 2 * PAGE_BYTES
+    {
         return Err(invalid());
     }
     values
@@ -64,11 +68,11 @@ pub fn decode_changes(values: &[String]) -> StorageResult<Vec<Change>> {
         .collect()
 }
 fn encode(change: &Change) -> String {
-    change
-        .raw_bytes()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    let mut writer = crate::snapshot::HexWriter::with_byte_capacity(change.raw_bytes().len());
+    writer
+        .write_all(change.raw_bytes())
+        .expect("in-memory hex writer");
+    writer.into_string()
 }
 fn frontier(graph: &Automerge, base: &Heads) -> StorageResult<Automerge> {
     let base = hashes(base);
@@ -87,7 +91,7 @@ pub fn page(graph: &Automerge, space: &str, known: &Heads) -> StorageResult<Sync
         if change.raw_bytes().len() > PAGE_BYTES {
             return Err(invalid());
         }
-        if size + change.raw_bytes().len() > PAGE_BYTES || batch.len() == 256 {
+        if size + change.raw_bytes().len() > PAGE_BYTES || batch.len() == PAGE_CHANGES {
             break;
         }
         size += change.raw_bytes().len();
@@ -111,7 +115,7 @@ impl SyncStore for WriteContext<'_> {
         &mut self,
         subject: &str,
     ) -> CommandResult<Vec<zedone_core::spaces::SpaceSnapshot>> {
-        self.subject_spaces(subject, true)
+        self.subject_spaces_summary(subject, true)
     }
     fn sync_control(&mut self, space: &str, pairing: &str) -> CommandResult<SyncControl> {
         let pause = self.read().space_sync_control(space)?;
@@ -145,7 +149,7 @@ impl SyncStore for WriteContext<'_> {
     }
     fn pull_sync(&mut self, space: &str, pairing: &str, known: &Heads) -> CommandResult<SyncPage> {
         let result = (|| {
-            let result = page(self.read().document(space)?, space, known)?;
+            let result = self.stored_page(space, known)?;
             self.set_peer_state(
                 space,
                 pairing.as_bytes(),
@@ -167,13 +171,17 @@ impl SyncStore for WriteContext<'_> {
     ) -> CommandResult<SyncPage> {
         let result = (|| {
             let changes = decode_changes(changes)?;
-            let mut ack = frontier(self.read().document(space)?, base)?;
-            ack.apply_changes(changes.clone())?;
-            if !ack.get_missing_deps(&[]).is_empty() {
-                return Err(invalid());
-            }
+            let shared = if changes.is_empty() && self.read().real_heads(space)? == hashes(base) {
+                base.clone()
+            } else {
+                let mut ack = frontier(self.read().document(space)?, base)?;
+                ack.apply_changes(changes.clone())?;
+                if !ack.get_missing_deps(&[]).is_empty() {
+                    return Err(invalid());
+                }
+                heads(&ack)
+            };
             self.accept_sync_changes(space, changes)?;
-            let shared = heads(&ack);
             self.set_peer_state(
                 space,
                 pairing.as_bytes(),
@@ -195,6 +203,49 @@ impl SyncStore for WriteContext<'_> {
     }
 }
 impl WriteContext<'_> {
+    fn stored_page(&mut self, space: &str, known: &Heads) -> StorageResult<SyncPage> {
+        self.flush_document(space)?;
+        let Some(pending) =
+            self.read()
+                .slim_sync_hashes(space, &hashes(known), PAGE_CHANGES + 1)?
+        else {
+            return page(self.read().document(space)?, space, known);
+        };
+        let mut fetch = self
+            .connection()
+            .prepare("SELECT bytes FROM changes WHERE space = ?1 AND hash = ?2")?;
+        let mut frontier: BTreeSet<_> = known.iter().copied().collect();
+        let mut changes = Vec::new();
+        let mut size = 0;
+        for hash in pending.iter().take(PAGE_CHANGES) {
+            let bytes = fetch.query_row((space, hash.as_ref()), |r| r.get(0))?;
+            let change = Change::from_bytes(bytes).map_err(|_| StorageError::InvalidDatabase)?;
+            if change.hash() != *hash {
+                return Err(StorageError::InvalidDatabase);
+            }
+            if change.raw_bytes().len() > PAGE_BYTES {
+                return Err(invalid());
+            }
+            size += change.raw_bytes().len();
+            if size > PAGE_BYTES {
+                break;
+            }
+            for dep in change.deps() {
+                frontier.remove(&dep.0);
+            }
+            frontier.insert(hash.0);
+            changes.push(encode(&change));
+        }
+        Ok(SyncPage {
+            protocol: PROTOCOL,
+            space: space.into(),
+            base: known.clone(),
+            heads: frontier.into_iter().collect(),
+            complete: changes.len() == pending.len(),
+            changes,
+        })
+    }
+
     pub fn sync_known(&mut self, space: &str, pairing: &str) -> StorageResult<Heads> {
         if self.sync_space_exists(space)? {
             Ok(self
@@ -225,30 +276,32 @@ impl WriteContext<'_> {
         Ok(graph)
     }
     fn accept_sync_changes(&mut self, space: &str, changes: Vec<Change>) -> StorageResult<()> {
-        let graph = self.read().document(space)?;
-        let new = changes
-            .iter()
-            .any(|c| graph.get_change_by_hash(&c.hash()).is_none());
-        if new {
-            let before = crate::spaces::domain_projections(graph)?;
-            let mut merged = graph.clone();
-            merged.apply_changes(changes.clone())?;
-            compatible(&merged)?;
-            let after = crate::spaces::domain_projections(&merged)?;
-            let cards = self
-                .connection()
-                .prepare(
-                    "SELECT card FROM card_editing WHERE space = ?1 AND pending_id IS NOT NULL",
-                )?
-                .query_map([space], |r| r.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            for card in cards {
-                let key = format!("card:{card}");
-                if before.get(&key) != after.get(&key) {
-                    self.finish_pending_text(space, &card)?;
+        if !changes.is_empty() {
+            let graph = self.read().document(space)?;
+            if changes
+                .iter()
+                .any(|c| graph.get_change_by_hash(&c.hash()).is_none())
+            {
+                let before = crate::spaces::domain_projections(graph)?;
+                let mut merged = graph.clone();
+                merged.apply_changes(changes.clone())?;
+                compatible(&merged)?;
+                let after = crate::spaces::domain_projections(&merged)?;
+                let cards = self
+                    .connection()
+                    .prepare(
+                        "SELECT card FROM card_editing WHERE space = ?1 AND pending_id IS NOT NULL",
+                    )?
+                    .query_map([space], |r| r.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                for card in cards {
+                    let key = format!("card:{card}");
+                    if before.get(&key) != after.get(&key) {
+                        self.finish_pending_text(space, &card)?;
+                    }
                 }
+                self.apply_changes(space, changes)?;
             }
-            self.apply_changes(space, changes)?;
         }
         let snapshot = {
             let (graph, index) = self.read().space(space)?;
@@ -270,21 +323,35 @@ impl WriteContext<'_> {
             if page.protocol != PROTOCOL {
                 return Err(incompatible());
             }
-            if page.space != space || self.sync_known(space, pairing)? != page.base {
+            if page.space != space {
                 return Err(invalid());
             }
             let changes = decode_changes(&page.changes)?;
             let existing = self.sync_space_exists(space)?;
-            let mut ack = if existing {
-                frontier(self.read().document(space)?, &page.base)?
+            if existing {
+                if self.sync_known(space, pairing)? != page.base {
+                    return Err(invalid());
+                }
+                if !changes.is_empty()
+                    || page.base != page.heads
+                    || self.read().real_heads(space)? != hashes(&page.base)
+                {
+                    let mut ack = frontier(self.read().document(space)?, &page.base)?;
+                    ack.apply_changes(changes.clone())?;
+                    if !ack.get_missing_deps(&[]).is_empty() || heads(&ack) != page.heads {
+                        return Err(invalid());
+                    }
+                }
+                self.accept_sync_changes(space, changes)?;
             } else {
-                self.incoming_graph(space, pairing)?
-            };
-            ack.apply_changes(changes.clone())?;
-            if !ack.get_missing_deps(&[]).is_empty() || heads(&ack) != page.heads {
-                return Err(invalid());
-            }
-            if !existing {
+                let mut ack = self.incoming_graph(space, pairing)?;
+                if heads(&ack) != page.base {
+                    return Err(invalid());
+                }
+                ack.apply_changes(changes.clone())?;
+                if !ack.get_missing_deps(&[]).is_empty() || heads(&ack) != page.heads {
+                    return Err(invalid());
+                }
                 for change in &changes {
                     self.connection().execute(
                         "INSERT INTO sync_incoming VALUES (?1,?2,?3,?4) ON CONFLICT DO NOTHING",
@@ -305,17 +372,13 @@ impl WriteContext<'_> {
                     "DELETE FROM sync_incoming WHERE space = ?1 AND pairing = ?2",
                     (space, pairing),
                 )?;
-            } else {
-                self.accept_sync_changes(space, changes)?;
-            }
-            let has_contents = {
                 let (graph, index) = self.read().space(space)?;
-                crate::spaces::snapshot_indexed(graph, index, space, true)?
+                if crate::spaces::snapshot_indexed(graph, index, space, true)?
                     .contents
-                    .is_some()
-            };
-            if !has_contents {
-                return Err(invalid());
+                    .is_none()
+                {
+                    return Err(invalid());
+                }
             }
             self.set_peer_state(
                 space,
@@ -331,7 +394,7 @@ impl WriteContext<'_> {
     }
     pub fn outgoing_sync_page(&mut self, space: &str, pairing: &str) -> StorageResult<SyncPage> {
         let known = self.sync_known(space, pairing)?;
-        page(self.read().document(space)?, space, &known)
+        self.stored_page(space, &known)
     }
     pub fn acknowledge_sync(
         &mut self,
@@ -346,8 +409,9 @@ impl WriteContext<'_> {
             if page.space != space || !page.changes.is_empty() {
                 return Err(invalid());
             }
-            let graph = self.read().document(space)?;
-            frontier(graph, &page.heads)?;
+            if self.read().real_heads(space)? != hashes(&page.heads) {
+                frontier(self.read().document(space)?, &page.heads)?;
+            }
             self.set_peer_state(
                 space,
                 pairing.as_bytes(),

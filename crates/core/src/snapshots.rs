@@ -10,7 +10,7 @@ use crate::{
 };
 
 pub const MAX_ARCHIVE_BYTES: usize = 128 * 1024 * 1024;
-pub const MAX_ARCHIVE_CHANGES: usize = 32_768;
+pub const MAX_ARCHIVE_CHANGES: usize = 65_536;
 pub const MAX_ARCHIVE_UPLOAD_CHUNK_BYTES: usize = 1024 * 1024;
 
 pub(crate) fn archive_schema() -> utoipa::openapi::schema::Object {

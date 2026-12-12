@@ -106,6 +106,15 @@ try {
     await writeFile(resolve(directory, 'jq.mjs'), 'const q=Bun.argv.at(-2);const data=await Bun.file(Bun.argv.at(-1)).json();if(q===".android.packages[]")for(const p of data.android.packages)console.log(p);else console.log(q.slice(1).split(".").reduce((v,k)=>v[k],data));\n');
     await writeFile(resolve(bin, 'jq'), '#!/usr/bin/env bash\nexec "$TEST_BUN" "$FAKE_JQ" "$@"\n'); await chmod(resolve(bin, 'jq'), 0o755);
     await writeFile(resolve(bin, 'curl'), '#!/usr/bin/env bash\nset -euo pipefail\n[[ $# == 7 && $1 == --fail && $2 == --location && $3 == --retry && $4 == 3 && $5 == https://dl.google.com/android/repository/pinned-platform-tools.zip && $6 == -o ]]\nif [[ $DOWNLOAD_STATUS != 0 ]]; then exit "$DOWNLOAD_STATUS"; fi\ncp "$FIXTURE_ARCHIVE" "$7"\n'); await chmod(resolve(bin, 'curl'), 0o755);
+    if (process.platform === 'win32') {
+      const unzip = resolve(bin, 'unzip');
+      await writeFile(unzip, `#!/usr/bin/env bash
+set -euo pipefail
+[[ $# == 4 && $1 == -q && $2 == "$RUNNER_TEMP/android-platform-tools.zip" && $3 == -d && $4 == "$sdk" ]]
+exec python -m zipfile -e "$2" "$4"
+`);
+      await chmod(unzip, 0o755);
+    }
     const script = resolve(directory, 'install.sh'); await writeFile(script, 'set -euo pipefail\n' + archiveInstall);
     const result = Bun.spawnSync([bash, '-c', 'export PATH="$1:$2:/usr/bin:$PATH"; exec /usr/bin/bash "$3"', '_', posix(bin), posix(resolve(root, 'temp/ci-tools')), posix(script)], {
       cwd:directory, env:{...process.env, versions:posix(versions), sdk:posix(sdk), RUNNER_TEMP:posix(runner), TEST_BUN:posix(process.execPath), FAKE_JQ:posix(resolve(directory,'jq.mjs')), FIXTURE_ARCHIVE:posix(archive), DOWNLOAD_STATUS:mode === 'download-failure' ? '23' : '0'}, stdin:'ignore', stdout:'pipe', stderr:'pipe', timeout:30000,
@@ -114,6 +123,9 @@ try {
     assert.equal(result.exitCode === 0, mode === 'valid', `${mode}: ${result.stderr}`);
     if (mode === 'download-failure') assert.equal(result.exitCode, 23);
     if (mode === 'corrupt-archive') assert.equal(await Bun.file(resolve(sdk, 'platform-tools/adb')).exists(), false, 'Checksum failure must prevent extraction');
+    if (['valid', 'wrong-revision', 'missing-properties'].includes(mode)) {
+      assert.equal(await Bun.file(resolve(sdk, 'platform-tools/adb')).text(), 'fixture', `${mode}: archive must be extracted before checking the revision`);
+    }
     if (mode === 'valid') assert.equal(await Bun.file(resolve(sdk, 'platform-tools/source.properties')).text(), 'Pkg.Revision=37.0.1\n');
   }
   const sdkSource = await Bun.file(resolve(root, 'scripts/check-android-sdk.sh')).text();

@@ -1003,6 +1003,93 @@ async fn space_list_without_contents_matches_full_summary_metadata() {
 }
 
 #[tokio::test]
+async fn listing_uncached_spaces_keeps_the_active_document_in_cache() {
+    let (dir, storage, admin) = setup().await;
+    for id in 1..=17 {
+        run!(&storage, admin, create, creation(id, id, "Inbox")).unwrap();
+    }
+    storage.shutdown().await.unwrap();
+    let storage = Storage::open(dir.path().join("spaces.db")).await.unwrap();
+    let active = fresh(&storage, &admin, 18, 1).await;
+    for id in [19, 20] {
+        let listing = run!(
+            &storage,
+            admin,
+            list,
+            req(
+                id,
+                ListSpaces {
+                    include_trashed: true,
+                    include_contents: Some(false),
+                }
+            )
+        )
+        .unwrap()
+        .result;
+        assert_eq!(listing.spaces.len(), 17);
+        assert_eq!(listing.spaces.first().unwrap().version, active.version);
+        storage
+            .read(|ctx| {
+                assert!(ctx.cached_space(&sid(1))?.is_some());
+                assert!(ctx.cached_space(&sid(2))?.is_none());
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn one_board_refresh_does_not_evict_an_oversized_write_but_switching_boards_does() {
+    let (_dir, storage, admin) = setup().await;
+    storage
+        .run_cached(|_, cache| {
+            cache.set_byte_limit(1);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let other = run!(&storage, admin, create, creation(1, 2, "Other"))
+        .unwrap()
+        .result;
+    let active = run!(&storage, admin, create, creation(2, 1, "Main"))
+        .unwrap()
+        .result;
+    for id in [3, 4] {
+        assert_eq!(fresh(&storage, &admin, id, 2).await, other);
+        let cached = storage
+            .read(|ctx| {
+                Ok((
+                    ctx.cached_space(&sid(1))?.is_some(),
+                    ctx.cached_space(&sid(2))?.is_some(),
+                ))
+            })
+            .await
+            .unwrap();
+        assert_eq!(cached, (id == 3, id == 4));
+    }
+    assert_eq!(fresh(&storage, &admin, 5, 1).await, active);
+    let updated = run!(
+        &storage,
+        admin,
+        rename,
+        rename_req(6, 1, "Updated", active.version)
+    )
+    .unwrap()
+    .result;
+    let changed = run!(
+        &storage,
+        admin,
+        rename,
+        rename_req(7, 2, "Changed", other.version)
+    )
+    .unwrap()
+    .result;
+    assert_eq!(fresh(&storage, &admin, 8, 1).await, updated);
+    assert_eq!(fresh(&storage, &admin, 9, 2).await, changed);
+}
+
+#[tokio::test]
 async fn compact_summary_rebuilds_after_a_committed_change_and_restart() {
     let (dir, storage, admin) = setup().await;
     run!(&storage, admin, create, creation(1, 1, "Alpha")).unwrap();

@@ -431,19 +431,20 @@ impl WriteContext<'_> {
             .map_err(StorageError::from)?;
         let mut result = Vec::new();
         for space in spaces {
-            let summary = if let Some((graph, index)) = self.read().cached_space(&space)? {
-                snapshot_summary_indexed(graph, index, &space, false)?
-            } else if crate::document::uses_compacted_summary(self.connection(), &space)? {
-                summary_cache::read_or_rebuild(self, &space)?
-            } else {
-                let (graph, index) = self.read().space(&space)?;
-                snapshot_summary_indexed(graph, index, &space, false)?
-            };
+            let mut isolated = WriteContext::new(self.connection(), None);
+            let (summary, reader) =
+                if let Some((graph, index)) = self.read().cached_space(&space)? {
+                    let summary = snapshot_summary_indexed(graph, index, &space, false)?;
+                    (summary, self.read())
+                } else {
+                    let summary = summary_cache::read_or_rebuild(&mut isolated, &space)?;
+                    (summary, isolated.read())
+                };
             if let Some(snap) = summary {
                 result.push(snap);
             } else {
                 let snap = {
-                    let (graph, index) = self.read().space(&space)?;
+                    let (graph, index) = reader.space(&space)?;
                     snapshot_indexed(graph, index, &space, include_purged)
                 };
                 match snap {

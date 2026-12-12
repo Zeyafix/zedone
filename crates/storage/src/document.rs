@@ -65,7 +65,6 @@ pub(crate) fn decode_recorded_blob(stored: Vec<u8>) -> StorageResult<Vec<u8>> {
 const MAX_CACHED_SPACES: usize = 16;
 const MAX_CACHED_BYTES: usize = 64 * 1024 * 1024;
 const STREAM_LOAD_THRESHOLD_BYTES: usize = 4 * 1024 * 1024;
-const SUMMARY_COMPACT_THRESHOLD_BYTES: usize = 16 * 1024 * 1024;
 const APPLY_BATCH_SIZE: usize = 64;
 const HEADER_PREFIX_BYTES: i64 = 512;
 const AUTOMERGE_MAGIC: [u8; 4] = [0x85, 0x6f, 0x4a, 0x83];
@@ -183,6 +182,8 @@ pub(crate) struct DocumentCache {
     data_version: Option<i64>,
     local_gen: Option<i64>,
     slim_threshold: usize,
+    byte_limit: usize,
+    defer_next_miss: bool,
 }
 
 impl DocumentCache {
@@ -193,7 +194,15 @@ impl DocumentCache {
             data_version: None,
             local_gen: None,
             slim_threshold: STREAM_LOAD_THRESHOLD_BYTES,
+            byte_limit: MAX_CACHED_BYTES,
+            defer_next_miss: false,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_byte_limit(&mut self, bytes: usize) {
+        self.byte_limit = bytes;
+        self.evict_if_needed();
     }
 
     #[cfg(test)]
@@ -203,6 +212,7 @@ impl DocumentCache {
 
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
+        self.defer_next_miss = false;
         self.data_version = None;
         self.local_gen = None;
     }
@@ -211,7 +221,7 @@ impl DocumentCache {
         let dv = data_version(connection)?;
         let generation = doc_gen(connection)?;
         if self.data_version != Some(dv) || self.local_gen != Some(generation) {
-            self.entries.clear();
+            self.clear();
             self.data_version = Some(dv);
             self.local_gen = Some(generation);
         }
@@ -236,7 +246,7 @@ impl DocumentCache {
 
     fn evict_if_needed(&mut self) {
         while self.entries.len() > MAX_CACHED_SPACES
-            || (self.entries.len() > 1 && self.total_bytes() > MAX_CACHED_BYTES)
+            || (self.entries.len() > 1 && self.total_bytes() > self.byte_limit)
         {
             let Some(oldest) = self
                 .entries
@@ -250,18 +260,21 @@ impl DocumentCache {
         }
     }
 
-    fn ensure_loaded(&mut self, connection: &Connection, space: &str) -> StorageResult<()> {
+    fn admit_read(&mut self, connection: &Connection, space: &str) -> StorageResult<bool> {
         if let Some(entry) = self.entries.get_mut(space) {
             self.tick = self.tick.wrapping_add(1);
             entry.last_used = self.tick;
-            return Ok(());
+            return Ok(true);
+        }
+        if std::mem::take(&mut self.defer_next_miss) && !self.entries.is_empty() {
+            return Ok(false);
         }
         let mut loaded = load_space_with_threshold(connection, space, self.slim_threshold)?;
         self.tick = self.tick.wrapping_add(1);
         loaded.last_used = self.tick;
         self.entries.insert(space.to_owned(), loaded);
         self.evict_if_needed();
-        Ok(())
+        Ok(true)
     }
 
     fn get(&self, space: &str) -> Option<&CachedSpace> {
@@ -280,12 +293,16 @@ impl DocumentCache {
         gen_after: i64,
     ) {
         if gen_before.checked_add(flushed.expected_gen_bumps) == Some(gen_after) {
+            let wrote_documents = !flushed.spaces.is_empty();
             for (space, mut cached) in flushed.spaces {
                 self.tick = self.tick.wrapping_add(1);
                 cached.last_used = self.tick;
                 self.entries.insert(space, cached);
             }
             self.evict_if_needed();
+            if wrote_documents {
+                self.defer_next_miss = self.total_bytes() > self.byte_limit;
+            }
             self.local_gen = Some(gen_after);
             self.data_version = data_version(connection).ok();
         } else {
@@ -739,10 +756,6 @@ fn load_space_with_threshold(
     })
 }
 
-pub(crate) fn uses_compacted_summary(connection: &Connection, space: &str) -> StorageResult<bool> {
-    Ok(space_raw_bytes(connection, space)? > SUMMARY_COMPACT_THRESHOLD_BYTES)
-}
-
 pub(crate) fn load_compacted_space(
     connection: &Connection,
     space: &str,
@@ -891,8 +904,7 @@ impl<'a> ReadContext<'a> {
             false
         } else if let Some(cache) = self.cache.as_deref_mut() {
             if cache.can_serve(self.connection, self.expected_gen_bumps)? {
-                cache.ensure_loaded(self.connection, space)?;
-                true
+                cache.admit_read(self.connection, space)?
             } else {
                 cache.clear();
                 false

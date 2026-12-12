@@ -32,8 +32,12 @@ if (mode !== "--conflicts") for (const args of [
   ["clippy", "--all-targets", "--locked", "--offline", "--", "-D", "warnings"],
   ["test", "--locked", "--offline"],
 ]) run(["cargo", `+${versions.rust}`, args[0], "--manifest-path", "ui/src-tauri/Cargo.toml", ...args.slice(1)]);
-run(["cargo", `+${versions.rust}`, "build", "--manifest-path", "ui/src-tauri/Cargo.toml", "--bin", "serve-shell", "--bin", "zedone-desktop", "--example", "shell-fixture", "--example", "update-fixture", "--example", "maintenance-fixture", "--example", "cleanup-fixture", "--locked", "--offline"]);
-if (mode !== "--conflicts") run(["cargo", `+${versions.rust}`, "build", "-p", "zedone-adapters", "--bin", "zedone", "--locked", "--offline"]);
+if (mode === "--conflicts") {
+  run(["cargo", `+${versions.rust}`, "build", "--manifest-path", "ui/src-tauri/Cargo.toml", "--example", "shell-fixture", "--locked", "--offline"]);
+} else {
+  run(["cargo", `+${versions.rust}`, "build", "--manifest-path", "ui/src-tauri/Cargo.toml", "--bin", "serve-shell", "--bin", "zedone-desktop", "--example", "shell-fixture", "--example", "update-fixture", "--example", "maintenance-fixture", "--example", "cleanup-fixture", "--locked", "--offline"]);
+  run(["cargo", `+${versions.rust}`, "build", "--manifest-path", "ui/src-tauri/Cargo.toml", "-p", "zedone-adapters", "--bin", "zedone", "--locked", "--offline"]);
+}
 if (mode !== "--conflicts") run([process.execPath, "scripts/check-desktop-lifecycle.mjs"]);
 run([process.execPath, "scripts/check-ui-browser.mjs", mode || "--main"]);
 if (mode !== "--conflicts") {

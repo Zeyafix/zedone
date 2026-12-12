@@ -20,8 +20,10 @@ open_decisions: [DEC-001, DEC-002, DEC-003, DEC-004, DEC-005, DEC-006, DEC-007, 
 blocking_current_stage: [BUG-039, BUG-040, BUG-041, BUG-042]
 blocking_current_step: [BUG-039, BUG-040, BUG-041, BUG-042]
 visual_exploration: "Графит, Шов и Минерал интегрированы PR #48 как примеры; в P05.01 применены как ориентиры структуры с утверждёнными цветами. Windows/Android UI проверен локально; EV-064/LOG-308."
-last_event: LOG-1287
+last_event: LOG-1288
 ```
+
+LOG-1288. По поручению разработчика в отдельной ветке `ci/optimize-tests-and-ci` от `nightly` (`771343c`) выполнена оптимизация тестов, кэшей и матрицы CI (CI.20): матрица сокращена с 39 до 23 outcomes и с 31 до 16 worker jobs (4 Linux без `max-parallel: 2`, 4 Windows, 7 Android, 1 Windows environment) с сохранением всех 4 обязательных gates и проверок качества; сняты устаревшие P01/P02 prototype CI jobs (активные guards перенесены в `check-product.mjs --host-tests`), 12 Android `pairing-*` консолидированы в 3 подготовленных suite, введены однописательские кэши `zedone-rust-v2`, ускорены release/unsafe/comment/Android-сборки и распараллелены Rust/Playwright-тесты. Все локальные проверки и тесты прошли; фактическое wall-time `< 10` минут в GitHub Actions подтверждается удалённым прогоном после публикации ветки. Статусы P09.01 и BUG-039..042 не менялись; незакоммиченные документы `test/p09-01-nightly-88` сохранены в локальном `stash@{0}`. [EV-227](verification/EV-227-ci-test-optimization.md)
 
 LOG-1287. В [PR #186](https://github.com/Zeyafix/zedone/pull/186) на `cbe30ab` [windows-checks (prototype-native)](https://github.com/Zeyafix/zedone/actions/runs/49005943091/job/150733512582) остановился из-за отсутствия `unzip` в Git Bash. На Windows тест распаковывает архив через Python и проверяет аргументы команды и содержимое файла. Установка SDK в Linux не менялась. Локально на Windows в `prototypes` прошёл `bun run check --host-native` (175 тестов Rust, пять сценариев установки platform-tools). Дождаться CI на исправленной ревизии и после интеграции повторить BUG-039/040/041/042 на подписанном Nightly. P09.01 остаётся заблокирован.
 

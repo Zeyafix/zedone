@@ -24,19 +24,32 @@ if [[ $tool == jq ]]; then printf '%s\n' "$TEST_RUST"; fi
 if [[ $tool == cargo ]]; then test "$CARGO_TARGET_DIR" = "$TEST_ROOT/target"; fi
 if [[ $tool == "${FAIL_TOOL:-}" ]]; then exit 23; fi
 STUB
-for tool in chmod bun jq cargo; do
+for tool in chmod bun jq cargo mkdir cp; do
     cp "$fixture/stub" "$fixture/bin/$tool"
     chmod +x "$fixture/bin/$tool"
 done
 export CALLS="$fixture/calls.log" TEST_ROOT="$root" TEST_RUST=fixture-rust
 export PATH="$fixture/bin:$PATH"
 helper="$root/scripts/prepare-android-shell-ci.sh"
-for suite in shell pairing-agent pairing-tags-convergence pairing-tags-names pairing-tags-deletion pairing-fields pairing-fields-space pairing-fields-column pairing-history pairing-placements pairing-container-deletion pairing-positions-cross pairing-positions-same pairing-tags; do
+for suite in shell pairing-standard pairing-tags pairing-positions-agent; do
     : > "$CALLS"
     CI=true bash "$helper" "$suite"
-    printf '%s\n' 'chmod <+x> <ui/src-tauri/gen/android/gradlew>' 'bun <scripts/build-ui-android.mjs> <x86_64>' > "$fixture/expected.log"
     if [[ $suite == shell ]]; then
-        printf '%s\n' 'jq <-r> <.rust> <scripts/environment-versions.json>' "cargo <+$TEST_RUST> <build> <--manifest-path> <ui/src-tauri/Cargo.toml> <--example> <shell-fixture> <--locked> <--offline>" >> "$fixture/expected.log"
+        printf '%s\n' \
+            'chmod <+x> <ui/src-tauri/gen/android/gradlew>' \
+            'jq <-r> <.rust> <scripts/environment-versions.json>' \
+            'bun <scripts/build-ui-android.mjs> <x86_64>' \
+            "cargo <+$TEST_RUST> <build> <--manifest-path> <ui/src-tauri/Cargo.toml> <--example> <shell-fixture> <--locked> <--offline>" > "$fixture/expected.log"
+    else
+        printf '%s\n' \
+            'chmod <+x> <ui/src-tauri/gen/android/gradlew>' \
+            'jq <-r> <.rust> <scripts/environment-versions.json>' \
+            'bun <scripts/build-ui-android.mjs> <x86_64> <--no-android-test>' \
+            'mkdir <-p> <temp>' \
+            'cp <ui/src-tauri/gen/android/app/build/outputs/apk/x86_64/debug/app-x86_64-debug.apk> <temp/pairing-production-x86_64-debug.apk>' \
+            'bun <scripts/build-ui-android.mjs> <x86_64> <--pairing-acceptance>' \
+            "cargo <+$TEST_RUST> <test> <-p> <zedone-adapters> <--lib> <--no-run> <--locked> <--offline>" \
+            "cargo <+$TEST_RUST> <build> <-p> <zedone-adapters> <--bin> <zedone> <--locked> <--offline>" > "$fixture/expected.log"
     fi
     cmp "$CALLS" "$fixture/expected.log"
 done

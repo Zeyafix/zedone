@@ -13,6 +13,79 @@ cancelled run до адресного повтора; успешная PR мат
 и pinned release-source проверены: P08.00 принят в scope EV-170/EV-171.
 Полная поставка/критерий T11 остаются последующими шагами, без нового UI claim.
 
+## Оптимизация тестов, кэшей и матрицы CI — CI.20
+
+CI.20 сокращает полную применимую матрицу с 39 до 23 outcomes (11 host, 9 Android,
+3 Windows environment) и число активных параллельных runner jobs с 31 до 16
+(4 Linux без `max-parallel: 2`, 4 Windows, 7 Android, 1 Windows environment),
+чтобы не упираться в лимит 20 одновременных runners, без ослабления проверок,
+strict aggregates, SHA-pinning, `contents: read`, `--locked --offline` и запрета
+`unsafe_code`. Четыре обязательных gate (`check (ubuntu-24.04)`,
+`check (windows-2025)`, `android`, `environment (windows-2025)`) и пути workflow
+сохранены.
+
+- **Удалены устаревшие prototype CI jobs**: после завершения P01–P08 сняты
+  обязательные `prototype-ui`, `prototype-native` и `prototype-arm64`; активные
+  guards (`check-host-ci-suites.mjs`, `check-android-ci-suites.mjs`,
+  `check-android-webview-target.mjs`) перенесены в `scripts/check-product.mjs`
+  (`--host-tests` и полный режим). Локальные команды `prototypes/` сохранены.
+- **Сжата матрица Android (20 → 7 suites)**:
+  - `product-native`: владелец Android infra controls, negative control отказа
+    компилятора, записи SDK-кэша, всех 4 ABI probes и перекрытия
+    `--android-prepare` с загрузкой эмулятора;
+  - `product-arm64`: запускает `--android-abi` (`aarch64` release + `checkUnsafe`
+    для `aarch64-linux-android` и `x86_64-linux-android`, без дублирующего
+    `product-x86_64` и без `setup-java`);
+  - `shell` и `shell-arm64`: прежний UI/ARM64 APK; `:app:assemble*AndroidTest`
+    пропускается для `--pairing-acceptance` и `--no-android-test`;
+  - три парных suite вместо двенадцати (`pairing-standard`, `pairing-tags` через
+    `--ci-tags`, `pairing-positions-agent`) сохраняют все сценарии, тайм-ауты
+    240s/25s, TLS/права/replay/restart/reverse и SHA-restoration/cleanup;
+    `prepare-android-shell-ci.sh` перекрывает сборку production/acceptance APK,
+    хост-теста `zedone-adapters` и `zedone` CLI с загрузкой эмулятора (`-cores 4`,
+    целевые Rust targets по suite).
+- **Кэши и подготовка инструментов**:
+  - введены однописательские пространства `zedone-rust-v2` на host и 4
+    изолированных Android-пространства (`android-product-native`,
+    `android-product-arm64`, `android-shell-x86_64` с писателем `pairing-standard`,
+    `android-shell-arm64`);
+  - Gradle `cache-dependency-path` исправлен на `ui/src-tauri/`; Tauri CLI
+    оставлен только для `shell`/`pairing-*` (`shell` — единственный писатель);
+  - `setup-node` пропущен в `product`/`product-build`; на Windows Playwright
+    ставит `--only-shell chromium` без `--with-deps` (на Linux `--with-deps`
+    сохранён).
+- **Сборка и параллелизация тестов без потери assertions**:
+  - `scripts/comment-policy.json` сузил область `ui/src-tauri/gen/android/app/src`
+    до отслеживаемых путей (`main/java`, `main/res`, `main/AndroidManifest.xml`,
+    `androidTest`), чтобы сгенерированные `jniLibs/` и `assets/` не вызывали
+    повторную сборку `crates/core/build.rs` внутри Gradle `android-studio-script`;
+    `scripts/source-comments.mjs` объединяет проверку `.ps1` в один вызов `pwsh`
+    с прежней `XDG_*`-изоляцией и узким `cargo:rerun-if-changed`;
+  - `scripts/check-product.mjs` собирает release с `--lib --bins` (тестовые цели
+    остаются под `clippy --all-targets`, `cargo test` и `checkUnsafe`), а
+    `checkUnsafe()` проверяет все bin/test цели одним параллельным `cargo check
+    --workspace --bins --tests --all-features --keep-going` по имени цели и
+    каноническому пути файла;
+  - `scripts/check-ui.mjs` в `--conflicts` собирает только `--example shell-fixture`,
+    а в `--main` собирает `zedone` через `ui/src-tauri/Cargo.toml` для переиспользования
+    скомпилированных крейтов;
+  - `[profile.dev.package.automerge]` и `[profile.dev.package.miniz_oxide]`
+    получили `opt-level = 2` (крейты workspace остаются в полном debug);
+    из `crates/storage/src/snapshot/tests.rs` убраны неиспользуемые вызовы
+    `doc.get_change_by_hash()` при сохранении всех 42 577 изменений и проверок;
+    два последовательных цикла в `crates/adapters/tests/commands/acceptance.rs`
+    разделены на 26 параллельных `#[tokio::test]`; `check-ui-browser.mjs`
+    разбивает `--main` на 5 параллельных срезов (`setup`, `workspace`, `editor`,
+    `board`, `touch`) и выполняет 12 изолированных `--conflicts` сценариев с
+    параллелизмом 3; `check-ui-installation-cleanup.mjs` переиспользует браузер
+    на каждый `executablePath` (параллелизм 3); `prototypes/scripts/check-ci-rust.mjs`
+    выполняет 30 PowerShell-кейсов в одном запуске `pwsh`.
+
+Локальные проверки и замеры компонентов зафиксированы в
+[EV-227](../agent/verification/EV-227-ci-test-optimization.md); фактическое
+wall-time `< 10` минут в GitHub Actions подтверждается удалённым прогоном CI
+после публикации ветки (с прогревом новых кэшей `zedone-rust-v2` на первом прогоне).
+
 ## Android tags: отдельные бюджеты трёх fixtures — FIX.17
 
 PR161/head9fe6e6a дважды исчерпал15m общего `pairing-tags`: все три

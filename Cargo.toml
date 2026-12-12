@@ -26,3 +26,9 @@ axum = { version = "=0.8.9", default-features = false, features = ["http1", "jso
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+[profile.dev.package.automerge]
+opt-level = 2
+
+[profile.dev.package.miniz_oxide]
+opt-level = 2

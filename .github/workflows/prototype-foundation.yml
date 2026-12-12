@@ -37,11 +37,10 @@ jobs:
     if: needs.routing.outputs.required == 'true'
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
-        suite: [product, product-build, shell, shell-conflicts, prototype-ui]
+        suite: [product, product-build, shell, shell-conflicts]
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ (matrix.suite == 'shell' || matrix.suite == 'product-build') && 15 || 10 }}
+    timeout-minutes: 10
     defaults:
       run:
         shell: pwsh
@@ -52,16 +51,12 @@ jobs:
       - uses: ./.github/actions/prepare-host-check
         with:
           suite: ${{ matrix.suite }}
-      - name: Check product boundaries, contract and unsafe rejection
+      - name: Check product boundaries, contract and CI guards
         if: matrix.suite == 'product'
         run: bun scripts/check-product.mjs --host-tests
       - name: Check product release and unsafe rejection
         if: matrix.suite == 'product-build'
         run: bun scripts/check-product.mjs --host-build
-      - name: Check all prototype Rust, contracts, release and browser scenarios
-        if: matrix.suite == 'prototype-ui'
-        working-directory: prototypes
-        run: bun run check
       - name: Check shared UI shell and real product HTTP in Chromium
         if: matrix.suite == 'shell'
         run: bun run ui:check --main
@@ -93,11 +88,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [shell, shell-conflicts, product, product-build, prototype-ui, prototype-native]
+        suite: [shell, product, product-build, shell-conflicts]
     runs-on: windows-2025
-    # The shell also builds its large-import fixture in release mode.
-    # The warm workflow target remains 10 minutes.
-    timeout-minutes: ${{ matrix.suite == 'shell' && 25 || 20 }}
+    timeout-minutes: ${{ matrix.suite == 'shell' && 15 || 12 }}
     defaults:
       run:
         shell: pwsh
@@ -108,20 +101,12 @@ jobs:
       - uses: ./.github/actions/prepare-host-check
         with:
           suite: ${{ matrix.suite }}
-      - name: Check product boundaries, contract and unsafe rejection
+      - name: Check product boundaries, contract and CI guards
         if: matrix.suite == 'product'
         run: bun scripts/check-product.mjs --host-tests
       - name: Check product release and unsafe rejection
         if: matrix.suite == 'product-build'
         run: bun scripts/check-product.mjs --host-build
-      - name: Check prototype Rust, restart probe and generated contracts
-        if: matrix.suite == 'prototype-native'
-        working-directory: prototypes
-        run: bun run check --host-native
-      - name: Check prototype release, Vue and HTTP in Chromium
-        if: matrix.suite == 'prototype-ui'
-        working-directory: prototypes
-        run: bun run check --host-ui
       - name: Check shared UI shell and real product HTTP in Chromium
         if: matrix.suite == 'shell'
         run: bun run ui:check --main

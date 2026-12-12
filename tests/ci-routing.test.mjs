@@ -126,10 +126,11 @@ test("all workflows route both branches without event path filters and retain st
       expect(matrix.needs).toBe("routing");
       expect(matrix.if).toBe("needs.routing.outputs.required == 'true'");
       if (file !== "windows-environment") {
-        const [extended, cold, normal] = file === "android-environment" ? [["product-native", "product-arm64"], 25, 15]
-          : matrices[index] === "linux-checks" ? [["shell", "product-build"], 15, 10] : [["shell"], 25, 20];
+        const [extended, cold, normal] = file === "android-environment" ? [["product-native", "shell"], 15, 12]
+          : matrices[index] === "linux-checks" ? [[], 10, 10] : [["shell"], 15, 12];
         for (const suite of matrix.strategy.matrix.suite) {
-          const budget = runInNewContext(matrix["timeout-minutes"].replace(/^\$\{\{\s*|\s*\}\}$/g, ""), { matrix: { suite } });
+          const raw = matrix["timeout-minutes"];
+          const budget = typeof raw === "number" ? raw : runInNewContext(raw.replace(/^\$\{\{\s*|\s*\}\}$/g, ""), { matrix: { suite } });
           expect(budget).toBe(extended.includes(suite) ? cold : normal);
         }
       }
@@ -159,7 +160,8 @@ test("Rust, Gradle and Tauri writers recognize both integration branches and rej
     expect(evaluate(gradle.with["cache-read-only"], { github: { ref } })).toBe(!trusted);
     for (const passed of [false, true]) {
       const condition = tauri.if.replaceAll("steps.tauri-cache.outputs.cache-hit", "hit").replaceAll("steps.tauri-cache.outputs.cache-primary-key", "key");
-      expect(evaluate(condition, { github: { ref }, success: () => passed, hit: "false", key: "fixture" })).toBe(passed && trusted);
+      expect(evaluate(condition, { github: { ref }, matrix: { suite: "shell" }, success: () => passed, hit: "false", key: "fixture" })).toBe(passed && trusted);
+      expect(evaluate(condition, { github: { ref }, matrix: { suite: "pairing-standard" }, success: () => passed, hit: "false", key: "fixture" })).toBe(false);
     }
   }
   for (const path of [".github/actions/prepare-host-check/action.yml", ".github/workflows/android-environment.yml"]) {

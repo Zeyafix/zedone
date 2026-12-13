@@ -2,10 +2,7 @@ use automerge::{Automerge, Change, ChangeHash};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::HashMap,
-    io::{BufReader, Read, Seek, SeekFrom},
-};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 
 use crate::{Storage, StorageError, StorageResult};
 
@@ -17,18 +14,6 @@ pub(crate) const VERSION: u32 = 1;
 pub(crate) const HEADER: usize = 28;
 pub(crate) const DIGEST: usize = 32;
 const STREAM_BUF_BYTES: usize = 64 * 1024;
-
-pub(crate) struct ScannedEntry {
-    pub(crate) offset: u64,
-    pub(crate) len: u32,
-    pub(crate) deps: Vec<ChangeHash>,
-}
-
-pub(crate) struct ScannedSnapshot {
-    pub(crate) metadata: SnapshotMetadata,
-    pub(crate) entries: Vec<ScannedEntry>,
-    pub(crate) by_hash: HashMap<ChangeHash, usize>,
-}
 
 #[derive(Debug, Clone, Copy)]
 pub struct SnapshotLimits {
@@ -107,10 +92,7 @@ impl SpaceSnapshot {
         }
         let total_len = hex.len() / 2;
         check_limits(total_len, 0, limits)?;
-        let mut reader = HexReader {
-            bytes: hex.as_bytes(),
-            pos: 0,
-        };
+        let mut reader = HexReader::new(hex);
         let mut hasher = Sha256::new();
         let mut header = [0u8; HEADER];
         reader
@@ -250,27 +232,86 @@ impl<'a> HexReader<'a> {
     }
 }
 
-fn hex_nibble(byte: u8) -> Result<u8, std::io::Error> {
-    match byte {
-        b'0'..=b'9' => Ok(byte - b'0'),
-        b'a'..=b'f' => Ok(byte - b'a' + 10),
-        _ => Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "invalid hex",
-        )),
+pub(crate) const HEX_NIBBLES: [u8; 256] = {
+    let mut table = [u8::MAX; 256];
+    let digits = b"0123456789abcdef";
+    let mut i = 0;
+    while i < digits.len() {
+        table[digits[i] as usize] = i as u8;
+        i += 1;
     }
+    table
+};
+
+fn decode_hex_slice(src: &[u8], dst: &mut [u8]) -> Result<(), SnapshotError> {
+    let mut bad = 0u8;
+    for (slot, pair) in dst.iter_mut().zip(src.as_chunks::<2>().0) {
+        let hi = HEX_NIBBLES[pair[0] as usize];
+        let lo = HEX_NIBBLES[pair[1] as usize];
+        bad |= hi | lo;
+        *slot = (hi << 4) | lo;
+    }
+    if bad > 15 {
+        return Err(SnapshotError::Invalid);
+    }
+    Ok(())
+}
+
+pub(crate) fn decode_hex_bytes(
+    hex: &str,
+    limits: SnapshotLimits,
+) -> Result<Vec<u8>, SnapshotError> {
+    if hex.is_empty() || !hex.len().is_multiple_of(2) {
+        return Err(SnapshotError::Invalid);
+    }
+    let raw_len = hex.len() / 2;
+    check_limits(raw_len, 0, limits)?;
+    let mut out = vec![0u8; raw_len];
+    let src = hex.as_bytes();
+    let threads = if raw_len >= 256 * 1024 {
+        std::thread::available_parallelism()
+            .map(|n| n.get().clamp(1, 8))
+            .unwrap_or(1)
+    } else {
+        1
+    };
+    if threads <= 1 {
+        decode_hex_slice(src, &mut out)?;
+        return Ok(out);
+    }
+    let chunk_raw = raw_len.div_ceil(threads);
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(threads);
+        for (i, dst_chunk) in out.chunks_mut(chunk_raw).enumerate() {
+            let start = i * chunk_raw * 2;
+            let src_chunk = &src[start..start + dst_chunk.len() * 2];
+            handles.push(scope.spawn(move || decode_hex_slice(src_chunk, dst_chunk)));
+        }
+        for handle in handles {
+            handle.join().map_err(|_| SnapshotError::Invalid)??;
+        }
+        Ok::<(), SnapshotError>(())
+    })?;
+    Ok(out)
 }
 
 impl Read for HexReader<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let remaining_bytes = (self.bytes.len() - self.pos) / 2;
         let to_read = buf.len().min(remaining_bytes);
-        for slot in &mut buf[..to_read] {
-            let hi = hex_nibble(self.bytes[self.pos])?;
-            let lo = hex_nibble(self.bytes[self.pos + 1])?;
+        let end = self.pos + to_read * 2;
+        for (slot, pair) in buf
+            .iter_mut()
+            .zip(self.bytes[self.pos..end].as_chunks::<2>().0)
+        {
+            let hi = HEX_NIBBLES[pair[0] as usize];
+            let lo = HEX_NIBBLES[pair[1] as usize];
+            if hi | lo > 15 {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
             *slot = (hi << 4) | lo;
-            self.pos += 2;
         }
+        self.pos = end;
         Ok(to_read)
     }
 }
@@ -500,12 +541,12 @@ pub(crate) fn metadata_bytes(metadata: &SnapshotMetadata) -> Result<Vec<u8>, Sna
     serde_json::to_vec(metadata).map_err(|_| SnapshotError::Invalid)
 }
 
-pub(crate) fn scan_stream<R: Read + Seek>(
+fn scan_stream<R: Read + Seek>(
     reader: &mut R,
     total_len: u64,
     expected_file_sha256: Option<&[u8; 32]>,
     limits: SnapshotLimits,
-) -> Result<ScannedSnapshot, SnapshotError> {
+) -> Result<SnapshotMetadata, SnapshotError> {
     let total_usize = usize::try_from(total_len).map_err(|_| SnapshotError::LimitExceeded)?;
     check_limits(total_usize, 0, limits)?;
     if total_usize < HEADER + DIGEST {
@@ -550,11 +591,9 @@ pub(crate) fn scan_stream<R: Read + Seek>(
     if count > body_end.saturating_sub(pos) / 9 {
         return Err(SnapshotError::Invalid);
     }
-    let mut entries = Vec::with_capacity(count);
-    let mut by_hash = HashMap::with_capacity(count);
     let mut previous_hash: Option<ChangeHash> = None;
     let mut buf = Vec::new();
-    for index in 0..count {
+    for _ in 0..count {
         if body_end.saturating_sub(pos) < 8 {
             return Err(SnapshotError::Invalid);
         }
@@ -569,7 +608,6 @@ pub(crate) fn scan_stream<R: Read + Seek>(
         if len > body_end.saturating_sub(pos) {
             return Err(SnapshotError::Invalid);
         }
-        let record_offset = pos as u64;
         buf.resize(len, 0);
         buffered
             .read_exact(&mut buf)
@@ -582,13 +620,6 @@ pub(crate) fn scan_stream<R: Read + Seek>(
             return Err(SnapshotError::Invalid);
         }
         previous_hash = Some(hash);
-        let len_u32 = u32::try_from(len).map_err(|_| SnapshotError::LimitExceeded)?;
-        by_hash.insert(hash, index);
-        entries.push(ScannedEntry {
-            offset: record_offset,
-            len: len_u32,
-            deps: change.deps().to_vec(),
-        });
     }
     if pos != body_end {
         return Err(SnapshotError::Invalid);
@@ -607,11 +638,7 @@ pub(crate) fn scan_stream<R: Read + Seek>(
             return Err(SnapshotError::Invalid);
         }
     }
-    Ok(ScannedSnapshot {
-        metadata,
-        entries,
-        by_hash,
-    })
+    Ok(metadata)
 }
 
 fn archive_size(metadata_len: usize, changes: &[Change]) -> Result<usize, SnapshotError> {
@@ -667,9 +694,9 @@ pub(crate) fn verify_stream<R: Read + Seek>(
     expected_created_at_unix_ms: u64,
     limits: SnapshotLimits,
 ) -> Result<(), SnapshotError> {
-    let scanned = scan_stream(reader, total_len, Some(expected_sha256), limits)?;
-    if scanned.metadata.space != expected_space
-        || scanned.metadata.created_at_unix_ms != expected_created_at_unix_ms
+    let metadata = scan_stream(reader, total_len, Some(expected_sha256), limits)?;
+    if metadata.space != expected_space
+        || metadata.created_at_unix_ms != expected_created_at_unix_ms
     {
         return Err(SnapshotError::Invalid);
     }

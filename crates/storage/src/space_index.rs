@@ -312,13 +312,6 @@ impl SpaceIndex {
         Ok(())
     }
 
-    pub(crate) fn ingest_batch(&mut self, changes: &[Change]) -> StorageResult<()> {
-        for change in changes {
-            self.ingest_change(change)?;
-        }
-        Ok(())
-    }
-
     pub(crate) fn set_applied_heads(&mut self, heads: Vec<ChangeHash>) {
         self.applied_heads = heads;
     }

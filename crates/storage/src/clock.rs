@@ -141,6 +141,7 @@ impl Storage {
     ) -> StorageResult<R> {
         let registry = self.registry;
         let anchor = self.clock_anchor.clone();
+        let sender = self.sender.clone();
         self.run_cached(move |connection, cache| {
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             registry.check_version(&tx)?;
@@ -158,7 +159,6 @@ impl Storage {
                 deadline: Cell::new(None),
             };
             clock.now()?;
-            tx.execute_batch("SAVEPOINT command_work")?;
             let (outcome, panicked) = match std::panic::catch_unwind(AssertUnwindSafe(|| {
                 let mut context = WriteContext::new(&tx, Some(cache));
                 let result = work(&mut context, &clock)?;
@@ -172,34 +172,48 @@ impl Storage {
             if panicked {
                 cache.clear();
             }
-            if outcome.is_err() {
-                tx.execute_batch("ROLLBACK TO command_work")?;
-            }
-            tx.execute_batch("RELEASE command_work")?;
-            if clock.calendar.get() > calendar || clock.effective.get() > effective {
-                tx.execute(
-                    "UPDATE access_clock SET calendar_ms = max(calendar_ms, ?1),
-                        effective_ms = max(effective_ms, ?2) WHERE singleton = 1",
-                    [clock.calendar.get(), clock.effective.get()],
-                )?;
-            }
-            let gen_after = crate::document::doc_gen(&tx)?;
-            if tx.commit().is_err() {
-                cache.clear();
-                return Err(StorageError::OutcomeUnknown);
-            }
+            let clock_advanced =
+                clock.calendar.get() > calendar || clock.effective.get() > effective;
             match outcome {
                 Ok((result, flushed)) => {
+                    if clock_advanced {
+                        tx.execute(
+                            "UPDATE access_clock SET calendar_ms = max(calendar_ms, ?1),
+                                effective_ms = max(effective_ms, ?2) WHERE singleton = 1",
+                            [clock.calendar.get(), clock.effective.get()],
+                        )?;
+                    }
+                    let gen_after = crate::document::doc_gen(&tx)?;
+                    let defer_checkpoint = flushed.defer_wal_checkpoint;
                     let cleanup_uploads = flushed.cleanup_uploads;
+                    let restore_ckpt = crate::begin_deferred_checkpoint(&tx, defer_checkpoint);
+                    let committed = tx.commit();
+                    if committed.is_err() {
+                        crate::finish_deferred_checkpoint(connection, restore_ckpt);
+                        cache.clear();
+                        return Err(StorageError::OutcomeUnknown);
+                    }
                     cache.commit_flushed(connection, flushed, gen_before, gen_after);
                     if cleanup_uploads {
                         let _ = crate::archive_stage::cleanup_consumed(connection);
                     }
+                    crate::finish_deferred_checkpoint(connection, restore_ckpt);
+                    if defer_checkpoint {
+                        let _ = sender.try_send(crate::Message::Checkpoint);
+                    }
                     Ok(result)
                 }
                 Err(error) => {
-                    if !panicked && gen_after != gen_before {
-                        cache.clear();
+                    let _ = tx.rollback();
+                    if clock_advanced {
+                        let clock_tx =
+                            connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                        clock_tx.execute(
+                            "UPDATE access_clock SET calendar_ms = max(calendar_ms, ?1),
+                                effective_ms = max(effective_ms, ?2) WHERE singleton = 1",
+                            [clock.calendar.get(), clock.effective.get()],
+                        )?;
+                        clock_tx.commit()?;
                     }
                     Err(error)
                 }

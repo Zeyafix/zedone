@@ -1040,6 +1040,47 @@ async fn listing_uncached_spaces_keeps_the_active_document_in_cache() {
 }
 
 #[tokio::test]
+async fn first_read_that_would_exceed_the_shared_budget_preserves_the_last_write() {
+    let (_dir, storage, admin) = setup().await;
+    let other = run!(&storage, admin, create, creation(1, 2, "Other"))
+        .unwrap()
+        .result;
+    let bytes = storage
+        .read(|ctx| Ok(ctx.cached_space(&sid(2))?.unwrap().1.approx_bytes() * 2))
+        .await
+        .unwrap();
+    storage
+        .run_cached(move |_, cache| {
+            cache.set_byte_limit(bytes + bytes / 2);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let active = run!(&storage, admin, create, creation(2, 1, "Main"))
+        .unwrap()
+        .result;
+    assert_eq!(fresh(&storage, &admin, 3, 2).await, other);
+    storage
+        .read(|ctx| {
+            assert!(ctx.cached_space(&sid(1))?.is_some());
+            assert!(ctx.cached_space(&sid(2))?.is_none());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(fresh(&storage, &admin, 4, 2).await, other);
+    storage
+        .read(|ctx| {
+            assert!(ctx.cached_space(&sid(1))?.is_none());
+            assert!(ctx.cached_space(&sid(2))?.is_some());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(fresh(&storage, &admin, 5, 1).await, active);
+}
+
+#[tokio::test]
 async fn one_board_refresh_does_not_evict_an_oversized_write_but_switching_boards_does() {
     let (_dir, storage, admin) = setup().await;
     storage

@@ -242,7 +242,7 @@ async fn serve_connection(stream: TcpStream, acceptor: TlsAcceptor, router: Rout
     });
     let connection = hyper::server::conn::http1::Builder::new()
         .keep_alive(false)
-        .max_buf_size(8192)
+        .max_buf_size(256 * 1024)
         .serve_connection(TokioIo::new(tls), service);
     tokio::pin!(connection);
     let body_received = timeout_at(deadline, async {

@@ -149,10 +149,34 @@ fn invalid() -> CommandError {
     }
 }
 
+const LOWER_HEX: [u8; 256] = {
+    let mut table = [1u8; 256];
+    let digits = b"0123456789abcdef";
+    let mut i = 0;
+    while i < digits.len() {
+        table[digits[i] as usize] = 0;
+        i += 1;
+    }
+    table
+};
+
 fn is_lower_hex(value: &str) -> bool {
-    value
-        .bytes()
-        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    let (chunks, tail) = value.as_bytes().as_chunks::<8>();
+    let mut bad = 0u8;
+    for chunk in chunks {
+        bad |= LOWER_HEX[chunk[0] as usize]
+            | LOWER_HEX[chunk[1] as usize]
+            | LOWER_HEX[chunk[2] as usize]
+            | LOWER_HEX[chunk[3] as usize]
+            | LOWER_HEX[chunk[4] as usize]
+            | LOWER_HEX[chunk[5] as usize]
+            | LOWER_HEX[chunk[6] as usize]
+            | LOWER_HEX[chunk[7] as usize];
+    }
+    for &b in tail {
+        bad |= LOWER_HEX[b as usize];
+    }
+    bad == 0
 }
 
 fn valid_sha256(value: &str) -> bool {

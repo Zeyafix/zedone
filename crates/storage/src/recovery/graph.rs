@@ -486,7 +486,7 @@ impl SourceBuilder {
         if !decoded.extra_bytes.is_empty() || decoded.author.is_some() {
             return Err(invalid());
         }
-        self.schema.visit(&mut decoded, &mut |id| Ok(id.into()))?;
+        self.schema.validate_change(&decoded)?;
         for (op_idx, op) in decoded.operations.iter().enumerate() {
             if op.obj == ObjectId::Root
                 && op.obj_type().is_some()
@@ -591,11 +591,11 @@ pub(super) fn source(snapshot: &SpaceSnapshot) -> StorageResult<Automerge> {
     model::validate(&source, &snapshot.metadata().space)?;
     let mut schema = model::Schema::default();
     for change in source.get_changes(&[]) {
-        let mut decoded = change.decode();
+        let decoded = change.decode();
         if !decoded.extra_bytes.is_empty() || decoded.author.is_some() {
             return Err(invalid());
         }
-        schema.visit(&mut decoded, &mut |id| Ok(id.into()))?;
+        schema.validate_change(&decoded)?;
     }
     schema.check_references()?;
     Ok(source)

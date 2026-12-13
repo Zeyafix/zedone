@@ -9,6 +9,26 @@ const LIMITS: SnapshotLimits = SnapshotLimits {
 };
 const SPACE: &str = "пространство/ё🙂";
 
+#[test]
+fn hex_reader_decodes_all_bytes_after_seeks_and_rejects_noncanonical_digits() {
+    let bytes: Vec<_> = (0u8..=255).collect();
+    let encoded: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let mut reader = HexReader::new(&encoded);
+    let mut pair = [0; 2];
+    reader.seek(SeekFrom::End(-2)).unwrap();
+    reader.read_exact(&mut pair).unwrap();
+    assert_eq!(pair, [254, 255]);
+    assert_eq!(reader.read(&mut pair).unwrap(), 0);
+    reader.rewind().unwrap();
+    let mut decoded = Vec::new();
+    reader.read_to_end(&mut decoded).unwrap();
+    assert_eq!(decoded, bytes);
+    for invalid in ["0A", "A0", "0g", "/0", "0:", "0 ", "ё"] {
+        let error = HexReader::new(invalid).read(&mut pair).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    }
+}
+
 fn commit(doc: &mut Automerge, field: &str, value: &str) -> Change {
     let mut tx = doc.transaction();
     tx.put(ROOT, field, value).unwrap();

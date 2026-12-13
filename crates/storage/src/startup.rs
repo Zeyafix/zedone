@@ -140,6 +140,7 @@ impl Startup {
             sender: opening.sender,
             registry: self.registry,
             clock_anchor: Default::default(),
+            path: std::sync::Arc::new(self.path.clone()),
         })
     }
 }

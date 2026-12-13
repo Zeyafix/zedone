@@ -170,10 +170,17 @@ pub(crate) struct CachedSpace {
     last_used: u64,
 }
 
+impl CachedSpace {
+    fn cache_bytes(&self) -> usize {
+        self.index.approx_bytes().saturating_mul(2)
+    }
+}
+
 pub(crate) struct FlushedDocuments {
     spaces: Vec<(String, CachedSpace)>,
     expected_gen_bumps: i64,
     pub(crate) cleanup_uploads: bool,
+    pub(crate) defer_wal_checkpoint: bool,
 }
 
 pub(crate) struct DocumentCache {
@@ -183,7 +190,7 @@ pub(crate) struct DocumentCache {
     local_gen: Option<i64>,
     slim_threshold: usize,
     byte_limit: usize,
-    defer_next_miss: bool,
+    last_write: Option<String>,
 }
 
 impl DocumentCache {
@@ -195,7 +202,7 @@ impl DocumentCache {
             local_gen: None,
             slim_threshold: STREAM_LOAD_THRESHOLD_BYTES,
             byte_limit: MAX_CACHED_BYTES,
-            defer_next_miss: false,
+            last_write: None,
         }
     }
 
@@ -212,7 +219,7 @@ impl DocumentCache {
 
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
-        self.defer_next_miss = false;
+        self.last_write = None;
         self.data_version = None;
         self.local_gen = None;
     }
@@ -239,9 +246,9 @@ impl DocumentCache {
     }
 
     fn total_bytes(&self) -> usize {
-        self.entries.values().fold(0usize, |acc, s| {
-            acc.saturating_add(s.index.approx_bytes().saturating_mul(2))
-        })
+        self.entries
+            .values()
+            .fold(0usize, |acc, s| acc.saturating_add(s.cache_bytes()))
     }
 
     fn evict_if_needed(&mut self) {
@@ -260,21 +267,28 @@ impl DocumentCache {
         }
     }
 
-    fn admit_read(&mut self, connection: &Connection, space: &str) -> StorageResult<bool> {
+    fn read_or_load(
+        &mut self,
+        connection: &Connection,
+        space: &str,
+    ) -> StorageResult<Option<CachedSpace>> {
         if let Some(entry) = self.entries.get_mut(space) {
             self.tick = self.tick.wrapping_add(1);
             entry.last_used = self.tick;
-            return Ok(true);
-        }
-        if std::mem::take(&mut self.defer_next_miss) && !self.entries.is_empty() {
-            return Ok(false);
+            return Ok(None);
         }
         let mut loaded = load_space_with_threshold(connection, space, self.slim_threshold)?;
+        if let Some(written) = self.last_write.take()
+            && let Some(active) = self.entries.get(&written)
+            && active.cache_bytes().saturating_add(loaded.cache_bytes()) > self.byte_limit
+        {
+            return Ok(Some(loaded));
+        }
         self.tick = self.tick.wrapping_add(1);
         loaded.last_used = self.tick;
         self.entries.insert(space.to_owned(), loaded);
         self.evict_if_needed();
-        Ok(true)
+        Ok(None)
     }
 
     fn get(&self, space: &str) -> Option<&CachedSpace> {
@@ -293,16 +307,13 @@ impl DocumentCache {
         gen_after: i64,
     ) {
         if gen_before.checked_add(flushed.expected_gen_bumps) == Some(gen_after) {
-            let wrote_documents = !flushed.spaces.is_empty();
             for (space, mut cached) in flushed.spaces {
                 self.tick = self.tick.wrapping_add(1);
                 cached.last_used = self.tick;
+                self.last_write = Some(space.clone());
                 self.entries.insert(space, cached);
             }
             self.evict_if_needed();
-            if wrote_documents {
-                self.defer_next_miss = self.total_bytes() > self.byte_limit;
-            }
             self.local_gen = Some(gen_after);
             self.data_version = data_version(connection).ok();
         } else {
@@ -310,6 +321,8 @@ impl DocumentCache {
         }
     }
 }
+
+const CHANGE_INSERT_TRIGGER_SQL: &str = "CREATE TEMP TRIGGER IF NOT EXISTS _zedone_dg_ci AFTER INSERT ON changes BEGIN UPDATE _zedone_doc_gen SET gen = gen + 1 WHERE id = 1; END;";
 
 pub(crate) fn install_cache_triggers(connection: &Connection) -> StorageResult<()> {
     connection.execute_batch(
@@ -322,6 +335,25 @@ pub(crate) fn install_cache_triggers(connection: &Connection) -> StorageResult<(
          CREATE TEMP TRIGGER IF NOT EXISTS _zedone_dg_cu AFTER UPDATE ON changes BEGIN UPDATE _zedone_doc_gen SET gen = gen + 1 WHERE id = 1; END;
          CREATE TEMP TRIGGER IF NOT EXISTS _zedone_dg_cd AFTER DELETE ON changes BEGIN UPDATE _zedone_doc_gen SET gen = gen + 1 WHERE id = 1; END;",
     )?;
+    Ok(())
+}
+
+pub(crate) fn disable_change_insert_trigger(connection: &Connection) -> StorageResult<()> {
+    connection.execute("DROP TRIGGER IF EXISTS temp._zedone_dg_ci", [])?;
+    Ok(())
+}
+
+pub(crate) fn restore_change_insert_trigger(
+    connection: &Connection,
+    inserted: i64,
+) -> StorageResult<()> {
+    if inserted > 0 {
+        connection.execute(
+            "UPDATE temp._zedone_doc_gen SET gen = gen + ?1 WHERE id = 1",
+            [inserted],
+        )?;
+    }
+    connection.execute_batch(CHANGE_INSERT_TRIGGER_SQL)?;
     Ok(())
 }
 
@@ -351,43 +383,6 @@ pub(crate) fn compact_description_text(text: &str) -> String {
         }
         hex
     }
-}
-
-pub(crate) fn compact_decoded_change(
-    decoded: &automerge::legacy::Change,
-    mut deps: Vec<ChangeHash>,
-) -> Change {
-    deps.sort();
-    let operations = decoded
-        .operations
-        .iter()
-        .map(|op| {
-            if let Key::Map(field) = &op.key
-                && field.as_str() == "description"
-                && let OpType::Put(ScalarValue::Str(text)) = &op.action
-            {
-                let mut compacted = op.clone();
-                compacted.action = OpType::Put(ScalarValue::Str(
-                    compact_description_text(text.as_str()).into(),
-                ));
-                compacted
-            } else {
-                op.clone()
-            }
-        })
-        .collect();
-    Change::from(automerge::legacy::Change {
-        operations,
-        actor_id: decoded.actor_id.clone(),
-        hash: None,
-        seq: decoded.seq,
-        start_op: decoded.start_op,
-        time: decoded.time,
-        message: decoded.message.clone(),
-        deps,
-        extra_bytes: decoded.extra_bytes.clone(),
-        author: decoded.author.clone(),
-    })
 }
 
 pub(crate) fn compact_description_change(raw: &Change, deps: Vec<ChangeHash>) -> Change {
@@ -710,6 +705,7 @@ fn load_space_with_threshold(
     }
 
     let mut slim = SlimData::new(hashes.len());
+    let mut compact_all = Vec::with_capacity(order.len());
     for idx in order {
         let bytes: Vec<u8> = fetch.query_row((space, hashes[idx].as_ref()), |r| r.get(0))?;
         let change = Change::from_bytes(bytes).map_err(|_| StorageError::InvalidDatabase)?;
@@ -735,16 +731,11 @@ fn load_space_with_threshold(
         index.ingest_decoded_with_hash(compact_hash, &compact_deps, &decoded, compact_len)?;
         slim.real_to_compact.insert(hashes[idx], compact_hash);
         slim.compact_to_real.insert(compact_hash, hashes[idx]);
-        batch.push(compact);
-        if batch.len() == APPLY_BATCH_SIZE {
-            graph
-                .apply_changes(std::mem::take(&mut batch))
-                .map_err(|_| StorageError::InvalidDatabase)?;
-        }
+        compact_all.push(compact);
     }
-    if !batch.is_empty() {
+    if !compact_all.is_empty() {
         graph
-            .apply_changes(std::mem::take(&mut batch))
+            .apply_changes(compact_all)
             .map_err(|_| StorageError::InvalidDatabase)?;
     }
     index.set_applied_heads(graph.get_heads());
@@ -900,39 +891,35 @@ impl<'a> ReadContext<'a> {
     }
 
     fn space_entry(&mut self, space: &str) -> StorageResult<&CachedSpace> {
-        let use_cache = if self.local.contains_key(space) || self.direct_written.contains(space) {
-            false
-        } else if let Some(cache) = self.cache.as_deref_mut() {
+        if self.local.contains_key(space) {
+            return Ok(&self.local[space].space);
+        }
+        let threshold = self.slim_threshold();
+        let mut local = None;
+        if !self.direct_written.contains(space)
+            && let Some(cache) = self.cache.as_deref_mut()
+        {
             if cache.can_serve(self.connection, self.expected_gen_bumps)? {
-                cache.admit_read(self.connection, space)?
+                local = cache.read_or_load(self.connection, space)?;
+                if local.is_none() {
+                    return Ok(cache.get(space).expect("space admitted"));
+                }
             } else {
                 cache.clear();
-                false
             }
-        } else {
-            false
+        }
+        let loaded = match local {
+            Some(loaded) => loaded,
+            None => load_space_with_threshold(self.connection, space, threshold)?,
         };
-        if use_cache {
-            let cached = self
-                .cache
-                .as_deref()
-                .expect("cache checked")
-                .get(space)
-                .expect("space ensured");
-            return Ok(cached);
-        }
-        if !self.local.contains_key(space) {
-            let threshold = self.slim_threshold();
-            let loaded = load_space_with_threshold(self.connection, space, threshold)?;
-            self.local.insert(
-                space.to_owned(),
-                LocalSpace {
-                    space: loaded,
-                    pending: Vec::new(),
-                    dirty: false,
-                },
-            );
-        }
+        self.local.insert(
+            space.to_owned(),
+            LocalSpace {
+                space: loaded,
+                pending: Vec::new(),
+                dirty: false,
+            },
+        );
         let entry = self.local.get(space).expect("local document");
         Ok(&entry.space)
     }
@@ -1182,6 +1169,7 @@ pub struct WriteContext<'a> {
     read: ReadContext<'a>,
     failed: bool,
     cleanup_uploads: bool,
+    defer_wal_checkpoint: bool,
 }
 
 impl<'a> WriteContext<'a> {
@@ -1194,11 +1182,16 @@ impl<'a> WriteContext<'a> {
             read: ReadContext::new(connection, cache),
             failed: false,
             cleanup_uploads: false,
+            defer_wal_checkpoint: false,
         }
     }
 
     pub(crate) fn mark_cleanup_uploads(&mut self) {
         self.cleanup_uploads = true;
+    }
+
+    pub(crate) fn mark_defer_wal_checkpoint(&mut self) {
+        self.defer_wal_checkpoint = true;
     }
 
     pub fn read(&mut self) -> &mut ReadContext<'a> {
@@ -1555,6 +1548,7 @@ impl<'a> WriteContext<'a> {
             spaces: committed,
             expected_gen_bumps: self.read.expected_gen_bumps,
             cleanup_uploads: self.cleanup_uploads,
+            defer_wal_checkpoint: self.defer_wal_checkpoint,
         })
     }
 }

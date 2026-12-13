@@ -95,6 +95,63 @@ async fn counts(storage: &Storage) -> Vec<i64> {
 }
 
 #[tokio::test]
+async fn multi_batch_import_validates_the_tail_before_committing_any_changes() {
+    use crate::snapshot::{SnapshotMetadata, SpaceSnapshot};
+    use automerge::{Automerge, ROOT, transaction::Transactable};
+
+    let (_dir, storage, _, _) = fixture().await;
+    let mut doc = Automerge::new();
+    let mut tx = doc.transaction();
+    tx.put(ROOT, "format", "zedone.space.v1").unwrap();
+    tx.put(ROOT, "lifecycle", "active").unwrap();
+    tx.put(ROOT, "name", "First").unwrap();
+    tx.commit();
+    for index in 1..=128 {
+        let mut tx = doc.transaction();
+        tx.put(ROOT, "name", index.to_string()).unwrap();
+        tx.commit();
+    }
+    let archive = |doc: &Automerge| {
+        let mut changes = doc.get_changes(&[]);
+        changes.sort_by_key(|change| change.hash());
+        SpaceSnapshot {
+            metadata: SnapshotMetadata {
+                space: SOURCE.into(),
+                created_at_unix_ms: 42,
+            },
+            changes,
+        }
+        .encode(LIMITS)
+        .unwrap()
+    };
+    let valid = archive(&doc);
+    let mut tx = doc.transaction();
+    tx.delete(ROOT, "format").unwrap();
+    tx.commit();
+    let invalid = archive(&doc);
+    let before = counts(&storage).await;
+    let error = storage
+        .transact(move |ctx| ctx.import_snapshot(&invalid, LIMITS))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        StorageError::Rejected(CommandError {
+            code: ErrorCode::InvalidRequest
+        })
+    );
+    assert_eq!(counts(&storage).await, before);
+    let imported = storage
+        .transact(move |ctx| ctx.import_snapshot(&valid, LIMITS))
+        .await
+        .unwrap();
+    assert_eq!(imported.names, ["128"]);
+    let saved = storage.snapshot(imported.space, 43, LIMITS).await.unwrap();
+    assert_eq!(saved.changes().len(), 129);
+    storage.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn public_import_receipt_and_access_share_every_commit_boundary_and_unknown_replays() {
     for stage in [
         Stage::AfterWork,
@@ -894,6 +951,572 @@ async fn streaming_import_preserves_long_descriptions_and_rejects_conflicting_lo
         rejected.unwrap_err(),
         StorageError::Rejected(CommandError {
             code: ErrorCode::InvalidRequest
+        })
+    );
+    storage.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn parallel_bulk_import_restores_trigger_and_checkpoint_and_rolls_back_on_tail_error() {
+    use crate::snapshot::{SnapshotMetadata, SpaceSnapshot};
+    use automerge::{Automerge, ROOT, transaction::Transactable};
+
+    let (dir, storage, admin, _) = fixture().await;
+    let db_path = dir.path().join("transfer.db");
+    let mut doc = Automerge::new();
+    let mut tx = doc.transaction();
+    tx.put(ROOT, "format", "zedone.space.v1").unwrap();
+    tx.put(ROOT, "lifecycle", "active").unwrap();
+    tx.put(ROOT, "name", "Initial").unwrap();
+    tx.commit();
+    for index in 1..=1100 {
+        let mut tx = doc.transaction();
+        tx.put(ROOT, "name", index.to_string()).unwrap();
+        tx.commit();
+    }
+    let encode_doc = |doc: &Automerge| {
+        let mut changes = doc.get_changes(&[]);
+        changes.sort_by_key(|change| change.hash());
+        SpaceSnapshot {
+            metadata: SnapshotMetadata {
+                space: SOURCE.into(),
+                created_at_unix_ms: 42,
+            },
+            changes,
+        }
+        .encode(LIMITS)
+        .unwrap()
+    };
+    let valid = encode_doc(&doc);
+    let mut tx = doc.transaction();
+    tx.delete(ROOT, "format").unwrap();
+    tx.commit();
+    let invalid = encode_doc(&doc);
+
+    let initial_ckpt: i64 = storage
+        .read(|ctx| {
+            ctx.connection()
+                .query_row("PRAGMA wal_autocheckpoint", [], |r| r.get(0))
+                .map_err(StorageError::from)
+        })
+        .await
+        .unwrap();
+    let before = counts(&storage).await;
+    let err = storage
+        .timed_transact(move |ctx, _| ctx.import_snapshot(&invalid, LIMITS))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err,
+        StorageError::Rejected(CommandError {
+            code: ErrorCode::InvalidRequest
+        })
+    );
+    assert_eq!(counts(&storage).await, before);
+
+    let (after_err_ckpt, has_trigger): (i64, i64) = storage
+        .read(|ctx| {
+            let ckpt = ctx
+                .connection()
+                .query_row("PRAGMA wal_autocheckpoint", [], |r| r.get(0))?;
+            let trig = ctx.connection().query_row(
+                "SELECT count(*) FROM sqlite_temp_master WHERE type = 'trigger' AND name = '_zedone_dg_ci'",
+                [],
+                |r| r.get(0),
+            )?;
+            Ok((ckpt, trig))
+        })
+        .await
+        .unwrap();
+    assert_eq!(after_err_ckpt, initial_ckpt);
+    assert_eq!(has_trigger, 1);
+
+    let imported = storage
+        .timed_transact(move |ctx, _| ctx.import_snapshot(&valid, LIMITS))
+        .await
+        .unwrap();
+    assert_eq!(imported.names, ["1100"]);
+
+    let (after_ok_ckpt, has_trigger_ok): (i64, i64) = storage
+        .read(|ctx| {
+            let ckpt = ctx
+                .connection()
+                .query_row("PRAGMA wal_autocheckpoint", [], |r| r.get(0))?;
+            let trig = ctx.connection().query_row(
+                "SELECT count(*) FROM sqlite_temp_master WHERE type = 'trigger' AND name = '_zedone_dg_ci'",
+                [],
+                |r| r.get(0),
+            )?;
+            Ok((ckpt, trig))
+        })
+        .await
+        .unwrap();
+    assert_eq!(after_ok_ckpt, initial_ckpt);
+    assert_eq!(has_trigger_ok, 1);
+
+    let space_id = imported.space.clone();
+    let a = admin.clone();
+    let renamed = storage
+        .transact(move |ctx| {
+            ctx.connection().execute(
+                "INSERT INTO access_spaces VALUES (?1, ?2, 1)",
+                (a.subject(), &space_id),
+            )?;
+            let current = zedone_core::spaces::read(
+                ctx,
+                &a.credential(),
+                &At(50),
+                &req(
+                    30,
+                    zedone_core::spaces::ReadSpace {
+                        space: space_id.clone(),
+                    },
+                ),
+            )?
+            .result;
+            Ok(zedone_core::spaces::rename(
+                ctx,
+                &a.credential(),
+                &At(51),
+                &req(
+                    31,
+                    zedone_core::spaces::RenameSpace {
+                        space: space_id,
+                        name: "RenamedAfterBulk".into(),
+                        expected: current.version,
+                    },
+                ),
+            )?
+            .result)
+        })
+        .await
+        .unwrap();
+    assert_eq!(renamed.names, ["RenamedAfterBulk"]);
+
+    storage.shutdown().await.unwrap();
+    let reopened = Storage::open(&db_path).await.unwrap();
+    let saved = reopened
+        .snapshot(imported.space.clone(), 52, LIMITS)
+        .await
+        .unwrap();
+    assert_eq!(saved.changes().len(), 1102);
+    let read_name = reopened
+        .read(move |ctx| {
+            let doc = ctx.document(&imported.space)?;
+            Ok(crate::spaces::snapshot(doc, &imported.space, false)?.names)
+        })
+        .await
+        .unwrap();
+    assert_eq!(read_name, ["RenamedAfterBulk"]);
+    reopened.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn concurrent_equal_history_descriptions_accepted_and_concurrent_card_map_rejected() {
+    let (_dir, storage, admin, _) = fixture().await;
+    let long_same = "X".repeat(5000);
+    let card_id = "00000000000000000000000000000011";
+    let col_id = "00000000000000000000000000000021";
+    let dup_card_id = "00000000000000000000000000000012";
+    let (a, d_same) = (admin.clone(), long_same.clone());
+
+    let (equal_raw, dup_card_raw) = storage
+        .transact(move |ctx| {
+            use automerge::{ActorId, ObjType, ROOT, ReadDoc, transaction::Transactable};
+            zedone_core::columns::create(
+                ctx,
+                &a.credential(),
+                &At(11),
+                &req(
+                    40,
+                    zedone_core::columns::CreateColumn {
+                        space: SOURCE.into(),
+                        column: col_id.into(),
+                        name: "Todo".into(),
+                    },
+                ),
+            )?;
+            let created = zedone_core::cards::create(
+                ctx,
+                &a.credential(),
+                &At(12),
+                &req(
+                    41,
+                    zedone_core::cards::CreateCard {
+                        space: SOURCE.into(),
+                        column: col_id.into(),
+                        card: card_id.into(),
+                        title: "Same".into(),
+                        description: d_same.clone(),
+                    },
+                ),
+            )?
+            .result;
+            zedone_core::cards::edit(
+                ctx,
+                &a.credential(),
+                &At(13),
+                &req(
+                    42,
+                    zedone_core::cards::EditCard {
+                        space: SOURCE.into(),
+                        card: card_id.into(),
+                        title: "Same".into(),
+                        description: d_same.clone(),
+                        expected: created.version,
+                    },
+                ),
+            )?;
+            let base_doc = ctx.read().document(SOURCE)?.clone();
+
+            let card_obj = crate::cards::object(&base_doc, card_id)?;
+            let history_obj = base_doc.get(&card_obj, "history")?.unwrap().1;
+            let version_key = base_doc.keys(&history_obj).next().unwrap();
+            let mut fork_a = base_doc.fork().with_actor(ActorId::from(vec![41]));
+            let mut fork_b = base_doc.fork().with_actor(ActorId::from(vec![42]));
+            for fork in [&mut fork_a, &mut fork_b] {
+                let card_obj = crate::cards::object(fork, card_id)?;
+                let history_obj = fork.get(&card_obj, "history")?.unwrap().1;
+                let version_obj = fork.get(&history_obj, &version_key)?.unwrap().1;
+                let mut tx = fork.transaction();
+                tx.put(&version_obj, "description", d_same.as_str())?;
+                tx.commit();
+            }
+            let mut merged_equal = base_doc.clone();
+            merged_equal.apply_changes(fork_a.get_changes(&[]))?;
+            merged_equal.apply_changes(fork_b.get_changes(&[]))?;
+            let mut eq_changes = merged_equal.get_changes(&[]);
+            eq_changes.sort_by_key(|c| c.hash());
+            let equal_raw = crate::snapshot::SpaceSnapshot {
+                metadata: crate::snapshot::SnapshotMetadata {
+                    space: SOURCE.into(),
+                    created_at_unix_ms: 30,
+                },
+                changes: eq_changes,
+            }
+            .encode(LIMITS)
+            .unwrap();
+
+            let mut dup_a = base_doc.fork().with_actor(ActorId::from(vec![43]));
+            let mut dup_b = base_doc.fork().with_actor(ActorId::from(vec![44]));
+            let card_key = format!("card:{dup_card_id}");
+            for fork in [&mut dup_a, &mut dup_b] {
+                let mut tx = fork.transaction();
+                let obj = tx.put_object(ROOT, card_key.as_str(), ObjType::Map)?;
+                tx.put(&obj, "lifecycle", "active")?;
+                tx.put(&obj, "column", col_id)?;
+                tx.put(&obj, "title", "Dup")?;
+                tx.put(&obj, "description", "")?;
+                tx.put(&obj, "completed", false)?;
+                tx.commit();
+            }
+            let mut merged_dup = base_doc;
+            merged_dup.apply_changes(dup_a.get_changes(&[]))?;
+            merged_dup.apply_changes(dup_b.get_changes(&[]))?;
+            let mut dup_changes = merged_dup.get_changes(&[]);
+            dup_changes.sort_by_key(|c| c.hash());
+            let dup_card_raw = crate::snapshot::SpaceSnapshot {
+                metadata: crate::snapshot::SnapshotMetadata {
+                    space: SOURCE.into(),
+                    created_at_unix_ms: 31,
+                },
+                changes: dup_changes,
+            }
+            .encode(LIMITS)
+            .unwrap();
+
+            Ok((equal_raw, dup_card_raw))
+        })
+        .await
+        .unwrap();
+
+    let imported = storage
+        .transact(move |ctx| ctx.import_snapshot(&equal_raw, LIMITS))
+        .await
+        .unwrap();
+    let card = imported.contents.unwrap().cards.into_iter().next().unwrap();
+    assert_eq!(card.descriptions, vec![long_same]);
+
+    let rejected = storage
+        .transact(move |ctx| ctx.import_snapshot(&dup_card_raw, LIMITS))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        rejected,
+        StorageError::Rejected(CommandError {
+            code: ErrorCode::InvalidRequest
+        })
+    );
+    storage.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn off_worker_import_command_handles_large_hex_staged_replay_mismatch_and_revocation() {
+    let (dir, storage, admin, small_archive) = fixture().await;
+    let uploads_dir = dir.path().join("transfer.db.uploads");
+    let big_desc = "L".repeat(280 * 1024);
+    let col_id = "00000000000000000000000000000031";
+    let card_id = "00000000000000000000000000000032";
+    let (a, d) = (admin.clone(), big_desc.clone());
+    let large_archive = storage
+        .transact(move |ctx| {
+            zedone_core::columns::create(
+                ctx,
+                &a.credential(),
+                &At(11),
+                &req(
+                    50,
+                    zedone_core::columns::CreateColumn {
+                        space: SOURCE.into(),
+                        column: col_id.into(),
+                        name: "Bulk".into(),
+                    },
+                ),
+            )?;
+            zedone_core::cards::create(
+                ctx,
+                &a.credential(),
+                &At(12),
+                &req(
+                    51,
+                    zedone_core::cards::CreateCard {
+                        space: SOURCE.into(),
+                        column: col_id.into(),
+                        card: card_id.into(),
+                        title: "Big".into(),
+                        description: d,
+                    },
+                ),
+            )?;
+            Ok(snapshots::export(
+                ctx,
+                &a.credential(),
+                &At(13),
+                &req(
+                    52,
+                    ExportSpace {
+                        space: SOURCE.into(),
+                    },
+                ),
+            )?
+            .result
+            .archive)
+        })
+        .await
+        .unwrap();
+    assert!(large_archive.len() >= PRECHECK_MIN_HEX_BYTES);
+    assert!((large_archive.len() / 2) as u64 >= PRECHECK_MIN_STAGED_BYTES);
+
+    let mut cred = [0u8; 32];
+    cred.copy_from_slice(admin.credential().0);
+    let bad_cred = [0x5au8; 32];
+
+    let invalid_hex_err = storage
+        .execute_import_command(
+            cred,
+            req(
+                60,
+                ImportSpace {
+                    archive: Some("Z".repeat(PRECHECK_MIN_HEX_BYTES + 2)),
+                    upload: None,
+                },
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        invalid_hex_err,
+        StorageError::Rejected(CommandError {
+            code: ErrorCode::InvalidRequest
+        })
+    );
+
+    let unauth_corrupt_err = storage
+        .execute_import_command(
+            bad_cred,
+            req(
+                61,
+                ImportSpace {
+                    archive: Some("00".repeat(PRECHECK_MIN_HEX_BYTES / 2 + 16)),
+                    upload: None,
+                },
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        unauth_corrupt_err,
+        StorageError::Rejected(CommandError {
+            code: ErrorCode::AccessDenied
+        })
+    );
+
+    let first = storage
+        .execute_import_command(
+            cred,
+            req(
+                62,
+                ImportSpace {
+                    archive: Some(large_archive.clone()),
+                    upload: None,
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(!first.replayed);
+
+    let replayed = storage
+        .execute_import_command(
+            cred,
+            req(
+                62,
+                ImportSpace {
+                    archive: Some(large_archive.clone()),
+                    upload: None,
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(replayed.replayed);
+    assert_eq!(replayed.result.space, first.result.space);
+
+    let mismatch = storage
+        .execute_import_command(
+            cred,
+            req(
+                62,
+                ImportSpace {
+                    archive: Some(small_archive.clone()),
+                    upload: None,
+                },
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        mismatch,
+        StorageError::Rejected(CommandError {
+            code: ErrorCode::CommandMismatch
+        })
+    );
+
+    let imported_space = first.result.space.clone();
+    let desc_check = storage
+        .read(move |ctx| {
+            let doc = ctx.document(&imported_space)?;
+            let snapshot = crate::spaces::snapshot(doc, &imported_space, true)?;
+            Ok(snapshot.contents.unwrap().cards[0].descriptions.clone())
+        })
+        .await
+        .unwrap();
+    assert_eq!(desc_check, vec![big_desc]);
+
+    let space_for_trash = first.result.space.clone();
+    let a = admin.clone();
+    storage
+        .transact(move |ctx| {
+            let cur = zedone_core::spaces::read(
+                ctx,
+                &a.credential(),
+                &At(20),
+                &req(
+                    63,
+                    zedone_core::spaces::ReadSpace {
+                        space: space_for_trash.clone(),
+                    },
+                ),
+            )?
+            .result;
+            let trashed = zedone_core::spaces::trash(
+                ctx,
+                &a.credential(),
+                &At(21),
+                &req(
+                    64,
+                    zedone_core::spaces::TrashSpace {
+                        space: space_for_trash.clone(),
+                        expected: cur.version,
+                    },
+                ),
+            )?
+            .result;
+            let restored = zedone_core::spaces::restore(
+                ctx,
+                &a.credential(),
+                &At(22),
+                &req(
+                    65,
+                    zedone_core::spaces::RestoreSpace {
+                        space: space_for_trash,
+                        expected: trashed.version,
+                    },
+                ),
+            )?
+            .result;
+            assert_eq!(restored.state, zedone_core::spaces::SpaceState::Active);
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let staged = stage_hex(&storage, &admin, UPLOAD_A, &large_archive, 64 * 1024, false).await;
+    assert!(uploads_dir.join(format!("{UPLOAD_A}.bin")).exists());
+    let staged_first = storage
+        .execute_import_command(
+            cred,
+            req(
+                70,
+                ImportSpace {
+                    archive: None,
+                    upload: Some(staged.clone()),
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(!staged_first.replayed);
+    assert_ne!(staged_first.result.space, first.result.space);
+    assert!(!uploads_dir.join(format!("{UPLOAD_A}.bin")).exists());
+
+    let staged_replay = storage
+        .execute_import_command(
+            cred,
+            req(
+                70,
+                ImportSpace {
+                    archive: None,
+                    upload: Some(staged.clone()),
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(staged_replay.replayed);
+    assert_eq!(staged_replay.result.space, staged_first.result.space);
+
+    let staged_mismatch = storage
+        .execute_import_command(
+            cred,
+            req(
+                70,
+                ImportSpace {
+                    archive: None,
+                    upload: Some(StagedArchive {
+                        upload: UPLOAD_B.into(),
+                        bytes: staged.bytes,
+                        sha256: staged.sha256,
+                    }),
+                },
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        staged_mismatch,
+        StorageError::Rejected(CommandError {
+            code: ErrorCode::CommandMismatch
         })
     );
     storage.shutdown().await.unwrap();

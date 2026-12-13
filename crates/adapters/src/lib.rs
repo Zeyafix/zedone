@@ -194,6 +194,41 @@ impl Service {
         self.dispatch_as::<ToJson, _>(operation, body, key).await
     }
 
+    pub(crate) fn dispatch_invalid_payload(&self, key: &str) -> String {
+        let error = match decode_key(key) {
+            Ok(_) => CommandError {
+                code: ErrorCode::InvalidRequest,
+            },
+            Err(error) => error,
+        };
+        ToJson::finish(Err(error))
+    }
+
+    pub(crate) async fn dispatch_import_predecoded(
+        &self,
+        id: zedone_core::replay::CommandId,
+        raw: Vec<u8>,
+        hex_digest: [u8; 32],
+        key: &str,
+    ) -> String {
+        let result = async {
+            let secret = decode_key(key)?;
+            let execution = self
+                .storage
+                .execute_import_predecoded(secret, id, raw, hex_digest)
+                .await
+                .map_err(CommandError::from)?;
+            ToJson::encode(execution)
+        }
+        .await;
+        if result.is_ok()
+            && let Some(worker) = &self.backups
+        {
+            worker.notify();
+        }
+        ToJson::finish(result)
+    }
+
     async fn dispatch_as<O: DispatchOutput, B: AsRef<[u8]>>(
         &self,
         operation: &str,
@@ -343,7 +378,16 @@ impl Service {
                 RejectPairing::NAME => run!(RejectPairing, pending::reject),
                 UnlinkPairing::NAME => run!(UnlinkPairing, pending::unlink),
                 ExportSpace::NAME => run_archive!(ExportSpace, snapshots::export),
-                ImportSpace::NAME => run!(ImportSpace, snapshots::import),
+                ImportSpace::NAME => {
+                    let request = decode_request::<ImportSpace>(body.as_ref())?;
+                    drop(body);
+                    let execution = self
+                        .storage
+                        .execute_import_command(secret, request)
+                        .await
+                        .map_err(CommandError::from)?;
+                    O::encode(execution)
+                }
                 WriteArchiveUpload::NAME => run!(WriteArchiveUpload, snapshots::write_upload),
                 AbortArchiveUpload::NAME => run!(AbortArchiveUpload, snapshots::abort_upload),
                 CreateSpace::NAME => run!(CreateSpace, spaces::create),

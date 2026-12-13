@@ -1,8 +1,12 @@
-use automerge::{ActorId, Automerge, Change, ChangeHash, ReadDoc, legacy::ObjectId};
+use automerge::{
+    ActorId, Automerge, Change, ChangeHash, ReadDoc, ScalarValue,
+    legacy::{Key, ObjectId, OpType},
+};
+use sha2::{Digest, Sha256};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap},
-    io::{Cursor, Read, Seek, SeekFrom},
+    io::{Read, Seek, SeekFrom},
 };
 use zedone_core::{
     error::{CommandError, ErrorCode},
@@ -10,17 +14,18 @@ use zedone_core::{
 };
 
 use super::{
-    DIGEST, HEADER, ScannedEntry, SnapshotLimits, SnapshotMetadata, metadata_bytes, parse_change,
-    scan_stream,
+    DIGEST, HEADER, MAGIC, SnapshotLimits, SnapshotMetadata, VERSION, decode_hex_bytes,
+    metadata_bytes, parse_change,
 };
-use crate::{
-    StorageError, StorageResult, WriteContext, document::compact_decoded_change,
-    space_index::SpaceIndex,
-};
+use crate::{StorageError, StorageResult, WriteContext, document::compact_description_text};
 
 pub(crate) mod model;
 
-const APPLY_BATCH_SIZE: usize = 64;
+const PARALLEL_THRESHOLD: usize = 256;
+const BULK_TRIGGER_THRESHOLD: usize = 256;
+const DEFER_CHECKPOINT_CHANGES: usize = 1024;
+const DEFER_CHECKPOINT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_IMPORT_THREADS: usize = 8;
 
 fn invalid() -> StorageError {
     CommandError {
@@ -29,12 +34,33 @@ fn invalid() -> StorageError {
     .into()
 }
 
+fn worker_threads(count: usize) -> usize {
+    if count <= PARALLEL_THRESHOLD {
+        return 1;
+    }
+    std::thread::available_parallelism()
+        .map(|n| n.get().clamp(1, MAX_IMPORT_THREADS))
+        .unwrap_or(1)
+}
+
+fn format_hex_16(bytes: &[u8; 16]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = [0u8; 32];
+    for (i, &b) in bytes.iter().enumerate() {
+        out[i * 2] = DIGITS[(b >> 4) as usize];
+        out[i * 2 + 1] = DIGITS[(b & 0x0f) as usize];
+    }
+    std::str::from_utf8(&out)
+        .expect("hex digits are ascii")
+        .to_owned()
+}
+
 fn identifiers(values: BTreeSet<String>) -> StorageResult<BTreeMap<String, String>> {
     let mut fresh = BTreeSet::new();
     while fresh.len() < values.len() {
-        let mut bytes = [0; 16];
+        let mut bytes = [0u8; 16];
         getrandom::fill(&mut bytes).map_err(|_| StorageError::Unavailable)?;
-        let id: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let id = format_hex_16(&bytes);
         if crate::columns::valid_id(&id) && !values.contains(&id) {
             fresh.insert(id);
         }
@@ -50,14 +76,14 @@ fn hex_bytes(value: &str) -> StorageResult<Vec<u8>> {
 }
 
 fn strict_topo_order(
-    entries: &[ScannedEntry],
+    deps_list: &[Vec<ChangeHash>],
     by_hash: &HashMap<ChangeHash, usize>,
 ) -> StorageResult<Vec<usize>> {
-    let count = entries.len();
+    let count = deps_list.len();
     let mut indeg = vec![0u32; count];
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); count];
-    for (idx, entry) in entries.iter().enumerate() {
-        for dep in &entry.deps {
+    for (idx, deps) in deps_list.iter().enumerate() {
+        for dep in deps {
             let &parent = by_hash.get(dep).ok_or_else(invalid)?;
             children[parent].push(idx);
             indeg[idx] += 1;
@@ -85,23 +111,534 @@ fn strict_topo_order(
     Ok(order)
 }
 
-fn read_change<R: Read + Seek>(
+enum ValidationState {
+    Ready(StorageResult<()>),
+    Running(std::thread::JoinHandle<StorageResult<()>>),
+}
+
+pub(crate) struct PreparedImport {
+    pub(crate) new_space: String,
+    doc_actor: Vec<u8>,
+    changes: Vec<(ChangeHash, Vec<u8>)>,
+    total_change_bytes: usize,
+    validation: Option<ValidationState>,
+}
+
+impl PreparedImport {
+    fn finish_validation(&mut self) -> StorageResult<()> {
+        match self.validation.take() {
+            Some(ValidationState::Ready(result)) => result,
+            Some(ValidationState::Running(handle)) => {
+                handle.join().map_err(|_| StorageError::Unavailable)?
+            }
+            None => Ok(()),
+        }
+    }
+}
+
+impl Drop for PreparedImport {
+    fn drop(&mut self) {
+        if let Some(ValidationState::Running(handle)) = self.validation.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+struct RunningGuard(Option<std::thread::JoinHandle<StorageResult<()>>>);
+
+impl RunningGuard {
+    fn into_handle(mut self) -> std::thread::JoinHandle<StorageResult<()>> {
+        self.0.take().expect("validation handle present")
+    }
+}
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+struct CompactEntry {
+    decoded: automerge::legacy::Change,
+    dep_positions: Vec<usize>,
+}
+
+fn validate_compact_entries(
+    entries: Vec<CompactEntry>,
+    new_space: &str,
+    has_retired_tag: bool,
+) -> StorageResult<()> {
+    let count = entries.len();
+    let mut val_hashes = vec![ChangeHash([0; 32]); count];
+    let mut compact_changes = Vec::with_capacity(count);
+    for (pos, mut entry) in entries.into_iter().enumerate() {
+        entry.decoded.deps = entry.dep_positions.iter().map(|&d| val_hashes[d]).collect();
+        entry.decoded.deps.sort();
+        entry.decoded.hash = None;
+        let compact = Change::from(entry.decoded);
+        val_hashes[pos] = compact.hash();
+        compact_changes.push(compact);
+    }
+    let mut graph = Automerge::new();
+    graph
+        .apply_changes(compact_changes)
+        .map_err(|_| invalid())?;
+    if !graph.get_missing_deps(&[]).is_empty() {
+        return Err(invalid());
+    }
+    model::validate_imported(&graph, new_space, has_retired_tag)
+}
+
+fn rewrite_change_pair(
+    schema: &model::Schema,
+    ids: &BTreeMap<String, String>,
+    actors: &BTreeMap<ActorId, ActorId>,
+    decoded: &mut automerge::legacy::Change,
+) -> StorageResult<automerge::legacy::Change> {
+    schema.rewrite(decoded, ids)?;
+    let mut compact_ops = Vec::with_capacity(decoded.operations.len());
+    for operation in &mut decoded.operations {
+        let keep_desc_hash = schema.is_multi_desc_version(&operation.obj);
+        if let ObjectId::Id(id) = &mut operation.obj {
+            id.1 = actors.get(&id.1).cloned().ok_or_else(invalid)?;
+        }
+        operation.pred = operation
+            .pred
+            .iter()
+            .map(|id| {
+                Ok(automerge::legacy::OpId::new(
+                    id.counter(),
+                    actors.get(id.actor()).ok_or_else(invalid)?,
+                ))
+            })
+            .collect::<StorageResult<Vec<_>>>()?
+            .into();
+        if let Key::Map(field) = &operation.key
+            && field.as_str() == "description"
+            && let OpType::Put(ScalarValue::Str(text)) = &operation.action
+        {
+            let mut compact_op = operation.clone();
+            compact_op.action = if keep_desc_hash {
+                OpType::Put(ScalarValue::Str(
+                    compact_description_text(text.as_str()).into(),
+                ))
+            } else {
+                OpType::Put(ScalarValue::Str("".into()))
+            };
+            compact_ops.push(compact_op);
+        } else {
+            compact_ops.push(operation.clone());
+        }
+    }
+    decoded.actor_id = actors.get(&decoded.actor_id).cloned().ok_or_else(invalid)?;
+    Ok(automerge::legacy::Change {
+        operations: compact_ops,
+        actor_id: decoded.actor_id.clone(),
+        hash: None,
+        seq: decoded.seq,
+        start_op: decoded.start_op,
+        time: decoded.time,
+        message: decoded.message.clone(),
+        deps: Vec::new(),
+        extra_bytes: Vec::new(),
+        author: None,
+    })
+}
+
+fn parse_record_slice(
+    slice: &[u8],
+) -> StorageResult<(ChangeHash, Vec<ChangeHash>, automerge::legacy::Change)> {
+    let raw = parse_change(slice).map_err(|_| invalid())?;
+    let hash = raw.hash();
+    let deps = raw.deps().to_vec();
+    let decoded = raw.decode();
+    if !decoded.extra_bytes.is_empty() || decoded.author.is_some() {
+        return Err(invalid());
+    }
+    Ok((hash, deps, decoded))
+}
+
+fn verify_archive_digests(
+    raw: &[u8],
+    body_end: usize,
+    expected_file_sha256: Option<&[u8; 32]>,
+) -> bool {
+    let mut hasher = Sha256::new();
+    hasher.update(&raw[..body_end]);
+    let body_digest = hasher.clone().finalize();
+    if body_digest.as_slice() != &raw[body_end..] {
+        return false;
+    }
+    if let Some(expected) = expected_file_sha256 {
+        hasher.update(&raw[body_end..]);
+        if hasher.finalize().as_slice() != expected {
+            return false;
+        }
+    }
+    true
+}
+
+pub(crate) fn prepare_import_bytes(
+    raw: Vec<u8>,
+    expected_file_sha256: Option<&[u8; 32]>,
+    limits: SnapshotLimits,
+) -> StorageResult<PreparedImport> {
+    let total_len = raw.len();
+    if total_len > limits.max_bytes || total_len < HEADER + DIGEST {
+        return Err(invalid());
+    }
+    if &raw[..8] != MAGIC || raw[8..12] != VERSION.to_le_bytes() {
+        return Err(invalid());
+    }
+    let metadata_len = usize::try_from(u64::from_le_bytes(raw[12..20].try_into().unwrap()))
+        .map_err(|_| invalid())?;
+    let count = usize::try_from(u64::from_le_bytes(raw[20..28].try_into().unwrap()))
+        .map_err(|_| invalid())?;
+    if count > limits.max_changes {
+        return Err(invalid());
+    }
+    let body_end = total_len - DIGEST;
+    let mut pos = HEADER;
+    if metadata_len > body_end.saturating_sub(pos) {
+        return Err(invalid());
+    }
+    let metadata: SnapshotMetadata =
+        serde_json::from_slice(&raw[pos..pos + metadata_len]).map_err(|_| invalid())?;
+    metadata_bytes(&metadata).map_err(|_| invalid())?;
+    if !crate::columns::valid_id(&metadata.space) {
+        return Err(invalid());
+    }
+    pos += metadata_len;
+    if count > body_end.saturating_sub(pos) / 9 {
+        return Err(invalid());
+    }
+    let mut slices = Vec::with_capacity(count);
+    for _ in 0..count {
+        if body_end.saturating_sub(pos) < 8 {
+            return Err(invalid());
+        }
+        let len = usize::try_from(u64::from_le_bytes(raw[pos..pos + 8].try_into().unwrap()))
+            .map_err(|_| invalid())?;
+        pos += 8;
+        if len > body_end.saturating_sub(pos) {
+            return Err(invalid());
+        }
+        slices.push((pos, pos + len));
+        pos += len;
+    }
+    if pos != body_end {
+        return Err(invalid());
+    }
+
+    let threads = worker_threads(count);
+    let parsed = if threads <= 1 {
+        if !verify_archive_digests(&raw, body_end, expected_file_sha256) {
+            return Err(invalid());
+        }
+        let mut out = Vec::with_capacity(count);
+        for (start, end) in slices {
+            out.push(parse_record_slice(&raw[start..end])?);
+        }
+        out
+    } else {
+        std::thread::scope(|scope| -> StorageResult<_> {
+            let raw_ref = raw.as_slice();
+            let sha_handle = scope
+                .spawn(move || verify_archive_digests(raw_ref, body_end, expected_file_sha256));
+            let parse_threads = threads.saturating_sub(1).max(1);
+            let chunk_size = slices.len().div_ceil(parse_threads);
+            let mut handles = Vec::with_capacity(parse_threads);
+            for chunk in slices.chunks(chunk_size) {
+                handles.push(scope.spawn(move || {
+                    let mut out = Vec::with_capacity(chunk.len());
+                    for &(start, end) in chunk {
+                        out.push(parse_record_slice(&raw_ref[start..end])?);
+                    }
+                    Ok::<_, StorageError>(out)
+                }));
+            }
+            let mut all = Vec::with_capacity(count);
+            for handle in handles {
+                all.extend(handle.join().map_err(|_| StorageError::Unavailable)??);
+            }
+            let sha_ok = sha_handle.join().map_err(|_| StorageError::Unavailable)?;
+            if !sha_ok {
+                return Err(invalid());
+            }
+            Ok(all)
+        })?
+    };
+    drop(raw);
+
+    let mut by_hash = HashMap::with_capacity(count);
+    let mut deps_list = Vec::with_capacity(count);
+    let mut decoded_vec = Vec::with_capacity(count);
+    let mut previous_hash: Option<ChangeHash> = None;
+    for (idx, (hash, deps, decoded)) in parsed.into_iter().enumerate() {
+        if previous_hash.is_some_and(|prev| prev >= hash) {
+            return Err(invalid());
+        }
+        previous_hash = Some(hash);
+        by_hash.insert(hash, idx);
+        deps_list.push(deps);
+        decoded_vec.push(Some(decoded));
+    }
+
+    let order = strict_topo_order(&deps_list, &by_hash)?;
+    let mut topo_pos = vec![0usize; count];
+    for (pos, &idx) in order.iter().enumerate() {
+        topo_pos[idx] = pos;
+    }
+
+    let mut ordered_full: Vec<automerge::legacy::Change> = Vec::with_capacity(count);
+    let mut ordered_dep_positions: Vec<Vec<usize>> = Vec::with_capacity(count);
+    for &idx in &order {
+        let decoded = decoded_vec[idx].take().expect("change present once");
+        let dep_positions = deps_list[idx]
+            .iter()
+            .map(|dep| topo_pos[*by_hash.get(dep).expect("dep validated")])
+            .collect();
+        ordered_full.push(decoded);
+        ordered_dep_positions.push(dep_positions);
+    }
+    drop(decoded_vec);
+    drop(deps_list);
+    drop(by_hash);
+    drop(order);
+    drop(topo_pos);
+
+    let mut schema = model::Schema::new_collecting();
+    let mut ids = BTreeSet::from([metadata.space.clone()]);
+    let mut actor_hexes = BTreeSet::new();
+    for decoded in &ordered_full {
+        actor_hexes.insert(decoded.actor_id.to_hex_string());
+        schema.collect(decoded, &mut ids)?;
+    }
+    schema.finish_collection()?;
+    let has_retired_tag = schema.has_retired_tag();
+
+    let ids = identifiers(ids)?;
+    let actor_map = identifiers(actor_hexes)?;
+    let mut actors = BTreeMap::new();
+    for (old_hex, new_hex) in actor_map {
+        actors.insert(
+            ActorId::from(hex_bytes(&old_hex)?),
+            ActorId::from(hex_bytes(&new_hex)?),
+        );
+    }
+    let new_space = ids.get(&metadata.space).cloned().ok_or_else(invalid)?;
+    let rewritten_meta_len = metadata_bytes(&SnapshotMetadata {
+        space: new_space.clone(),
+        created_at_unix_ms: metadata.created_at_unix_ms,
+    })
+    .map_err(|_| invalid())?
+    .len();
+    let mut encoded_size = HEADER + DIGEST + rewritten_meta_len;
+    if encoded_size > limits.max_bytes {
+        return Err(StorageError::Unavailable);
+    }
+
+    let compact_decoded = if threads <= 1 {
+        let mut out = Vec::with_capacity(count);
+        for decoded in &mut ordered_full {
+            out.push(rewrite_change_pair(&schema, &ids, &actors, decoded)?);
+        }
+        out
+    } else {
+        std::thread::scope(|scope| -> StorageResult<_> {
+            let schema_ref = &schema;
+            let ids_ref = &ids;
+            let actors_ref = &actors;
+            let chunk_size = ordered_full.len().div_ceil(threads);
+            let mut handles = Vec::with_capacity(threads);
+            for chunk in ordered_full.chunks_mut(chunk_size) {
+                handles.push(scope.spawn(move || {
+                    let mut out = Vec::with_capacity(chunk.len());
+                    for decoded in chunk {
+                        out.push(rewrite_change_pair(
+                            schema_ref, ids_ref, actors_ref, decoded,
+                        )?);
+                    }
+                    Ok::<_, StorageError>(out)
+                }));
+            }
+            let mut all = Vec::with_capacity(count);
+            for handle in handles {
+                all.extend(handle.join().map_err(|_| StorageError::Unavailable)??);
+            }
+            Ok(all)
+        })?
+    };
+    drop(schema);
+    drop(ids);
+    drop(actors);
+
+    let compact_entries: Vec<CompactEntry> = compact_decoded
+        .into_iter()
+        .zip(ordered_dep_positions.iter())
+        .map(|(decoded, deps)| CompactEntry {
+            decoded,
+            dep_positions: deps.clone(),
+        })
+        .collect();
+
+    let doc_actor = Automerge::new().get_actor().to_bytes().to_vec();
+
+    let validation_guard = if count > PARALLEL_THRESHOLD {
+        let space_for_val = new_space.clone();
+        let handle = std::thread::Builder::new()
+            .name("zedone-import-validation".into())
+            .spawn(move || {
+                validate_compact_entries(compact_entries, &space_for_val, has_retired_tag)
+            })
+            .map_err(|_| StorageError::Unavailable)?;
+        Some(RunningGuard(Some(handle)))
+    } else {
+        validate_compact_entries(compact_entries, &new_space, has_retired_tag)?;
+        None
+    };
+
+    let mut hashes = vec![ChangeHash([0; 32]); count];
+    let mut seen_new = BTreeSet::new();
+    let mut changes = Vec::with_capacity(count);
+    let mut total_change_bytes = 0usize;
+    for (pos, (mut decoded, dep_positions)) in ordered_full
+        .into_iter()
+        .zip(ordered_dep_positions)
+        .enumerate()
+    {
+        decoded.deps = dep_positions.iter().map(|&d| hashes[d]).collect();
+        decoded.deps.sort();
+        decoded.hash = None;
+        let rewritten = Change::from(decoded);
+        let new_hash = rewritten.hash();
+        let raw_bytes = rewritten.raw_bytes();
+        if raw_bytes.len() <= 8
+            || raw_bytes[8] != 1
+            || raw_bytes[4..8] != new_hash.as_ref()[..4]
+            || !seen_new.insert(new_hash)
+        {
+            return Err(invalid());
+        }
+        encoded_size = encoded_size
+            .checked_add(8)
+            .and_then(|s| s.checked_add(raw_bytes.len()))
+            .ok_or(StorageError::Unavailable)?;
+        if encoded_size > limits.max_bytes {
+            return Err(StorageError::Unavailable);
+        }
+        total_change_bytes = total_change_bytes.saturating_add(raw_bytes.len());
+        hashes[pos] = new_hash;
+        changes.push((new_hash, raw_bytes.to_vec()));
+    }
+    changes.sort_unstable_by_key(|a| a.0);
+
+    let validation = match validation_guard {
+        Some(guard) => ValidationState::Running(guard.into_handle()),
+        None => ValidationState::Ready(Ok(())),
+    };
+
+    Ok(PreparedImport {
+        new_space,
+        doc_actor,
+        changes,
+        total_change_bytes,
+        validation: Some(validation),
+    })
+}
+
+pub(crate) fn prepare_import_hex(
+    archive: &str,
+    limits: SnapshotLimits,
+) -> StorageResult<PreparedImport> {
+    let raw = decode_hex_bytes(archive, limits).map_err(|_| invalid())?;
+    prepare_import_bytes(raw, None, limits)
+}
+
+pub(crate) fn read_exact_bounded<R: Read + Seek>(
     reader: &mut R,
-    offset: u64,
-    len: u32,
-    buf: &mut Vec<u8>,
-) -> StorageResult<Change> {
+    total_len: u64,
+    limits: SnapshotLimits,
+) -> StorageResult<Vec<u8>> {
+    let total_usize = usize::try_from(total_len).map_err(|_| invalid())?;
+    if total_usize > limits.max_bytes || total_usize < HEADER + DIGEST {
+        return Err(invalid());
+    }
     reader
-        .seek(SeekFrom::Start(offset))
+        .seek(SeekFrom::Start(0))
         .map_err(|_| StorageError::Unavailable)?;
-    buf.resize(len as usize, 0);
-    reader
-        .read_exact(buf)
-        .map_err(|_| StorageError::Unavailable)?;
-    parse_change(buf).map_err(|_| invalid())
+    let mut raw = vec![0u8; total_usize];
+    reader.read_exact(&mut raw).map_err(|_| invalid())?;
+    let mut trailing = [0u8; 1];
+    if matches!(reader.read(&mut trailing), Ok(n) if n > 0) {
+        return Err(invalid());
+    }
+    Ok(raw)
 }
 
 impl WriteContext<'_> {
+    pub(crate) fn persist_prepared_import(
+        &mut self,
+        mut prepared: PreparedImport,
+    ) -> StorageResult<String> {
+        let result = (|| {
+            let new_space = prepared.new_space.clone();
+            let inserted_doc = self.connection().execute(
+                "INSERT INTO documents(space, actor) VALUES (?1, ?2)",
+                (&new_space, &prepared.doc_actor),
+            )?;
+            let mut gen_bumps = inserted_doc as i64;
+
+            let use_bulk_trigger = prepared.changes.len() >= BULK_TRIGGER_THRESHOLD;
+            if use_bulk_trigger {
+                crate::document::disable_change_insert_trigger(self.connection())?;
+            }
+            let mut inserted_changes = 0i64;
+            let insert_res = (|| -> StorageResult<()> {
+                let mut insert_change = self.connection().prepare(
+                    "INSERT INTO changes(space, hash, bytes) VALUES (?1, ?2, ?3) ON CONFLICT(space, hash) DO NOTHING",
+                )?;
+                for (new_hash, bytes) in &prepared.changes {
+                    let inserted =
+                        insert_change.execute((&new_space, new_hash.as_ref(), bytes.as_slice()))?;
+                    inserted_changes = inserted_changes
+                        .checked_add(inserted as i64)
+                        .ok_or(StorageError::Unavailable)?;
+                }
+                Ok(())
+            })();
+            if use_bulk_trigger {
+                let restore_res = crate::document::restore_change_insert_trigger(
+                    self.connection(),
+                    inserted_changes,
+                );
+                insert_res?;
+                restore_res?;
+            } else {
+                insert_res?;
+            }
+            gen_bumps = gen_bumps
+                .checked_add(inserted_changes)
+                .ok_or(StorageError::Unavailable)?;
+
+            let defer_checkpoint = prepared.changes.len() >= DEFER_CHECKPOINT_CHANGES
+                || prepared.total_change_bytes >= DEFER_CHECKPOINT_BYTES;
+            prepared.changes.clear();
+            prepared.changes.shrink_to_fit();
+
+            prepared.finish_validation()?;
+
+            if defer_checkpoint {
+                self.mark_defer_wal_checkpoint();
+            }
+            self.record_direct_space_write(&new_space, gen_bumps)?;
+            Ok(new_space)
+        })();
+        self.checked(result)
+    }
+
     pub(crate) fn import_snapshot_stream<R: Read + Seek>(
         &mut self,
         reader: &mut R,
@@ -110,173 +647,21 @@ impl WriteContext<'_> {
         limits: SnapshotLimits,
     ) -> StorageResult<String> {
         let result = (|| {
-            let scanned = scan_stream(reader, total_len, expected_file_sha256, limits)
-                .map_err(|_| invalid())?;
-            if !crate::columns::valid_id(&scanned.metadata.space) {
-                return Err(invalid());
-            }
-            let order = strict_topo_order(&scanned.entries, &scanned.by_hash)?;
-            let offsets: Vec<(u64, u32)> = scanned
-                .entries
-                .into_iter()
-                .map(|entry| (entry.offset, entry.len))
-                .collect();
-            drop(scanned.by_hash);
-            let metadata = scanned.metadata;
+            let raw = read_exact_bounded(reader, total_len, limits)?;
+            let prepared = prepare_import_bytes(raw, expected_file_sha256, limits)?;
+            self.persist_prepared_import(prepared)
+        })();
+        self.checked(result)
+    }
 
-            let mut schema = model::Schema::new_collecting();
-            let mut ids = BTreeSet::from([metadata.space.clone()]);
-            let mut actor_hexes = BTreeSet::new();
-            let mut buf = Vec::new();
-            for &idx in &order {
-                let (offset, len) = offsets[idx];
-                let raw = read_change(reader, offset, len, &mut buf)?;
-                let mut decoded = raw.decode();
-                if !decoded.extra_bytes.is_empty() || decoded.author.is_some() {
-                    return Err(invalid());
-                }
-                actor_hexes.insert(decoded.actor_id.to_hex_string());
-                schema.visit(&mut decoded, &mut |id| {
-                    ids.insert(id.into());
-                    Ok(id.into())
-                })?;
-            }
-            schema.finish_collection()?;
-
-            let ids = identifiers(ids)?;
-            let actor_map = identifiers(actor_hexes)?;
-            let mut actors = BTreeMap::new();
-            for (old_hex, new_hex) in actor_map {
-                actors.insert(
-                    ActorId::from(hex_bytes(&old_hex)?),
-                    ActorId::from(hex_bytes(&new_hex)?),
-                );
-            }
-            let new_space = ids.get(&metadata.space).cloned().ok_or_else(invalid)?;
-            let rewritten_meta_len = metadata_bytes(&SnapshotMetadata {
-                space: new_space.clone(),
-                created_at_unix_ms: metadata.created_at_unix_ms,
-            })
-            .map_err(|_| invalid())?
-            .len();
-
-            let doc_actor = Automerge::new().get_actor().to_bytes().to_vec();
-            let inserted_doc = self.connection().execute(
-                "INSERT INTO documents(space, actor) VALUES (?1, ?2)",
-                (&new_space, doc_actor),
-            )?;
-            let mut gen_bumps = inserted_doc as i64;
-
-            let mut insert_change = self.connection().prepare(
-                "INSERT INTO changes(space, hash, bytes) VALUES (?1, ?2, ?3) ON CONFLICT(space, hash) DO NOTHING",
-            )?;
-            let mut hashes = HashMap::<ChangeHash, ChangeHash>::with_capacity(order.len());
-            let mut val_hashes = HashMap::<ChangeHash, ChangeHash>::with_capacity(order.len());
-            let mut seen_new = BTreeSet::new();
-            let mut encoded_size = HEADER + DIGEST + rewritten_meta_len;
-            if encoded_size > limits.max_bytes {
-                return Err(StorageError::Unavailable);
-            }
-            let mut val_graph = Automerge::new();
-            let mut val_index = SpaceIndex::new();
-            let mut val_batch = Vec::with_capacity(APPLY_BATCH_SIZE);
-
-            for &idx in &order {
-                let (offset, len) = offsets[idx];
-                let raw = read_change(reader, offset, len, &mut buf)?;
-                let mut decoded = raw.decode();
-                let original = decoded.hash.ok_or_else(invalid)?;
-                schema.visit(&mut decoded, &mut |id| {
-                    ids.get(id).cloned().ok_or_else(invalid)
-                })?;
-                for operation in &mut decoded.operations {
-                    if let ObjectId::Id(id) = &mut operation.obj {
-                        id.1 = actors.get(&id.1).cloned().ok_or_else(invalid)?;
-                    }
-                    operation.pred = operation
-                        .pred
-                        .iter()
-                        .map(|id| {
-                            Ok(automerge::legacy::OpId::new(
-                                id.counter(),
-                                actors.get(id.actor()).ok_or_else(invalid)?,
-                            ))
-                        })
-                        .collect::<StorageResult<Vec<_>>>()?
-                        .into();
-                }
-                decoded.actor_id = actors.get(&decoded.actor_id).cloned().ok_or_else(invalid)?;
-                let original_deps = decoded.deps;
-                decoded.deps = original_deps
-                    .iter()
-                    .map(|hash| hashes.get(hash).copied().ok_or_else(invalid))
-                    .collect::<StorageResult<_>>()?;
-                decoded.deps.sort();
-                decoded.hash = None;
-                let val_deps: Vec<ChangeHash> = original_deps
-                    .iter()
-                    .map(|hash| val_hashes.get(hash).copied().ok_or_else(invalid))
-                    .collect::<StorageResult<_>>()?;
-                let compact = compact_decoded_change(&decoded, val_deps);
-                let rewritten = Change::from(decoded);
-                parse_change(rewritten.raw_bytes()).map_err(|_| invalid())?;
-                let new_hash = rewritten.hash();
-                if !seen_new.insert(new_hash) {
-                    return Err(invalid());
-                }
-                encoded_size = encoded_size
-                    .checked_add(8)
-                    .and_then(|s| s.checked_add(rewritten.raw_bytes().len()))
-                    .ok_or(StorageError::Unavailable)?;
-                if encoded_size > limits.max_bytes {
-                    return Err(StorageError::Unavailable);
-                }
-                let inserted = insert_change.execute((
-                    &new_space,
-                    new_hash.as_ref(),
-                    rewritten.raw_bytes(),
-                ))?;
-                gen_bumps = gen_bumps
-                    .checked_add(inserted as i64)
-                    .ok_or(StorageError::Unavailable)?;
-                hashes.insert(original, new_hash);
-
-                val_hashes.insert(original, compact.hash());
-                val_batch.push(compact);
-                if val_batch.len() == APPLY_BATCH_SIZE {
-                    val_index.ingest_batch(&val_batch)?;
-                    val_graph
-                        .apply_changes(std::mem::take(&mut val_batch))
-                        .map_err(|_| invalid())?;
-                }
-            }
-            drop(insert_change);
-            if !val_batch.is_empty() {
-                val_index.ingest_batch(&val_batch)?;
-                val_graph
-                    .apply_changes(std::mem::take(&mut val_batch))
-                    .map_err(|_| invalid())?;
-            }
-            if !val_graph.get_missing_deps(&[]).is_empty() {
-                return Err(invalid());
-            }
-            val_index.set_applied_heads(val_graph.get_heads());
-            drop(offsets);
-            drop(order);
-            drop(schema);
-            drop(ids);
-            drop(actors);
-            drop(hashes);
-            drop(val_hashes);
-            drop(seen_new);
-            drop(buf);
-
-            model::validate_indexed(&val_graph, &val_index, &new_space)?;
-            drop(val_index);
-            drop(val_graph);
-
-            self.record_direct_space_write(&new_space, gen_bumps)?;
-            Ok(new_space)
+    pub(crate) fn import_snapshot_hex(
+        &mut self,
+        archive: &str,
+        limits: SnapshotLimits,
+    ) -> StorageResult<String> {
+        let result = (|| {
+            let prepared = prepare_import_hex(archive, limits)?;
+            self.persist_prepared_import(prepared)
         })();
         self.checked(result)
     }
@@ -287,9 +672,8 @@ impl WriteContext<'_> {
         limits: SnapshotLimits,
     ) -> StorageResult<ImportedSpace> {
         let result = (|| {
-            let mut cursor = Cursor::new(bytes);
-            let space =
-                self.import_snapshot_stream(&mut cursor, bytes.len() as u64, None, limits)?;
+            let prepared = prepare_import_bytes(bytes.to_vec(), None, limits)?;
+            let space = self.persist_prepared_import(prepared)?;
             let (graph, index) = self.read().space(&space)?;
             crate::spaces::snapshot_indexed(graph, index, &space, true)
         })();

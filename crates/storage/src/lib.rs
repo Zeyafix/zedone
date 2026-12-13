@@ -103,6 +103,7 @@ impl From<StorageError> for CommandError {
 type Job = Box<dyn FnOnce(&mut Connection, &mut document::DocumentCache) + Send>;
 enum Message {
     Run(Job),
+    Checkpoint,
     Stop(oneshot::Sender<()>),
 }
 
@@ -111,6 +112,7 @@ pub struct Storage {
     sender: mpsc::Sender<Message>,
     registry: schema::Registry,
     clock_anchor: std::sync::Arc<std::sync::Mutex<Option<(std::time::Instant, i64)>>>,
+    path: std::sync::Arc<PathBuf>,
 }
 
 struct Opening {
@@ -182,15 +184,49 @@ impl Storage {
                     return;
                 }
                 let mut cache = document::DocumentCache::new();
+                let mut bg_checkpoint: Option<thread::JoinHandle<()>> = None;
                 let mut stopped = Vec::new();
                 while let Some(message) = receiver.blocking_recv() {
                     match message {
                         Message::Run(job) => job(&mut connection, &mut cache),
+                        Message::Checkpoint => {
+                            if bg_checkpoint.as_ref().is_some_and(|h| h.is_finished())
+                                && let Some(handle) = bg_checkpoint.take()
+                            {
+                                let _ = handle.join();
+                            }
+                            if bg_checkpoint.is_none()
+                                && let Some(raw_path) = connection.path()
+                                && !raw_path.is_empty()
+                            {
+                                let db_path = PathBuf::from(raw_path);
+                                bg_checkpoint = thread::Builder::new()
+                                    .name("zedone-wal-checkpoint".into())
+                                    .spawn(move || {
+                                        if let Ok(conn) = Connection::open_with_flags(
+                                            &db_path,
+                                            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+                                                | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                                        ) {
+                                            let _ = conn.busy_timeout(std::time::Duration::ZERO);
+                                            let _ = conn.query_row(
+                                                "PRAGMA wal_checkpoint(PASSIVE)",
+                                                [],
+                                                |_| Ok(()),
+                                            );
+                                        }
+                                    })
+                                    .ok();
+                            }
+                        }
                         Message::Stop(reply) => {
                             receiver.close();
                             stopped.push(reply);
                         }
                     }
+                }
+                if let Some(handle) = bg_checkpoint.take() {
+                    let _ = handle.join();
                 }
                 drop(cache);
                 drop(connection);
@@ -280,6 +316,7 @@ impl Storage {
         checkpoint: impl Fn(Stage) -> StorageResult<()> + Send + 'static,
     ) -> StorageResult<R> {
         let registry = self.registry;
+        let sender = self.sender.clone();
         self.run_cached(move |connection, cache| {
             if key.is_empty() {
                 return Err(StorageError::Unavailable);
@@ -305,16 +342,24 @@ impl Storage {
             checkpoint(Stage::AfterResult)?;
             checkpoint(Stage::BeforeCommit)?;
             let gen_after = document::doc_gen(&tx)?;
-            if tx.commit().is_err() {
+            let defer_checkpoint = flushed.defer_wal_checkpoint;
+            let cleanup_uploads = flushed.cleanup_uploads;
+            let restore_ckpt = begin_deferred_checkpoint(&tx, defer_checkpoint);
+            let committed = tx.commit();
+            if committed.is_err() {
+                finish_deferred_checkpoint(connection, restore_ckpt);
                 cache.clear();
                 return Err(StorageError::OutcomeUnknown);
             }
-            let cleanup_uploads = flushed.cleanup_uploads;
             cache.commit_flushed(connection, flushed, gen_before, gen_after);
-            checkpoint(Stage::AfterCommit).map_err(|_| StorageError::OutcomeUnknown)?;
             if cleanup_uploads {
                 let _ = archive_stage::cleanup_consumed(connection);
             }
+            finish_deferred_checkpoint(connection, restore_ckpt);
+            if defer_checkpoint {
+                let _ = sender.try_send(Message::Checkpoint);
+            }
+            checkpoint(Stage::AfterCommit).map_err(|_| StorageError::OutcomeUnknown)?;
             Ok(result)
         })
         .await
@@ -333,6 +378,7 @@ impl Storage {
         checkpoint: impl Fn(Stage) -> StorageResult<()> + Send + 'static,
     ) -> StorageResult<R> {
         let registry = self.registry;
+        let sender = self.sender.clone();
         self.run_cached(move |connection, cache| {
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             registry.check_version(&tx)?;
@@ -345,16 +391,24 @@ impl Storage {
             checkpoint(Stage::AfterResult)?;
             checkpoint(Stage::BeforeCommit)?;
             let gen_after = document::doc_gen(&tx)?;
-            if tx.commit().is_err() {
+            let defer_checkpoint = flushed.defer_wal_checkpoint;
+            let cleanup_uploads = flushed.cleanup_uploads;
+            let restore_ckpt = begin_deferred_checkpoint(&tx, defer_checkpoint);
+            let committed = tx.commit();
+            if committed.is_err() {
+                finish_deferred_checkpoint(connection, restore_ckpt);
                 cache.clear();
                 return Err(StorageError::OutcomeUnknown);
             }
-            let cleanup_uploads = flushed.cleanup_uploads;
             cache.commit_flushed(connection, flushed, gen_before, gen_after);
-            checkpoint(Stage::AfterCommit).map_err(|_| StorageError::OutcomeUnknown)?;
             if cleanup_uploads {
                 let _ = archive_stage::cleanup_consumed(connection);
             }
+            finish_deferred_checkpoint(connection, restore_ckpt);
+            if defer_checkpoint {
+                let _ = sender.try_send(Message::Checkpoint);
+            }
+            checkpoint(Stage::AfterCommit).map_err(|_| StorageError::OutcomeUnknown)?;
             Ok(result)
         })
         .await
@@ -387,4 +441,27 @@ enum Stage {
     AfterResult,
     BeforeCommit,
     AfterCommit,
+}
+
+pub(crate) fn begin_deferred_checkpoint(
+    tx: &rusqlite::Transaction<'_>,
+    defer: bool,
+) -> Option<i64> {
+    if !defer {
+        return None;
+    }
+    let original: i64 = tx
+        .pragma_query_value(None, "wal_autocheckpoint", |r| r.get(0))
+        .unwrap_or(1000);
+    if tx.pragma_update(None, "wal_autocheckpoint", 0).is_ok() {
+        Some(original)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn finish_deferred_checkpoint(connection: &Connection, restore: Option<i64>) {
+    if let Some(original) = restore {
+        let _ = connection.pragma_update(None, "wal_autocheckpoint", original);
+    }
 }

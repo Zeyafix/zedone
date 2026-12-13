@@ -806,3 +806,244 @@ async fn staged_upload_and_summary_list_work_across_http_ipc_cli_and_tls() {
     assert!(spaces.iter().all(|item| item.get("contents").is_none()));
     storage.shutdown().await.unwrap();
 }
+
+struct ChunkedBody {
+    data: Vec<u8>,
+    pos: usize,
+    step: usize,
+}
+
+impl hyper::body::Body for ChunkedBody {
+    type Data = axum::body::Bytes;
+    type Error = std::convert::Infallible;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        if self.pos >= self.data.len() {
+            return std::task::Poll::Ready(None);
+        }
+        let end = (self.pos + self.step).min(self.data.len());
+        let chunk = axum::body::Bytes::copy_from_slice(&self.data[self.pos..end]);
+        self.pos = end;
+        std::task::Poll::Ready(Some(Ok(hyper::body::Frame::data(chunk))))
+    }
+}
+
+async fn post_chunked(
+    service: &Service,
+    operation: &str,
+    body: &str,
+    secret: &str,
+    step: usize,
+) -> Value {
+    let chunked = ChunkedBody {
+        data: body.as_bytes().to_vec(),
+        pos: 0,
+        step,
+    };
+    let response = http::router(service.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/v1/commands/{operation}"))
+                .header("authorization", format!("Bearer {secret}"))
+                .header("content-type", "application/json")
+                .body(Body::new(chunked))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+#[tokio::test]
+async fn http_and_tls_streaming_space_import_matches_serde_for_chunked_reordered_escaped_and_invalid_bodies()
+ {
+    let (_dir, storage, service, admin) = super::cards::setup_cards().await;
+    let secret = key(&admin);
+    let exported = call(
+        &service,
+        &secret,
+        1,
+        "space.export",
+        json!({"space": sid(1)}),
+    )
+    .await;
+    assert_eq!(exported["status"], "ok");
+    let archive = exported["result"]["archive"].as_str().unwrap().to_owned();
+
+    let created_other = call(
+        &service,
+        &secret,
+        2,
+        "space.create",
+        json!({"space": sid(2), "name": "Other"}),
+    )
+    .await;
+    assert_eq!(created_other["status"], "ok");
+    let other_archive = call(
+        &service,
+        &secret,
+        3,
+        "space.export",
+        json!({"space": sid(2)}),
+    )
+    .await["result"]["archive"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let reordered = format!(
+        "{{ \"parameters\" : {{ \"archive\" : \"{archive}\" }} , \"operation\" : \"space.import\" , \"id\" : [10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10] }}"
+    );
+    let imported = post_chunked(&service, "space.import", &reordered, &secret, 7).await;
+    assert_eq!(imported["status"], "ok");
+    assert_eq!(imported["replayed"], false);
+    let space_id = imported["result"]["space"].as_str().unwrap().to_owned();
+
+    let replayed = post_chunked(&service, "space.import", &reordered, &secret, 1).await;
+    assert_eq!(replayed["status"], "ok");
+    assert_eq!(replayed["replayed"], true);
+    assert_eq!(replayed["result"]["space"], space_id);
+
+    let mismatched = format!(
+        "{{\"id\":[10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10],\"operation\":\"space.import\",\"parameters\":{{\"archive\":\"{other_archive}\"}}}}"
+    );
+    let mismatch_reply = post_chunked(&service, "space.import", &mismatched, &secret, 7).await;
+    assert_eq!(mismatch_reply["status"], "error");
+    assert_eq!(mismatch_reply["error"]["code"], "command_mismatch");
+
+    let first_byte = archive.as_bytes()[0];
+    let escaped_body = format!(
+        "{{\"id\":[11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11],\"operation\":\"space.import\",\"parameters\":{{\"archive\":\"\\u00{first_byte:02x}{}\"}}}}",
+        &archive[1..]
+    );
+    let escaped_reply = post_chunked(&service, "space.import", &escaped_body, &secret, 5).await;
+    assert_eq!(escaped_reply["status"], "ok");
+    assert_eq!(escaped_reply["replayed"], false);
+
+    let invalid_hex = request(12, "space.import", json!({"archive": "zzzz"}));
+    let invalid_reply = post_chunked(&service, "space.import", &invalid_hex, &secret, 3).await;
+    assert_eq!(invalid_reply["status"], "error");
+    assert_eq!(invalid_reply["error"]["code"], "invalid_request");
+
+    let bad_key_reply = post_chunked(&service, "space.import", &invalid_hex, "not-a-key", 3).await;
+    assert_eq!(bad_key_reply["status"], "error");
+    assert_eq!(bad_key_reply["error"]["code"], "access_denied");
+
+    let odd_hex = request(13, "space.import", json!({"archive": "abc"}));
+    assert_eq!(
+        post_chunked(&service, "space.import", &odd_hex, &secret, 2).await["error"]["code"],
+        "invalid_request"
+    );
+
+    let empty_hex = request(14, "space.import", json!({"archive": ""}));
+    assert_eq!(
+        post_chunked(&service, "space.import", &empty_hex, &secret, 2).await["error"]["code"],
+        "invalid_request"
+    );
+
+    let dup_archive = format!(
+        "{{\"id\":[15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15],\"operation\":\"space.import\",\"parameters\":{{\"archive\":\"{archive}\",\"archive\":\"{archive}\"}}}}"
+    );
+    assert_eq!(
+        post_chunked(&service, "space.import", &dup_archive, &secret, 11).await["error"]["code"],
+        "invalid_request"
+    );
+
+    let both_fields = request(
+        16,
+        "space.import",
+        json!({"archive": archive, "upload": {"upload": sid(9), "bytes": 1, "sha256": "0".repeat(64)}}),
+    );
+    assert_eq!(
+        post_chunked(&service, "space.import", &both_fields, &secret, 7).await["error"]["code"],
+        "invalid_request"
+    );
+
+    let unknown_field = format!(
+        "{{\"id\":[17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17],\"operation\":\"space.import\",\"parameters\":{{\"archive\":\"{archive}\",\"extra\":1}}}}"
+    );
+    assert_eq!(
+        post_chunked(&service, "space.import", &unknown_field, &secret, 7).await["error"]["code"],
+        "invalid_request"
+    );
+
+    let identity = channel::create_identity(&MemoryIdentity::default())
+        .await
+        .unwrap();
+    let pin = identity.fingerprint();
+    let listener = network::SecureListener::start(
+        "127.0.0.1:0".parse().unwrap(),
+        Arc::new(identity),
+        http::router(service.clone()),
+    )
+    .await
+    .unwrap();
+    let tls_body = request(18, "space.import", json!({"archive": archive}));
+    let tls_first = serde_json::to_value(
+        network::command(
+            listener.address,
+            pin,
+            "/v1/commands/space.import",
+            admin.credential().0,
+            tls_body.as_bytes(),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(tls_first["status"], "ok");
+    assert_eq!(tls_first["replayed"], false);
+    let tls_space = tls_first["result"]["space"].as_str().unwrap().to_owned();
+
+    let tls_replay = serde_json::to_value(
+        network::command(
+            listener.address,
+            pin,
+            "/v1/commands/space.import",
+            admin.credential().0,
+            tls_body.as_bytes(),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(tls_replay["status"], "ok");
+    assert_eq!(tls_replay["replayed"], true);
+    assert_eq!(tls_replay["result"]["space"], tls_space);
+
+    let read_back = call(
+        &service,
+        &secret,
+        19,
+        "space.read",
+        json!({"space": tls_space}),
+    )
+    .await;
+    assert_eq!(read_back["status"], "ok");
+    let trashed = call(
+        &service,
+        &secret,
+        20,
+        "space.trash",
+        json!({"space": tls_space, "expected": read_back["result"]["version"]}),
+    )
+    .await;
+    assert_eq!(trashed["status"], "ok");
+    let restored = call(
+        &service,
+        &secret,
+        21,
+        "space.restore",
+        json!({"space": tls_space, "expected": trashed["result"]["version"]}),
+    )
+    .await;
+    assert_eq!(restored["status"], "ok");
+
+    listener.shutdown().await;
+    storage.shutdown().await.unwrap();
+}

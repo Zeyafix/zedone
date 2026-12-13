@@ -11,6 +11,8 @@ use zedone_core::{
     wire::CommandResponse,
 };
 
+mod import_stream;
+
 use crate::Service;
 
 pub fn router(service: Service) -> Router {
@@ -88,6 +90,47 @@ async fn command(state: HttpState, request: Request, operation: &str) -> Respons
             != Some("application/json")
     {
         return failure(ErrorCode::InvalidRequest);
+    }
+    if operation == "space.import" {
+        let Ok(streamed) =
+            import_stream::read_import_body(body, crate::request_limit(operation)).await
+        else {
+            return failure(ErrorCode::InvalidRequest);
+        };
+        if let Some(received) = parts
+            .extensions
+            .get::<crate::network::CommandBodyReceived>()
+        {
+            received.notify();
+        }
+        let service = if let Some(maintenance) = state.maintenance {
+            let Some(service) = maintenance.service() else {
+                return failure(ErrorCode::Unavailable);
+            };
+            service
+        } else {
+            let Some(service) = state.service else {
+                return failure(ErrorCode::Unavailable);
+            };
+            service
+        };
+        return match streamed {
+            import_stream::StreamedImportBody::Extracted {
+                id,
+                raw,
+                hex_digest,
+            } => respond_json(
+                service
+                    .dispatch_import_predecoded(id, raw, hex_digest, key)
+                    .await,
+            ),
+            import_stream::StreamedImportBody::RawBody(body) => {
+                respond_json(service.dispatch_json_owned(operation, body, key).await)
+            }
+            import_stream::StreamedImportBody::InvalidPayload => {
+                respond_json(service.dispatch_invalid_payload(key))
+            }
+        };
     }
     let Ok(body) = to_bytes(body, crate::request_limit(operation)).await else {
         return failure(ErrorCode::InvalidRequest);

@@ -3417,6 +3417,7 @@ export interface components {
             ];
             operation: string;
             parameters: {
+                include_column_contents?: boolean | null;
                 space: string;
             };
         };
@@ -5311,6 +5312,7 @@ export interface components {
             space: string;
         };
         ReadSpace: {
+            include_column_contents?: boolean | null;
             space: string;
         };
         ReadTag: {

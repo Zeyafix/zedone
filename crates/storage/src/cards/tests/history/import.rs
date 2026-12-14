@@ -276,7 +276,13 @@ async fn independent_import_keeps_every_field_history_and_trash_without_transfer
                     ctx,
                     &Credential(&key),
                     &Now,
-                    &req(40, zedone_core::spaces::ReadSpace { space: new_space }),
+                    &req(
+                        40,
+                        zedone_core::spaces::ReadSpace {
+                            space: new_space,
+                            include_column_contents: None,
+                        },
+                    ),
                 )?)
             })
             .await,

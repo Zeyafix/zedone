@@ -11,7 +11,7 @@ use zedone_core::{
     spaces::{SpaceContents, SpaceSnapshot, SpaceState, SpaceStore},
 };
 
-mod summary_cache;
+pub(crate) mod summary_cache;
 #[cfg(test)]
 mod tests;
 
@@ -115,7 +115,7 @@ pub(crate) fn space_state_indexed(
     }
     let purge_conflict = lifecycle.iter().any(|value| value == "purged");
     if purge_conflict && lifecycle.len() == 1 {
-        return Ok(snapshot_indexed(graph, index, space, false)?.state);
+        return Ok(snapshot_indexed_with_column_contents(graph, index, space, false, false)?.state);
     }
     let independent = check_independent_space_change(graph, index, &lifecycle)?;
     let restored_conflict = crate::recovery_flags::active_indexed(
@@ -219,6 +219,16 @@ pub(crate) fn snapshot_indexed(
     space: &str,
     include_purged: bool,
 ) -> StorageResult<SpaceSnapshot> {
+    snapshot_indexed_with_column_contents(graph, index, space, include_purged, true)
+}
+
+pub(crate) fn snapshot_indexed_with_column_contents(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    space: &str,
+    include_purged: bool,
+    include_column_contents: bool,
+) -> StorageResult<SpaceSnapshot> {
     if strings(graph, "format")? != ["zedone.space.v1"] {
         return Err(invalid());
     }
@@ -237,7 +247,13 @@ pub(crate) fn snapshot_indexed(
     let contents = if known {
         let tag_map = crate::tags::snapshots(graph, index, space)?;
         let cards = crate::cards::snapshots_with_tags(graph, index, space, &tag_map)?;
-        let columns = crate::columns::snapshots_with_cards(graph, index, space, &cards)?;
+        let columns = crate::columns::snapshots_with_cards_with_contents(
+            graph,
+            index,
+            space,
+            &cards,
+            include_column_contents,
+        )?;
         let tags = tag_map
             .into_iter()
             .filter(|(id, tag)| *id == tag.tag)
@@ -360,12 +376,27 @@ impl SpaceStore for WriteContext<'_> {
         Ok(snapshot_indexed(graph, index, space, false)?)
     }
 
+    fn space_snapshot_with_column_contents(
+        &mut self,
+        space: &str,
+        include_column_contents: bool,
+    ) -> CommandResult<SpaceSnapshot> {
+        let (graph, index) = self.read().space(space)?;
+        Ok(snapshot_indexed_with_column_contents(
+            graph,
+            index,
+            space,
+            false,
+            include_column_contents,
+        )?)
+    }
+
     fn space_summary(&mut self, space: &str) -> CommandResult<SpaceSnapshot> {
         let (graph, index) = self.read().space(space)?;
         if let Some(summary) = snapshot_summary_indexed(graph, index, space, false)? {
             return Ok(summary);
         }
-        let mut full = snapshot_indexed(graph, index, space, false)?;
+        let mut full = snapshot_indexed_with_column_contents(graph, index, space, false, false)?;
         full.contents = None;
         Ok(full)
     }
@@ -445,7 +476,13 @@ impl WriteContext<'_> {
             } else {
                 let snap = {
                     let (graph, index) = reader.space(&space)?;
-                    snapshot_indexed(graph, index, &space, include_purged)
+                    snapshot_indexed_with_column_contents(
+                        graph,
+                        index,
+                        &space,
+                        include_purged,
+                        false,
+                    )
                 };
                 match snap {
                     Ok(mut space) => {

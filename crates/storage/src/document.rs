@@ -65,7 +65,11 @@ pub(crate) fn decode_recorded_blob(stored: Vec<u8>) -> StorageResult<Vec<u8>> {
 const MAX_CACHED_SPACES: usize = 16;
 const MAX_CACHED_BYTES: usize = 64 * 1024 * 1024;
 const STREAM_LOAD_THRESHOLD_BYTES: usize = 4 * 1024 * 1024;
+const SUMMARY_CACHE_EAGER_BYTES: usize = 1024 * 1024;
 const APPLY_BATCH_SIZE: usize = 64;
+const PARALLEL_DECODE_BATCH: usize = 4096;
+const PIPELINE_APPLY_BATCH: usize = 2048;
+const MAX_LOAD_THREADS: usize = 8;
 const HEADER_PREFIX_BYTES: i64 = 512;
 const AUTOMERGE_MAGIC: [u8; 4] = [0x85, 0x6f, 0x4a, 0x83];
 
@@ -136,6 +140,36 @@ impl SlimData {
                     let op_id =
                         OpId::new(decoded.start_op.get() + op_idx as u64, &decoded.actor_id);
                     index.insert_live_description(op_id, text.to_string());
+                }
+            } else if let Some(card_id) = self.version_objs.get(&op.obj) {
+                let list = self.card_history_hashes.entry(card_id.clone()).or_default();
+                if list.last().copied() != Some(real_hash) {
+                    list.push(real_hash);
+                }
+            }
+        }
+    }
+
+    fn record_blanked_descriptions(
+        &mut self,
+        index: &mut SpaceIndex,
+        real_hash: ChangeHash,
+        decoded: &automerge::legacy::Change,
+        kept_descriptions: &mut HashMap<OpId, String>,
+    ) {
+        for (op_idx, op) in decoded.operations.iter().enumerate() {
+            if !matches!(&op.key, Key::Map(field) if field.as_str() == "description") {
+                continue;
+            }
+            if self.card_objs.contains_key(&op.obj) {
+                for pred in op.pred.iter() {
+                    index.remove_live_description(pred);
+                }
+                let op_id = OpId::new(decoded.start_op.get() + op_idx as u64, &decoded.actor_id);
+                if let Some(text) = kept_descriptions.remove(&op_id)
+                    && !text.is_empty()
+                {
+                    index.insert_live_description(op_id, text);
                 }
             } else if let Some(card_id) = self.version_objs.get(&op.obj) {
                 let list = self.card_history_hashes.entry(card_id.clone()).or_default();
@@ -432,9 +466,9 @@ fn blank_description_change(
     compact
 }
 
-pub(crate) fn topo_order_lenient(
+pub(crate) fn topo_order_lenient<D: AsRef<[ChangeHash]>>(
     hashes: &[ChangeHash],
-    deps_list: &[Vec<ChangeHash>],
+    deps_list: &[D],
 ) -> (Vec<usize>, bool) {
     let count = hashes.len();
     let mut by_hash = HashMap::with_capacity(count);
@@ -446,7 +480,7 @@ pub(crate) fn topo_order_lenient(
     let mut missing = vec![false; count];
     let mut has_orphans = false;
     for (idx, deps) in deps_list.iter().enumerate() {
-        for dep in deps {
+        for dep in deps.as_ref() {
             if let Some(&parent) = by_hash.get(dep) {
                 children[parent].push(idx);
                 indeg[idx] += 1;
@@ -634,32 +668,418 @@ fn load_full_graph(connection: &Connection, space: &str) -> StorageResult<Autome
     Ok(graph)
 }
 
+struct DecodedSlimItem {
+    real_hash: ChangeHash,
+    deps: Vec<ChangeHash>,
+    decoded: automerge::legacy::Change,
+    op_entries: Vec<[u8; 32]>,
+}
+
+struct DecodedSlimBatch {
+    items: Vec<DecodedSlimItem>,
+    desc_preds: Vec<OpId>,
+    kept_descriptions: Vec<(OpId, String)>,
+}
+
+enum ScannedSpace {
+    Small(Vec<(ChangeHash, Vec<u8>)>),
+    Slim {
+        items: Vec<DecodedSlimItem>,
+        kept_descriptions: HashMap<OpId, String>,
+    },
+}
+
+fn load_worker_threads(count: usize) -> usize {
+    if count <= 64 {
+        return 1;
+    }
+    std::thread::available_parallelism()
+        .map(|n| n.get().clamp(1, MAX_LOAD_THREADS))
+        .unwrap_or(1)
+}
+
+fn decode_slim_chunk(
+    chunk: Vec<(ChangeHash, Vec<u8>)>,
+    keep_live_descriptions: bool,
+) -> StorageResult<DecodedSlimBatch> {
+    let mut items = Vec::with_capacity(chunk.len());
+    let mut desc_preds = Vec::new();
+    let mut kept_descriptions = Vec::new();
+    for (expected_hash, bytes) in chunk {
+        let change = Change::from_bytes(bytes).map_err(|_| StorageError::InvalidDatabase)?;
+        if change.hash() != expected_hash {
+            return Err(StorageError::InvalidDatabase);
+        }
+        let deps = change.deps().to_vec();
+        let mut decoded = change.decode();
+        let op_entries = crate::space_index::precompute_op_entries(&decoded);
+        if keep_live_descriptions {
+            let mut local_non_root_makes: HashSet<ObjectId> = HashSet::new();
+            let start = decoded.start_op.get();
+            for (op_idx, op) in decoded.operations.iter().enumerate() {
+                if op.obj_type().is_some() && op.obj != ObjectId::Root {
+                    local_non_root_makes.insert(ObjectId::Id(OpId::new(
+                        start + op_idx as u64,
+                        &decoded.actor_id,
+                    )));
+                }
+            }
+            for (op_idx, op) in decoded.operations.iter_mut().enumerate() {
+                if !matches!(&op.key, Key::Map(field) if field.as_str() == "description") {
+                    continue;
+                }
+                let local_non_root = local_non_root_makes.contains(&op.obj);
+                if !local_non_root {
+                    for pred in op.pred.iter() {
+                        desc_preds.push(pred.clone());
+                    }
+                }
+                if let OpType::Put(value @ ScalarValue::Str(_)) = &mut op.action {
+                    let original = std::mem::replace(value, ScalarValue::Str("".into()));
+                    if !local_non_root
+                        && let ScalarValue::Str(text) = original
+                        && !text.is_empty()
+                    {
+                        kept_descriptions.push((
+                            OpId::new(start + op_idx as u64, &decoded.actor_id),
+                            text.to_string(),
+                        ));
+                    }
+                }
+            }
+        } else {
+            for op in &mut decoded.operations {
+                if matches!(&op.key, Key::Map(field) if field.as_str() == "description")
+                    && let OpType::Put(value @ ScalarValue::Str(_)) = &mut op.action
+                {
+                    *value = ScalarValue::Str("".into());
+                }
+            }
+        }
+        items.push(DecodedSlimItem {
+            real_hash: expected_hash,
+            deps,
+            decoded,
+            op_entries,
+        });
+    }
+    Ok(DecodedSlimBatch {
+        items,
+        desc_preds,
+        kept_descriptions,
+    })
+}
+
+fn spawn_decode_slim_batch<'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    mut raw_batch: Vec<(ChangeHash, Vec<u8>)>,
+    max_workers: usize,
+    keep_live_descriptions: bool,
+) -> Vec<std::thread::ScopedJoinHandle<'scope, StorageResult<DecodedSlimBatch>>> {
+    let workers = if raw_batch.len() <= 64 {
+        1
+    } else {
+        max_workers.clamp(1, raw_batch.len())
+    };
+    let chunk_size = raw_batch.len().div_ceil(workers);
+    let mut handles = Vec::with_capacity(workers);
+    while !raw_batch.is_empty() {
+        let take = raw_batch.len().min(chunk_size);
+        let chunk: Vec<(ChangeHash, Vec<u8>)> = raw_batch.drain(..take).collect();
+        handles.push(scope.spawn(move || decode_slim_chunk(chunk, keep_live_descriptions)));
+    }
+    handles
+}
+
+fn merge_slim_batch(
+    batch: DecodedSlimBatch,
+    keep_live_descriptions: bool,
+    items: &mut Vec<DecodedSlimItem>,
+    overwritten_desc_preds: &mut HashSet<OpId>,
+    kept_descriptions: &mut HashMap<OpId, String>,
+) {
+    items.extend(batch.items);
+    if keep_live_descriptions {
+        for pred in batch.desc_preds {
+            kept_descriptions.remove(&pred);
+            overwritten_desc_preds.insert(pred);
+        }
+        for (op_id, text) in batch.kept_descriptions {
+            if !overwritten_desc_preds.contains(&op_id) {
+                kept_descriptions.insert(op_id, text);
+            }
+        }
+    }
+}
+
+fn join_slim_handles(
+    handles: Vec<std::thread::ScopedJoinHandle<'_, StorageResult<DecodedSlimBatch>>>,
+    keep_live_descriptions: bool,
+    items: &mut Vec<DecodedSlimItem>,
+    overwritten_desc_preds: &mut HashSet<OpId>,
+    kept_descriptions: &mut HashMap<OpId, String>,
+) -> StorageResult<()> {
+    let mut first_err = None;
+    for handle in handles {
+        match handle.join() {
+            Ok(Ok(batch)) => {
+                if first_err.is_none() {
+                    merge_slim_batch(
+                        batch,
+                        keep_live_descriptions,
+                        items,
+                        overwritten_desc_preds,
+                        kept_descriptions,
+                    );
+                }
+            }
+            Ok(Err(err)) => {
+                if first_err.is_none() {
+                    first_err = Some(err);
+                }
+            }
+            Err(_) => {
+                if first_err.is_none() {
+                    first_err = Some(StorageError::Unavailable);
+                }
+            }
+        }
+    }
+    match first_err {
+        Some(err) => Err(err),
+        None => Ok(()),
+    }
+}
+
+fn scan_space_stream(
+    connection: &Connection,
+    space: &str,
+    slim_threshold: Option<usize>,
+    keep_live_descriptions: bool,
+) -> StorageResult<ScannedSpace> {
+    let total_threads = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(1, MAX_LOAD_THREADS))
+        .unwrap_or(1);
+    let pipeline_threads = total_threads.saturating_sub(1).max(1);
+    let mut statement = connection.prepare("SELECT hash, bytes FROM changes WHERE space = ?1")?;
+    let mut rows = statement.query([space])?;
+
+    std::thread::scope(|scope| -> StorageResult<ScannedSpace> {
+        let mut slim_mode = slim_threshold.is_none();
+        let mut total_bytes = 0usize;
+        let mut small_rows: Vec<(ChangeHash, Vec<u8>)> = Vec::new();
+        let mut cur_batch: Vec<(ChangeHash, Vec<u8>)> = Vec::new();
+        let mut in_flight: Option<
+            Vec<std::thread::ScopedJoinHandle<'_, StorageResult<DecodedSlimBatch>>>,
+        > = None;
+        let mut items: Vec<DecodedSlimItem> = Vec::new();
+        let mut overwritten_desc_preds: HashSet<OpId> = HashSet::new();
+        let mut kept_descriptions: HashMap<OpId, String> = HashMap::new();
+
+        while let Some(row) = rows.next()? {
+            let hash_bytes: Vec<u8> = row.get(0)?;
+            let hash_arr: [u8; 32] = hash_bytes
+                .as_slice()
+                .try_into()
+                .map_err(|_| StorageError::InvalidDatabase)?;
+            let expected_hash = ChangeHash(hash_arr);
+            let bytes: Vec<u8> = row.get(1)?;
+            if !slim_mode {
+                total_bytes = total_bytes.saturating_add(bytes.len());
+                small_rows.push((expected_hash, bytes));
+                if let Some(threshold) = slim_threshold
+                    && total_bytes > threshold
+                {
+                    slim_mode = true;
+                    let mut initial = std::mem::take(&mut small_rows);
+                    while initial.len() >= PARALLEL_DECODE_BATCH {
+                        let batch: Vec<(ChangeHash, Vec<u8>)> =
+                            initial.drain(..PARALLEL_DECODE_BATCH).collect();
+                        if let Some(handles) = in_flight.take() {
+                            join_slim_handles(
+                                handles,
+                                keep_live_descriptions,
+                                &mut items,
+                                &mut overwritten_desc_preds,
+                                &mut kept_descriptions,
+                            )?;
+                        }
+                        in_flight = Some(spawn_decode_slim_batch(
+                            scope,
+                            batch,
+                            pipeline_threads,
+                            keep_live_descriptions,
+                        ));
+                    }
+                    cur_batch = initial;
+                }
+                continue;
+            }
+            cur_batch.push((expected_hash, bytes));
+            if cur_batch.len() >= PARALLEL_DECODE_BATCH {
+                if let Some(handles) = in_flight.take() {
+                    join_slim_handles(
+                        handles,
+                        keep_live_descriptions,
+                        &mut items,
+                        &mut overwritten_desc_preds,
+                        &mut kept_descriptions,
+                    )?;
+                }
+                in_flight = Some(spawn_decode_slim_batch(
+                    scope,
+                    std::mem::take(&mut cur_batch),
+                    pipeline_threads,
+                    keep_live_descriptions,
+                ));
+            }
+        }
+
+        if !slim_mode {
+            return Ok(ScannedSpace::Small(small_rows));
+        }
+
+        if let Some(handles) = in_flight.take() {
+            join_slim_handles(
+                handles,
+                keep_live_descriptions,
+                &mut items,
+                &mut overwritten_desc_preds,
+                &mut kept_descriptions,
+            )?;
+        }
+        if !cur_batch.is_empty() {
+            if total_threads <= 1 || cur_batch.len() <= 64 {
+                let batch = decode_slim_chunk(cur_batch, keep_live_descriptions)?;
+                merge_slim_batch(
+                    batch,
+                    keep_live_descriptions,
+                    &mut items,
+                    &mut overwritten_desc_preds,
+                    &mut kept_descriptions,
+                );
+            } else {
+                let handles = spawn_decode_slim_batch(
+                    scope,
+                    cur_batch,
+                    total_threads,
+                    keep_live_descriptions,
+                );
+                join_slim_handles(
+                    handles,
+                    keep_live_descriptions,
+                    &mut items,
+                    &mut overwritten_desc_preds,
+                    &mut kept_descriptions,
+                )?;
+            }
+        }
+        Ok(ScannedSpace::Slim {
+            items,
+            kept_descriptions,
+        })
+    })
+}
+
+fn decode_raw_rows_small(mut raw_rows: Vec<(ChangeHash, Vec<u8>)>) -> StorageResult<Vec<Change>> {
+    let workers = load_worker_threads(raw_rows.len());
+    if workers <= 1 {
+        let mut changes = Vec::with_capacity(raw_rows.len());
+        for (expected_hash, bytes) in raw_rows {
+            let change = Change::from_bytes(bytes).map_err(|_| StorageError::InvalidDatabase)?;
+            if change.hash() != expected_hash {
+                return Err(StorageError::InvalidDatabase);
+            }
+            changes.push(change);
+        }
+        return Ok(changes);
+    }
+    let count = raw_rows.len();
+    let chunk_size = count.div_ceil(workers);
+    std::thread::scope(|scope| -> StorageResult<Vec<Change>> {
+        let mut handles = Vec::with_capacity(workers);
+        while !raw_rows.is_empty() {
+            let take = raw_rows.len().min(chunk_size);
+            let chunk: Vec<(ChangeHash, Vec<u8>)> = raw_rows.drain(..take).collect();
+            handles.push(scope.spawn(move || -> StorageResult<Vec<Change>> {
+                let mut out = Vec::with_capacity(chunk.len());
+                for (expected_hash, bytes) in chunk {
+                    let change =
+                        Change::from_bytes(bytes).map_err(|_| StorageError::InvalidDatabase)?;
+                    if change.hash() != expected_hash {
+                        return Err(StorageError::InvalidDatabase);
+                    }
+                    out.push(change);
+                }
+                Ok(out)
+            }));
+        }
+        let mut all = Vec::with_capacity(count);
+        let mut first_err = None;
+        for handle in handles {
+            match handle.join() {
+                Ok(Ok(part)) => {
+                    if first_err.is_none() {
+                        all.extend(part);
+                    }
+                }
+                Ok(Err(err)) => {
+                    if first_err.is_none() {
+                        first_err = Some(err);
+                    }
+                }
+                Err(_) => {
+                    if first_err.is_none() {
+                        first_err = Some(StorageError::Unavailable);
+                    }
+                }
+            }
+        }
+        match first_err {
+            Some(err) => Err(err),
+            None => Ok(all),
+        }
+    })
+}
+
 fn load_space_with_threshold(
     connection: &Connection,
     space: &str,
     slim_threshold: usize,
 ) -> StorageResult<CachedSpace> {
     let actor = load_actor(connection, space)?;
-    let total_bytes = space_raw_bytes(connection, space)?;
-    if total_bytes <= slim_threshold {
-        let mut graph = Automerge::new().with_actor(actor);
-        let mut statement =
-            connection.prepare("SELECT hash, bytes FROM changes WHERE space = ?1")?;
-        let rows = statement.query_map([space], |r| {
-            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
-        })?;
-        let mut changes = Vec::new();
-        for row in rows {
-            let (hash, bytes) = row?;
-            let change = Change::from_bytes(bytes).map_err(|_| StorageError::InvalidDatabase)?;
-            if change.hash().as_ref() != hash {
-                return Err(StorageError::InvalidDatabase);
+    let (items, mut kept_descriptions) =
+        match scan_space_stream(connection, space, Some(slim_threshold), true)? {
+            ScannedSpace::Small(raw_rows) => {
+                let changes = decode_raw_rows_small(raw_rows)?;
+                let mut graph = Automerge::new().with_actor(actor);
+                graph
+                    .apply_changes(changes)
+                    .map_err(|_| StorageError::InvalidDatabase)?;
+                let index = SpaceIndex::from_graph(&graph)?;
+                return Ok(CachedSpace {
+                    graph,
+                    index,
+                    slim: None,
+                    last_used: 0,
+                });
             }
-            changes.push(change);
-        }
-        graph
-            .apply_changes(changes)
-            .map_err(|_| StorageError::InvalidDatabase)?;
+            ScannedSpace::Slim {
+                items,
+                kept_descriptions,
+            } => (items, kept_descriptions),
+        };
+
+    let hashes: Vec<ChangeHash> = items.iter().map(|item| item.real_hash).collect();
+    let dep_slices: Vec<&[ChangeHash]> = items.iter().map(|item| item.deps.as_slice()).collect();
+    let (order, has_orphans) = topo_order_lenient(&hashes, &dep_slices);
+    drop(dep_slices);
+    drop(hashes);
+    if has_orphans {
+        drop(items);
+        drop(kept_descriptions);
+        drop(order);
+        let graph = load_full_graph(connection, space)?;
         let index = SpaceIndex::from_graph(&graph)?;
         return Ok(CachedSpace {
             graph,
@@ -668,76 +1088,75 @@ fn load_space_with_threshold(
             last_used: 0,
         });
     }
-    let (hashes, deps) = scan_space_headers(connection, space)?;
-    let (order, has_orphans) = topo_order_lenient(&hashes, &deps);
-    drop(deps);
-    let mut fetch =
-        connection.prepare("SELECT bytes FROM changes WHERE space = ?1 AND hash = ?2")?;
-    let mut graph = Automerge::new().with_actor(actor);
+
+    let mut slots: Vec<Option<DecodedSlimItem>> = items.into_iter().map(Some).collect();
+    let mut slim = SlimData::new(slots.len());
     let mut index = SpaceIndex::new();
-    let mut batch = Vec::with_capacity(APPLY_BATCH_SIZE);
-    if has_orphans {
-        for idx in order {
-            let bytes: Vec<u8> = fetch.query_row((space, hashes[idx].as_ref()), |r| r.get(0))?;
-            let change = Change::from_bytes(bytes).map_err(|_| StorageError::InvalidDatabase)?;
-            if change.hash() != hashes[idx] {
-                return Err(StorageError::InvalidDatabase);
-            }
-            batch.push(change);
-            if batch.len() == APPLY_BATCH_SIZE {
+    let graph = std::thread::scope(|scope| -> StorageResult<Automerge> {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<Change>>(4);
+        let applier = scope.spawn(move || -> StorageResult<Automerge> {
+            let mut graph = Automerge::new().with_actor(actor);
+            while let Ok(batch) = rx.recv() {
                 graph
-                    .apply_changes(std::mem::take(&mut batch))
+                    .apply_changes(batch)
                     .map_err(|_| StorageError::InvalidDatabase)?;
             }
-        }
-        if !batch.is_empty() {
-            graph
-                .apply_changes(std::mem::take(&mut batch))
-                .map_err(|_| StorageError::InvalidDatabase)?;
-        }
-        index.sync_with_graph(&graph)?;
-        return Ok(CachedSpace {
-            graph,
-            index,
-            slim: None,
-            last_used: 0,
+            Ok(graph)
         });
-    }
-
-    let mut slim = SlimData::new(hashes.len());
-    let mut compact_all = Vec::with_capacity(order.len());
-    for idx in order {
-        let bytes: Vec<u8> = fetch.query_row((space, hashes[idx].as_ref()), |r| r.get(0))?;
-        let change = Change::from_bytes(bytes).map_err(|_| StorageError::InvalidDatabase)?;
-        if change.hash() != hashes[idx] {
-            return Err(StorageError::InvalidDatabase);
+        let produce_res = (|| -> StorageResult<()> {
+            let mut batch = Vec::with_capacity(PIPELINE_APPLY_BATCH);
+            for idx in order {
+                let mut item = slots[idx].take().ok_or(StorageError::InvalidDatabase)?;
+                let mut compact_deps = Vec::with_capacity(item.deps.len());
+                for dep in &item.deps {
+                    compact_deps.push(
+                        *slim
+                            .real_to_compact
+                            .get(dep)
+                            .ok_or(StorageError::InvalidDatabase)?,
+                    );
+                }
+                compact_deps.sort();
+                slim.track_objects(&item.decoded);
+                slim.record_blanked_descriptions(
+                    &mut index,
+                    item.real_hash,
+                    &item.decoded,
+                    &mut kept_descriptions,
+                );
+                let pending = index.ingest_decoded_precomputed_begin(
+                    &compact_deps,
+                    &item.decoded,
+                    &item.op_entries,
+                )?;
+                item.decoded.deps = compact_deps;
+                item.decoded.hash = None;
+                let compact = Change::from(item.decoded);
+                let compact_hash = compact.hash();
+                let compact_len = compact.raw_bytes().len();
+                index.ingest_decoded_precomputed_finish(pending, compact_hash, compact_len)?;
+                slim.real_to_compact.insert(item.real_hash, compact_hash);
+                slim.compact_to_real.insert(compact_hash, item.real_hash);
+                batch.push(compact);
+                if batch.len() == PIPELINE_APPLY_BATCH
+                    && tx.send(std::mem::take(&mut batch)).is_err()
+                {
+                    return Err(StorageError::InvalidDatabase);
+                }
+            }
+            if !batch.is_empty() && tx.send(batch).is_err() {
+                return Err(StorageError::InvalidDatabase);
+            }
+            Ok(())
+        })();
+        drop(tx);
+        let graph_res = applier.join().map_err(|_| StorageError::Unavailable)?;
+        match (produce_res, graph_res) {
+            (Ok(()), Ok(graph)) => Ok(graph),
+            (_, Err(err)) => Err(err),
+            (Err(err), Ok(_)) => Err(err),
         }
-        let mut decoded = change.decode();
-        let mut compact_deps = Vec::with_capacity(change.deps().len());
-        for dep in change.deps() {
-            compact_deps.push(
-                *slim
-                    .real_to_compact
-                    .get(dep)
-                    .ok_or(StorageError::InvalidDatabase)?,
-            );
-        }
-        compact_deps.sort();
-        let compact = blank_description_change(&mut decoded, compact_deps.clone());
-        let compact_hash = compact.hash();
-        let compact_len = compact.raw_bytes().len();
-        slim.track_objects(&decoded);
-        slim.record_compacted_descriptions(&mut index, hashes[idx], &decoded);
-        index.ingest_decoded_with_hash(compact_hash, &compact_deps, &decoded, compact_len)?;
-        slim.real_to_compact.insert(hashes[idx], compact_hash);
-        slim.compact_to_real.insert(compact_hash, hashes[idx]);
-        compact_all.push(compact);
-    }
-    if !compact_all.is_empty() {
-        graph
-            .apply_changes(compact_all)
-            .map_err(|_| StorageError::InvalidDatabase)?;
-    }
+    })?;
     index.set_applied_heads(graph.get_heads());
     Ok(CachedSpace {
         graph,
@@ -752,51 +1171,73 @@ pub(crate) fn load_compacted_space(
     space: &str,
 ) -> StorageResult<Option<(Automerge, SpaceIndex)>> {
     let actor = load_actor(connection, space)?;
-    let (hashes, deps) = scan_space_headers(connection, space)?;
-    let (order, has_orphans) = topo_order_lenient(&hashes, &deps);
+    let ScannedSpace::Slim { items, .. } = scan_space_stream(connection, space, None, false)?
+    else {
+        return Err(StorageError::Unavailable);
+    };
+    let hashes: Vec<ChangeHash> = items.iter().map(|item| item.real_hash).collect();
+    let dep_slices: Vec<&[ChangeHash]> = items.iter().map(|item| item.deps.as_slice()).collect();
+    let (order, has_orphans) = topo_order_lenient(&hashes, &dep_slices);
+    drop(dep_slices);
+    drop(hashes);
     if has_orphans {
         return Ok(None);
     }
-    drop(deps);
-    let mut fetch =
-        connection.prepare("SELECT bytes FROM changes WHERE space = ?1 AND hash = ?2")?;
-    let mut graph = Automerge::new().with_actor(actor);
+    let mut slots: Vec<Option<DecodedSlimItem>> = items.into_iter().map(Some).collect();
     let mut index = SpaceIndex::new();
-    let mut mapped = HashMap::with_capacity(hashes.len());
-    let mut batch = Vec::with_capacity(APPLY_BATCH_SIZE);
-    for idx in order {
-        let bytes: Vec<u8> = fetch.query_row((space, hashes[idx].as_ref()), |r| r.get(0))?;
-        let change = Change::from_bytes(bytes).map_err(|_| StorageError::InvalidDatabase)?;
-        if change.hash() != hashes[idx] {
-            return Err(StorageError::InvalidDatabase);
+    let mut mapped = HashMap::with_capacity(slots.len());
+    let graph = std::thread::scope(|scope| -> StorageResult<Automerge> {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<Change>>(4);
+        let applier = scope.spawn(move || -> StorageResult<Automerge> {
+            let mut graph = Automerge::new().with_actor(actor);
+            while let Ok(batch) = rx.recv() {
+                graph
+                    .apply_changes(batch)
+                    .map_err(|_| StorageError::InvalidDatabase)?;
+            }
+            Ok(graph)
+        });
+        let produce_res = (|| -> StorageResult<()> {
+            let mut batch = Vec::with_capacity(PIPELINE_APPLY_BATCH);
+            for idx in order {
+                let mut item = slots[idx].take().ok_or(StorageError::InvalidDatabase)?;
+                let mut new_deps = Vec::with_capacity(item.deps.len());
+                for dep in &item.deps {
+                    new_deps.push(*mapped.get(dep).ok_or(StorageError::InvalidDatabase)?);
+                }
+                new_deps.sort();
+                let pending = index.ingest_decoded_precomputed_begin(
+                    &new_deps,
+                    &item.decoded,
+                    &item.op_entries,
+                )?;
+                item.decoded.deps = new_deps;
+                item.decoded.hash = None;
+                let compact = Change::from(item.decoded);
+                let compact_hash = compact.hash();
+                let compact_len = compact.raw_bytes().len();
+                index.ingest_decoded_precomputed_finish(pending, compact_hash, compact_len)?;
+                mapped.insert(item.real_hash, compact_hash);
+                batch.push(compact);
+                if batch.len() == PIPELINE_APPLY_BATCH
+                    && tx.send(std::mem::take(&mut batch)).is_err()
+                {
+                    return Err(StorageError::InvalidDatabase);
+                }
+            }
+            if !batch.is_empty() && tx.send(batch).is_err() {
+                return Err(StorageError::InvalidDatabase);
+            }
+            Ok(())
+        })();
+        drop(tx);
+        let graph_res = applier.join().map_err(|_| StorageError::Unavailable)?;
+        match (produce_res, graph_res) {
+            (Ok(()), Ok(graph)) => Ok(graph),
+            (_, Err(err)) => Err(err),
+            (Err(err), Ok(_)) => Err(err),
         }
-        let mut decoded = change.decode();
-        let mut new_deps = Vec::with_capacity(change.deps().len());
-        for dep in change.deps() {
-            new_deps.push(*mapped.get(dep).ok_or(StorageError::InvalidDatabase)?);
-        }
-        new_deps.sort();
-        let compact = blank_description_change(&mut decoded, new_deps.clone());
-        let compact_hash = compact.hash();
-        index.ingest_decoded_with_hash(
-            compact_hash,
-            &new_deps,
-            &decoded,
-            compact.raw_bytes().len(),
-        )?;
-        mapped.insert(hashes[idx], compact_hash);
-        batch.push(compact);
-        if batch.len() == APPLY_BATCH_SIZE {
-            graph
-                .apply_changes(std::mem::take(&mut batch))
-                .map_err(|_| StorageError::InvalidDatabase)?;
-        }
-    }
-    if !batch.is_empty() {
-        graph
-            .apply_changes(std::mem::take(&mut batch))
-            .map_err(|_| StorageError::InvalidDatabase)?;
-    }
+    })?;
     index.set_applied_heads(graph.get_heads());
     Ok(Some((graph, index)))
 }
@@ -1226,6 +1667,7 @@ impl<'a> WriteContext<'a> {
             .expected_gen_bumps
             .checked_add(gen_bumps)
             .ok_or(StorageError::Unavailable)?;
+        crate::spaces::summary_cache::remove(self.read.connection, space)?;
         if let Some(cache) = self.read.cache.as_deref_mut() {
             cache.take(space);
         }
@@ -1498,6 +1940,7 @@ impl<'a> WriteContext<'a> {
             if self.failed {
                 return Err(StorageError::Unavailable);
             }
+            let mut inserted_hashes = Vec::new();
             if let Some(document) = self.read.local.get_mut(space)
                 && !document.pending.is_empty()
             {
@@ -1506,13 +1949,41 @@ impl<'a> WriteContext<'a> {
                 )?;
                 let pending = std::mem::take(&mut document.pending);
                 for change in pending {
-                    let inserted =
-                        insert.execute((space, change.hash().as_ref(), change.raw_bytes()))?;
+                    let hash = change.hash();
+                    let inserted = insert.execute((space, hash.as_ref(), change.raw_bytes()))?;
+                    if inserted > 0 {
+                        inserted_hashes.push(hash);
+                    }
                     self.read.expected_gen_bumps = self
                         .read
                         .expected_gen_bumps
                         .checked_add(inserted as i64)
                         .ok_or(StorageError::Unavailable)?;
+                }
+            }
+            if !inserted_hashes.is_empty()
+                && let Some(document) = self.read.local.get(space)
+            {
+                let only_if_existing =
+                    document.space.index.approx_bytes() < SUMMARY_CACHE_EAGER_BYTES;
+                match crate::spaces::snapshot_summary_indexed(
+                    &document.space.graph,
+                    &document.space.index,
+                    space,
+                    false,
+                ) {
+                    Ok(summary) => {
+                        crate::spaces::summary_cache::refresh_after_flush(
+                            self.read.connection,
+                            space,
+                            summary.as_ref(),
+                            &inserted_hashes,
+                            only_if_existing,
+                        )?;
+                    }
+                    Err(_) => {
+                        crate::spaces::summary_cache::remove(self.read.connection, space)?;
+                    }
                 }
             }
             if self.read.local.len() > MAX_CACHED_SPACES

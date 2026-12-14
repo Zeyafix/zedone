@@ -4,7 +4,9 @@ use crate::{
     space_index::SpaceIndex,
     state_version,
 };
-use automerge::{Automerge, ObjId, ObjType, ROOT, ReadDoc, transaction::Transactable};
+use automerge::{
+    Automerge, ObjId, ObjType, ROOT, ReadDoc, ScalarValueRef, ValueRef, transaction::Transactable,
+};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use zedone_core::{
@@ -40,6 +42,40 @@ fn object(graph: &Automerge, tag: &str) -> StorageResult<ObjId> {
     Ok(values[0].1.clone())
 }
 
+pub(crate) fn assignments_from_map(
+    graph: &Automerge,
+    map: &ObjId,
+) -> StorageResult<BTreeMap<String, Vec<bool>>> {
+    let mut result = BTreeMap::new();
+    for item in graph.map_range(map, ..) {
+        let tag = item.key.as_ref();
+        if !valid_id(tag) {
+            return Err(invalid());
+        }
+        let values = if !item.conflict {
+            let value = match &item.value {
+                ValueRef::Scalar(ScalarValueRef::Boolean(flag)) => *flag,
+                _ => return Err(invalid()),
+            };
+            vec![value]
+        } else {
+            let mut values = graph
+                .get_all(map, tag)?
+                .into_iter()
+                .map(|(v, _)| v.as_bool().ok_or_else(invalid))
+                .collect::<StorageResult<Vec<_>>>()?;
+            if values.is_empty() {
+                return Err(invalid());
+            }
+            values.sort();
+            values.dedup();
+            values
+        };
+        result.insert(tag.to_owned(), values);
+    }
+    Ok(result)
+}
+
 pub(crate) fn assignments(
     graph: &Automerge,
     card: &ObjId,
@@ -49,23 +85,7 @@ pub(crate) fn assignments(
         return Err(invalid());
     }
     let map = map[0].1.clone();
-    let mut result = BTreeMap::new();
-    for tag in graph.keys(&map) {
-        if !valid_id(&tag) {
-            return Err(invalid());
-        }
-        let mut values = graph
-            .get_all(&map, &tag)?
-            .into_iter()
-            .map(|(v, _)| v.as_bool().ok_or_else(invalid))
-            .collect::<StorageResult<Vec<_>>>()?;
-        if values.is_empty() {
-            return Err(invalid());
-        }
-        values.sort();
-        values.dedup();
-        result.insert(tag, values);
-    }
+    let result = assignments_from_map(graph, &map)?;
     Ok((map, result))
 }
 fn deleted(graph: &Automerge, object: &ObjId) -> StorageResult<Vec<bool>> {

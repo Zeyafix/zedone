@@ -215,7 +215,7 @@ impl Storage {
     }
 
     pub async fn update_tick(&self) -> StorageResult<Option<UpdateAttempt>> {
-        self.timed_transact(|ctx, clock| {
+        self.background_timed_transact(|ctx, clock| {
             let mut s = load(ctx)?;
             if s.claimed_at
                 .is_some_and(|t| now(clock).is_ok_and(|time| time >= t.saturating_add(30_000)))
@@ -246,7 +246,7 @@ impl Storage {
         attempt: UpdateAttempt,
         result: Result<UpdateFeed, (UpdateFailure, u64)>,
     ) -> StorageResult<()> {
-        self.timed_transact(move |ctx, clock| {
+        self.background_timed_transact(move |ctx, clock| {
             let mut s = load(ctx)?;
             if s.running != Some(attempt.started_ms) {
                 return Err(unavailable());

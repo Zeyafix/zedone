@@ -58,6 +58,8 @@ impl Command for CreateSpace {
 #[serde(deny_unknown_fields)]
 pub struct ReadSpace {
     pub space: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_column_contents: Option<bool>,
 }
 impl Command for ReadSpace {
     const NAME: &'static str = "space.read";
@@ -141,6 +143,19 @@ pub trait SpaceStore: ReplayTransaction {
         subject: &str,
     ) -> CommandResult<SpaceSnapshot>;
     fn space_snapshot(&mut self, space: &str) -> CommandResult<SpaceSnapshot>;
+    fn space_snapshot_with_column_contents(
+        &mut self,
+        space: &str,
+        include_column_contents: bool,
+    ) -> CommandResult<SpaceSnapshot> {
+        let mut snapshot = self.space_snapshot(space)?;
+        if !include_column_contents && let Some(contents) = snapshot.contents.as_mut() {
+            for column in &mut contents.columns {
+                column.contents = None;
+            }
+        }
+        Ok(snapshot)
+    }
     fn space_summary(&mut self, space: &str) -> CommandResult<SpaceSnapshot> {
         let mut snapshot = self.space_snapshot(space)?;
         snapshot.contents = None;
@@ -245,7 +260,12 @@ pub fn read(
         }],
         request.id,
         |tx| {
-            let mut snapshot = tx.space_snapshot(&request.parameters.space)?;
+            let include_column_contents =
+                request.parameters.include_column_contents.unwrap_or(true);
+            let mut snapshot = tx.space_snapshot_with_column_contents(
+                &request.parameters.space,
+                include_column_contents,
+            )?;
             sort_space_contents(&mut snapshot);
             Ok(snapshot)
         },

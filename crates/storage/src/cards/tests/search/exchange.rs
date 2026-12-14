@@ -44,7 +44,15 @@ async fn current_column(db: &Storage, access: &PendingAccess) -> ColumnSnapshot 
 }
 
 async fn current_space(db: &Storage, access: &PendingAccess) -> zedone_core::spaces::SpaceSnapshot {
-    invoke!(db, access, spaces::read, ReadSpace { space: sid(1) })
+    invoke!(
+        db,
+        access,
+        spaces::read,
+        ReadSpace {
+            space: sid(1),
+            include_column_contents: None,
+        }
+    )
 }
 
 async fn fresh_search(db: &Storage, access: &PendingAccess, query: &str) -> SearchResults {

@@ -287,13 +287,13 @@ pub(super) fn aliases(
         .ok_or_else(invalid)
 }
 
-pub(crate) fn merged_assignments(
+pub(crate) fn merged_assignments_from_map(
     graph: &Automerge,
     index: &SpaceIndex,
-    card: &ObjId,
+    map: &ObjId,
     tags: &BTreeMap<String, TagSnapshot>,
 ) -> StorageResult<BTreeMap<String, Vec<bool>>> {
-    let (map, assignments) = assignments(graph, card)?;
+    let assignments = assignments_from_map(graph, map)?;
     if assignments.is_empty() {
         return Ok(BTreeMap::new());
     }
@@ -308,7 +308,7 @@ pub(crate) fn merged_assignments(
         by_tag
             .entry(tag.clone())
             .or_default()
-            .extend(lifecycle::links(graph, &map, alias, &ids, None)?);
+            .extend(lifecycle::links(graph, map, alias, &ids, None)?);
     }
     by_tag
         .into_iter()
@@ -325,6 +325,19 @@ pub(crate) fn merged_assignments(
             Ok((tag, values))
         })
         .collect()
+}
+
+pub(crate) fn merged_assignments(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    card: &ObjId,
+    tags: &BTreeMap<String, TagSnapshot>,
+) -> StorageResult<BTreeMap<String, Vec<bool>>> {
+    let map = graph.get_all(card, "tags")?;
+    if map.len() != 1 || map[0].0 != automerge::Value::Object(ObjType::Map) {
+        return Err(invalid());
+    }
+    merged_assignments_from_map(graph, index, &map[0].1, tags)
 }
 
 pub(crate) fn blocks_card(

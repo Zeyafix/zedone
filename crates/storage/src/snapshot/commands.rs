@@ -72,7 +72,7 @@ enum PreflightResult {
 
 enum HexImportPrep {
     Prepared {
-        prepared: PreparedImport,
+        prepared: Box<PreparedImport>,
         fingerprint: (&'static str, String),
         id: CommandId,
     },
@@ -81,14 +81,14 @@ enum HexImportPrep {
 
 enum StagedImportPrep {
     Prepared {
-        prepared: PreparedImport,
+        prepared: Box<PreparedImport>,
         request: CommandRequest<ImportSpace>,
     },
     Direct(CommandRequest<ImportSpace>),
 }
 
 enum PredecodedImportPrep {
-    Prepared(PreparedImport),
+    Prepared(Box<PreparedImport>),
     Direct(Vec<u8>),
 }
 
@@ -276,7 +276,7 @@ impl Storage {
                             drop(request);
                             let prepared = prepare_import_bytes(raw, None, LIMITS)?;
                             Ok(HexImportPrep::Prepared {
-                                prepared,
+                                prepared: Box::new(prepared),
                                 fingerprint: ("archive", replay::hex_digest(hex_digest)),
                                 id,
                             })
@@ -303,7 +303,7 @@ impl Storage {
                         fingerprint,
                         id,
                     } => {
-                        self.commit_prepared_hex_import(credential, id, fingerprint, prepared)
+                        self.commit_prepared_hex_import(credential, id, fingerprint, *prepared)
                             .await
                     }
                 }
@@ -340,7 +340,10 @@ impl Storage {
                                 drop(file);
                                 let prepared =
                                     prepare_import_bytes(raw, Some(&expected_sha256), LIMITS)?;
-                                Ok(StagedImportPrep::Prepared { prepared, request })
+                                Ok(StagedImportPrep::Prepared {
+                                    prepared: Box::new(prepared),
+                                    request,
+                                })
                             }
                             _ => Ok(StagedImportPrep::Direct(request)),
                         }
@@ -362,7 +365,7 @@ impl Storage {
                     }
                     StagedImportPrep::Prepared { prepared, request } => {
                         self.timed_transact(move |ctx, clock| {
-                            let mut prepared = Some(prepared);
+                            let mut prepared = Some(*prepared);
                             let staged =
                                 request.parameters.upload.as_ref().ok_or_else(invalid_cmd)?;
                             let execution = replay::execute_as(
@@ -434,7 +437,7 @@ impl Storage {
             match storage.preflight_import(&credential, id, None) {
                 PreflightResult::Ready(_) => {
                     let prepared = prepare_import_bytes(raw, None, LIMITS)?;
-                    Ok(PredecodedImportPrep::Prepared(prepared))
+                    Ok(PredecodedImportPrep::Prepared(Box::new(prepared)))
                 }
                 PreflightResult::UseDirectPath => Ok(PredecodedImportPrep::Direct(raw)),
             }
@@ -444,7 +447,7 @@ impl Storage {
 
         match prep {
             PredecodedImportPrep::Prepared(prepared) => {
-                self.commit_prepared_hex_import(credential, id, fingerprint, prepared)
+                self.commit_prepared_hex_import(credential, id, fingerprint, *prepared)
                     .await
             }
             PredecodedImportPrep::Direct(raw) => {

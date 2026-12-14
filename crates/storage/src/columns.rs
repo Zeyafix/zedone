@@ -79,6 +79,7 @@ struct ColumnHeader {
     lifecycle: Vec<String>,
     positions: Vec<zedone_core::ordering::Rank>,
     inherited: bool,
+    digest: [u8; 32],
 }
 
 fn build_snapshot(
@@ -86,10 +87,10 @@ fn build_snapshot(
     index: &SpaceIndex,
     space: &str,
     column: &str,
-    col_digest: [u8; 32],
-    members: Vec<CardSnapshot>,
+    members: &[&CardSnapshot],
+    include_contents: bool,
     header: ColumnHeader,
-) -> StorageResult<ColumnSnapshot> {
+) -> StorageResult<(ColumnSnapshot, bool)> {
     let unknown_digest = index.unknown_digest();
     let space_known_content = known_content(graph, index);
     let ColumnHeader {
@@ -98,6 +99,7 @@ fn build_snapshot(
         lifecycle,
         positions,
         inherited,
+        digest: col_digest,
     } = header;
     let active = lifecycle == ["active"];
     let concurrent = lifecycle.len() != 1;
@@ -142,7 +144,7 @@ fn build_snapshot(
         || concurrent
         || !inherited
             && crate::cards::deletion::has_independent_column_change(
-                graph, index, &object, &members,
+                graph, index, &object, members,
             )?
     {
         SpaceState::Conflicted
@@ -162,7 +164,7 @@ fn build_snapshot(
             hasher.update(d);
         }
         hasher.update((members.len() as u64).to_le_bytes());
-        for c in &members {
+        for c in members {
             hasher.update((c.card.len() as u64).to_le_bytes());
             hasher.update(c.card.as_bytes());
             hasher.update(c.version.0);
@@ -185,17 +187,25 @@ fn build_snapshot(
     } else {
         version
     };
-    Ok(ColumnSnapshot {
-        space: space.into(),
-        column: column.into(),
-        names,
-        state,
-        deletion_groups,
-        positions,
-        empty,
-        contents: supported.then_some(members),
-        version,
-    })
+    let contents = if supported && include_contents {
+        Some(members.iter().map(|card| (*card).clone()).collect())
+    } else {
+        None
+    };
+    Ok((
+        ColumnSnapshot {
+            space: space.into(),
+            column: column.into(),
+            names,
+            state,
+            deletion_groups,
+            positions,
+            empty,
+            contents,
+            version,
+        },
+        supported,
+    ))
 }
 
 pub(crate) fn validate_column(
@@ -248,6 +258,7 @@ fn read_header(graph: &Automerge, index: &SpaceIndex, column: &str) -> StorageRe
         lifecycle,
         positions,
         inherited,
+        digest: index.domain_root_digest(&key(column)).unwrap_or([0u8; 32]),
     })
 }
 
@@ -303,8 +314,14 @@ fn single_snapshot(
             })
             .collect()
     };
-    let col_digest = index.domain_root_digest(&key(column)).unwrap_or([0u8; 32]);
-    build_snapshot(graph, index, space, column, col_digest, members, header)
+    let (mut snap, supported) = {
+        let refs: Vec<&CardSnapshot> = members.iter().collect();
+        build_snapshot(graph, index, space, column, &refs, false, header)?
+    };
+    if supported {
+        snap.contents = Some(members);
+    }
+    Ok(snap)
 }
 
 pub(crate) fn column_state_indexed(
@@ -330,11 +347,12 @@ pub(crate) fn column_state_indexed(
     Ok(single_snapshot(graph, index, space, column)?.state)
 }
 
-pub(crate) fn snapshots_with_cards(
+pub(crate) fn snapshots_with_cards_with_contents(
     graph: &Automerge,
     index: &SpaceIndex,
     space: &str,
     all_cards: &[CardSnapshot],
+    include_contents: bool,
 ) -> StorageResult<Vec<ColumnSnapshot>> {
     index.check_memberships_valid()?;
 
@@ -367,12 +385,13 @@ pub(crate) fn snapshots_with_cards(
                 continue;
             }
             let col_digest = index.domain_root_digest(&root).ok_or_else(invalid)?;
-            let header = read_header(graph, index, column)?;
+            let mut header = read_header(graph, index, column)?;
+            header.digest = col_digest;
             let active = header.lifecycle == ["active"];
-            let members = if active || header.inherited {
+            let members: Vec<&CardSnapshot> = if active || header.inherited {
                 by_column
                     .get(column)
-                    .map(|indices| indices.iter().map(|&i| all_cards[i].clone()).collect())
+                    .map(|indices| indices.iter().map(|&i| &all_cards[i]).collect())
                     .unwrap_or_default()
             } else {
                 let mut selected: BTreeMap<usize, ()> = BTreeMap::new();
@@ -391,10 +410,18 @@ pub(crate) fn snapshots_with_cards(
                         }
                     }
                 }
-                selected.into_keys().map(|i| all_cards[i].clone()).collect()
+                selected.into_keys().map(|i| &all_cards[i]).collect()
             };
-            match build_snapshot(graph, index, space, column, col_digest, members, header) {
-                Ok(col) => result.push(col),
+            match build_snapshot(
+                graph,
+                index,
+                space,
+                column,
+                &members,
+                include_contents,
+                header,
+            ) {
+                Ok((col, _)) => result.push(col),
                 Err(StorageError::Rejected(CommandError {
                     code: ErrorCode::NotFound,
                 })) => {}
@@ -403,6 +430,15 @@ pub(crate) fn snapshots_with_cards(
         }
     }
     Ok(result)
+}
+
+pub(crate) fn snapshots_with_cards(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    space: &str,
+    all_cards: &[CardSnapshot],
+) -> StorageResult<Vec<ColumnSnapshot>> {
+    snapshots_with_cards_with_contents(graph, index, space, all_cards, true)
 }
 
 pub(crate) fn summaries(

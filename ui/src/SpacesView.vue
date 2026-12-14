@@ -219,7 +219,7 @@ async function refreshWith(seeded: Space[] | undefined) {
       tags.value = [];
     } else {
       const seededBoard = seeded?.find(item => item.space === spaceId);
-      const board = seededBoard?.contents ? seededBoard : await read("space.read", { space: spaceId });
+      const board = seededBoard?.contents ? seededBoard : await read("space.read", { space: spaceId, include_column_contents: false });
       if (current !== generation) return;
       if (board.contents) {
         const boardColumns = board.contents.columns.map(column => markRaw({ ...column, contents: null }));
@@ -334,7 +334,7 @@ async function open(next: Action, event: Event) {
       case "space.rename": case "space.resolve_name": case "space.trash": case "space.restore": case "space.resolve_deletion":
         next = { kind: next.kind, target: await read("space.read", { space: next.target.space }) }; break;
       case "trash.purge": case "trash.resolve_purge": {
-        const target = await read("space.read", { space: next.target.space });
+        const target = await read("space.read", { space: next.target.space, include_column_contents: false });
         trashPreview.value = await read("trash.inspect", { space: target.space, selection: next.selection });
         next = { ...next, target }; break;
       }
@@ -352,7 +352,7 @@ async function open(next: Action, event: Event) {
       editorTags.value = labels.tags;
     }
     if (next.kind === "card.restore") {
-      restoreSpace.value = await read("space.read", { space: next.target.space });
+      restoreSpace.value = await read("space.read", { space: next.target.space, include_column_contents: false });
       const rawColumns = restoreSpace.value.contents
         ? restoreSpace.value.contents.columns
         : (await read("column.list", { space: next.target.space, include_trashed: false })).columns;

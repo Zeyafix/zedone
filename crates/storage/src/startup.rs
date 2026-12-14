@@ -161,8 +161,7 @@ pub(crate) fn initialize(
         tx.commit()?;
     }
     let needs_migration = registry.known(connection)?.version != registry.current().version;
-    let has_witness = publication::has_commit_witness(connection)?;
-    if needs_migration || has_witness {
+    if needs_migration {
         {
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             registry.validate(&tx)?;
@@ -170,8 +169,20 @@ pub(crate) fn initialize(
         }
         let options = options.ok_or(StorageError::Unavailable)?;
         publication::migrate_startup(connection, options, registry, checkpoint)?;
+        registry.target(connection)?;
+    } else {
+        registry.admit_current(connection, None)?;
+        if publication::has_commit_witness(connection)? {
+            {
+                let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                registry.validate(&tx)?;
+                tx.commit()?;
+            }
+            let options = options.ok_or(StorageError::Unavailable)?;
+            publication::migrate_startup(connection, options, registry, checkpoint)?;
+            registry.target(connection)?;
+        }
     }
-    registry.target(connection)?;
     schema::configure(connection)
 }
 

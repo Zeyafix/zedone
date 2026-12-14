@@ -89,7 +89,7 @@ fn hash_scalar(hasher: &mut Sha256, value: &ScalarValue) {
     }
 }
 
-fn op_digest(op: &Op) -> StorageResult<[u8; 32]> {
+fn op_digest(op: &Op) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(b"zedone.op.v2");
     hasher.update([u8::from(op.insert)]);
@@ -127,7 +127,25 @@ fn op_digest(op: &Op) -> StorageResult<[u8; 32]> {
     for pred in op.pred.iter() {
         hash_op_id(&mut hasher, pred);
     }
-    Ok(hasher.finalize().into())
+    hasher.finalize().into()
+}
+
+fn op_entry_bytes(id: &OpId, hash: [u8; 32]) -> [u8; 32] {
+    let mut entry = Sha256::new();
+    entry.update(b"zedone.op-entry.v2");
+    hash_op_id(&mut entry, id);
+    entry.update(hash);
+    entry.finalize().into()
+}
+
+pub(crate) fn precompute_op_entries(decoded: &automerge::legacy::Change) -> Vec<[u8; 32]> {
+    let start = decoded.start_op.get();
+    let mut entries = Vec::with_capacity(decoded.operations.len());
+    for (index, op) in decoded.operations.iter().enumerate() {
+        let id = OpId::new(start + index as u64, &decoded.actor_id);
+        entries.push(op_entry_bytes(&id, op_digest(op)));
+    }
+    entries
 }
 
 #[derive(Clone, Debug)]
@@ -146,12 +164,7 @@ impl RootOps {
         }
     }
 
-    fn insert(&mut self, id: &OpId, hash: [u8; 32]) {
-        let mut entry = Sha256::new();
-        entry.update(b"zedone.op-entry.v2");
-        hash_op_id(&mut entry, id);
-        entry.update(hash);
-        let bytes: [u8; 32] = entry.finalize().into();
+    fn insert_precomputed(&mut self, bytes: [u8; 32]) {
         for (slot, chunk) in self.sum.iter_mut().zip(bytes.as_chunks::<8>().0) {
             *slot = slot.wrapping_add(u64::from_le_bytes(*chunk));
         }
@@ -180,6 +193,11 @@ pub(crate) struct ColumnAppendState {
     pub(crate) all_legacy: bool,
     pub(crate) max_legacy: Option<u64>,
     pub(crate) max_key: Option<Vec<RankPart>>,
+}
+
+pub(crate) struct PendingIngest {
+    change_idx: usize,
+    tag_name_slots: Vec<(String, usize)>,
 }
 
 #[derive(Clone, Debug)]
@@ -347,6 +365,47 @@ impl SpaceIndex {
             return Ok(());
         }
         self.approx_bytes = self.approx_bytes.saturating_add(raw_len);
+        let _ = self.ingest_decoded_inner(Some(hash), deps, decoded, None)?;
+        Ok(())
+    }
+
+    pub(crate) fn ingest_decoded_precomputed_begin(
+        &mut self,
+        deps: &[ChangeHash],
+        decoded: &automerge::legacy::Change,
+        precomputed: &[[u8; 32]],
+    ) -> StorageResult<PendingIngest> {
+        if precomputed.len() != decoded.operations.len() {
+            return Err(invalid());
+        }
+        self.ingest_decoded_inner(None, deps, decoded, Some(precomputed))
+    }
+
+    pub(crate) fn ingest_decoded_precomputed_finish(
+        &mut self,
+        pending: PendingIngest,
+        hash: ChangeHash,
+        raw_len: usize,
+    ) -> StorageResult<()> {
+        if !self.ingested_hashes.insert(hash) {
+            return Err(invalid());
+        }
+        self.approx_bytes = self.approx_bytes.saturating_add(raw_len);
+        self.hash_to_idx.insert(hash, pending.change_idx);
+        for (tag_id, slot) in pending.tag_name_slots {
+            let list = self.tag_name_ops.get_mut(&tag_id).ok_or_else(invalid)?;
+            list[slot].1 = hash;
+        }
+        Ok(())
+    }
+
+    fn ingest_decoded_inner(
+        &mut self,
+        hash: Option<ChangeHash>,
+        deps: &[ChangeHash],
+        decoded: &automerge::legacy::Change,
+        precomputed: Option<&[[u8; 32]]>,
+    ) -> StorageResult<PendingIngest> {
         let actor_idx = if let Some(&idx) = self.actors.get(&decoded.actor_id) {
             idx
         } else {
@@ -378,7 +437,9 @@ impl SpaceIndex {
             if decoded.seq > self.actor_max_seq[0] {
                 self.actor_max_seq[0] = decoded.seq;
             }
-            self.hash_to_idx.insert(hash, change_idx);
+            if let Some(h) = hash {
+                self.hash_to_idx.insert(h, change_idx);
+            }
             self.actor_of.push(0);
             self.seq_of.push(decoded.seq);
         } else {
@@ -418,7 +479,9 @@ impl SpaceIndex {
             if decoded.seq > self.actor_max_seq[actor_idx] {
                 self.actor_max_seq[actor_idx] = decoded.seq;
             }
-            self.hash_to_idx.insert(hash, change_idx);
+            if let Some(h) = hash {
+                self.hash_to_idx.insert(h, change_idx);
+            }
             self.actor_of.push(actor_idx);
             self.seq_of.push(decoded.seq);
             if self.vc_exact {
@@ -460,14 +523,15 @@ impl SpaceIndex {
                     self.card_tags_objects.insert(obj_id, op.obj.clone());
                 }
             }
-            ops.push((id, op));
+            ops.push((index, id, op));
         }
 
         let mut invalidate_column_append = false;
         let mut new_card_col: HashMap<ObjectId, (Option<String>, Option<Rank>, bool)> =
             HashMap::new();
         let mut touched_cards = HashSet::new();
-        for (id, op) in ops {
+        let mut tag_name_slots = Vec::new();
+        for (index, id, op) in ops {
             if let Key::Map(field) = &op.key {
                 match field.as_str() {
                     crate::cards::deletion::PURGE_BOUNDARY => self.has_purge_boundary = true,
@@ -558,58 +622,83 @@ impl SpaceIndex {
             let Key::Map(name) = key else {
                 return Err(invalid());
             };
-            let root_name = name.to_string();
+            let root_name = name.as_str();
             let card_id_opt = root_name.strip_prefix("card:").filter(|id| valid_id(id));
             let is_history = card_id_opt.is_some()
                 && matches!(root_child, Some(Key::Map(field)) if field.as_str() == "history");
 
-            let digest = op_digest(op)?;
+            let entry_bytes = match precomputed {
+                Some(entries) => entries[index],
+                None => op_entry_bytes(&id, op_digest(op)),
+            };
 
             if is_history {
                 if let Some(card_id) = card_id_opt
                     && matches!(&op.key, Key::Map(field) if field.as_str() == "sequence")
                     && let Some(ScalarValue::Uint(seq)) = op.primitive_value()
                 {
-                    let entry = self.max_history_seq.entry(card_id.to_owned()).or_insert(0);
-                    if seq > *entry {
-                        *entry = seq;
+                    if let Some(entry) = self.max_history_seq.get_mut(card_id) {
+                        if seq > *entry {
+                            *entry = seq;
+                        }
+                    } else {
+                        self.max_history_seq.insert(card_id.to_owned(), seq);
                     }
                 }
-                self.history_roots
-                    .entry(root_name)
-                    .or_insert_with(RootOps::new)
-                    .insert(&id, digest);
+                if let Some(root_ops) = self.history_roots.get_mut(root_name) {
+                    root_ops.insert_precomputed(entry_bytes);
+                } else {
+                    let mut root_ops = RootOps::new();
+                    root_ops.insert_precomputed(entry_bytes);
+                    self.history_roots.insert(root_name.to_owned(), root_ops);
+                }
             } else {
-                if !crate::columns::known_root(&root_name) {
-                    self.unknown_roots.insert(root_name.clone());
+                if !crate::columns::known_root(root_name) {
+                    if !self.unknown_roots.contains(root_name) {
+                        self.unknown_roots.insert(root_name.to_owned());
+                    }
                     self.unknown_digest.set(None);
                 } else if let Some(tag_id) =
                     root_name.strip_prefix("tag:").filter(|id| valid_id(id))
                 {
-                    self.tag_roots.insert(root_name.clone());
+                    if !self.tag_roots.contains(root_name) {
+                        self.tag_roots.insert(root_name.to_owned());
+                    }
                     self.all_tags_digest.set(None);
                     if self.tag_objects.get(&op.obj).map(String::as_str) == Some(tag_id)
                         && matches!(&op.key, Key::Map(field) if field.as_str() == "name")
                         && let Some(ScalarValue::Str(val)) = op.primitive_value()
                     {
-                        self.tag_name_ops
-                            .entry(tag_id.to_owned())
-                            .or_default()
-                            .push((val.to_string(), hash));
+                        let list = self.tag_name_ops.entry(tag_id.to_owned()).or_default();
+                        let slot = list.len();
+                        list.push((val.to_string(), hash.unwrap_or(ChangeHash([0; 32]))));
+                        if hash.is_none() {
+                            tag_name_slots.push((tag_id.to_owned(), slot));
+                        }
                     }
                 } else if root_name.strip_prefix("column:").is_some_and(valid_id) {
-                    self.column_roots.insert(root_name.clone());
+                    if !self.column_roots.contains(root_name) {
+                        self.column_roots.insert(root_name.to_owned());
+                    }
                 } else if card_id_opt.is_some() {
-                    self.card_roots.insert(root_name.clone());
+                    if !self.card_roots.contains(root_name) {
+                        self.card_roots.insert(root_name.to_owned());
+                    }
                     if !matches!(op.action, OpType::Delete) {
                         if matches!(&op.key, Key::Map(field) if field.as_str() == "column") {
                             if let Some(ScalarValue::Str(col)) = op.primitive_value() {
-                                let col_str = col.to_string();
-                                if valid_id(&col_str) {
-                                    self.column_memberships
-                                        .entry(col_str)
-                                        .or_default()
-                                        .insert(root_name.clone());
+                                let col_str = col.as_str();
+                                if valid_id(col_str) {
+                                    if let Some(members) = self.column_memberships.get_mut(col_str)
+                                    {
+                                        if !members.contains(root_name) {
+                                            members.insert(root_name.to_owned());
+                                        }
+                                    } else {
+                                        let mut members = BTreeSet::new();
+                                        members.insert(root_name.to_owned());
+                                        self.column_memberships.insert(col_str.to_owned(), members);
+                                    }
                                 } else {
                                     self.membership_invalid = true;
                                 }
@@ -621,10 +710,13 @@ impl SpaceIndex {
                                     if let Ok(place) = crate::ordering::decode_place(s.as_str())
                                         && valid_id(&place.column)
                                     {
-                                        self.column_memberships
+                                        let members = self
+                                            .column_memberships
                                             .entry(place.column)
-                                            .or_default()
-                                            .insert(root_name.clone());
+                                            .or_default();
+                                        if !members.contains(root_name) {
+                                            members.insert(root_name.to_owned());
+                                        }
                                     } else {
                                         self.membership_invalid = true;
                                     }
@@ -638,18 +730,23 @@ impl SpaceIndex {
                     if self.card_tags_objects.contains_key(&op.obj)
                         && let Key::Map(tag_key) = &op.key
                     {
-                        self.card_tag_links
-                            .entry(tag_key.to_string())
-                            .or_default()
-                            .entry(root_name.clone())
-                            .or_insert_with(RootOps::new)
-                            .insert(&id, digest);
+                        let tag_links = self.card_tag_links.entry(tag_key.to_string()).or_default();
+                        if let Some(ops) = tag_links.get_mut(root_name) {
+                            ops.insert_precomputed(entry_bytes);
+                        } else {
+                            let mut ops = RootOps::new();
+                            ops.insert_precomputed(entry_bytes);
+                            tag_links.insert(root_name.to_owned(), ops);
+                        }
                     }
                 }
-                self.domain_roots
-                    .entry(root_name)
-                    .or_insert_with(RootOps::new)
-                    .insert(&id, digest);
+                if let Some(root_ops) = self.domain_roots.get_mut(root_name) {
+                    root_ops.insert_precomputed(entry_bytes);
+                } else {
+                    let mut root_ops = RootOps::new();
+                    root_ops.insert_precomputed(entry_bytes);
+                    self.domain_roots.insert(root_name.to_owned(), root_ops);
+                }
                 self.space_domain_digest.set(None);
             }
         }
@@ -700,7 +797,10 @@ impl SpaceIndex {
                 .or_default()
                 .push(change_idx);
         }
-        Ok(())
+        Ok(PendingIngest {
+            change_idx,
+            tag_name_slots,
+        })
     }
 
     pub(crate) fn has_domain_root(&self, root: &str) -> bool {

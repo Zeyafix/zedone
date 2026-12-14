@@ -6,7 +6,8 @@ use crate::{
     state_version,
 };
 use automerge::{
-    Automerge, ObjId, ObjType, ROOT, ReadDoc, legacy::OpId, transaction::Transactable,
+    Automerge, ObjId, ObjType, ROOT, ReadDoc, ScalarValueRef, ValueRef, legacy::OpId,
+    transaction::Transactable,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -150,70 +151,206 @@ pub(super) fn history_with_descriptions(
     result.sort_by(|a, b| a.sequence.cmp(&b.sequence).then(a.id.cmp(&b.id)));
     Ok(result)
 }
-pub(crate) fn snapshot(
+fn value_ref_str<'a>(value: &'a ValueRef<'a>) -> Option<&'a str> {
+    match value {
+        ValueRef::Scalar(ScalarValueRef::Str(text)) => Some(text.as_ref()),
+        _ => None,
+    }
+}
+
+fn value_ref_bool(value: &ValueRef<'_>) -> Option<bool> {
+    match value {
+        ValueRef::Scalar(ScalarValueRef::Boolean(flag)) => Some(*flag),
+        _ => None,
+    }
+}
+
+fn value_ref_rank(value: &ValueRef<'_>) -> Option<Rank> {
+    let rank = match value {
+        ValueRef::Scalar(ScalarValueRef::Uint(n)) => Rank::Legacy(*n),
+        ValueRef::Scalar(ScalarValueRef::Str(text)) => {
+            serde_json::from_str::<Rank>(text.as_ref()).ok()?
+        }
+        _ => return None,
+    };
+    rank.valid().then_some(rank)
+}
+
+fn snapshot_with_object(
     graph: &Automerge,
     index: &SpaceIndex,
     space: &str,
     card: &str,
+    object: &ObjId,
     tag_snapshots: &BTreeMap<String, zedone_core::tags::TagSnapshot>,
+    known_columns: Option<&HashMap<String, ObjId>>,
 ) -> StorageResult<CardSnapshot> {
-    let object = object(graph, card)?;
-    if strings(graph, &object, "format")? != ["zedone.card.v1"]
-        || graph.keys(&object).any(|k| {
-            !matches!(
-                k.as_str(),
-                "format"
-                    | "title"
-                    | "description"
-                    | "column"
-                    | "position"
-                    | "placement"
-                    | "completed"
-                    | "tags"
-                    | "lifecycle"
-                    | "history"
-                    | crate::recovery_flags::CONFLICT
-            )
-        })
-    {
+    let mut format_ok = false;
+    let mut titles: Option<Vec<String>> = None;
+    let mut descriptions: Option<Vec<String>> = None;
+    let mut placements = Vec::new();
+    let mut column_single: Option<(Option<String>, bool)> = None;
+    let mut position_single: Option<(Option<Rank>, bool)> = None;
+    let mut completed: Option<Vec<bool>> = None;
+    let mut lifecycle: Option<Vec<String>> = None;
+    let mut tags_obj: Option<ObjId> = None;
+    let mut has_history = false;
+
+    for item in graph.map_range(object, ..) {
+        match item.key.as_ref() {
+            "format" => {
+                if !item.conflict {
+                    if value_ref_str(&item.value) != Some("zedone.card.v1") {
+                        return Err(invalid());
+                    }
+                } else if strings(graph, object, "format")? != ["zedone.card.v1"] {
+                    return Err(invalid());
+                }
+                format_ok = true;
+            }
+            "title" => {
+                let list = if !item.conflict {
+                    let text = value_ref_str(&item.value).ok_or_else(invalid)?;
+                    if text.trim().is_empty() {
+                        return Err(invalid());
+                    }
+                    vec![text.to_owned()]
+                } else {
+                    let list = strings(graph, object, "title")?;
+                    if list.iter().any(|s| s.trim().is_empty()) {
+                        return Err(invalid());
+                    }
+                    list
+                };
+                titles = Some(list);
+            }
+            "description" => {
+                let list = if !item.conflict {
+                    let text = if let Some(real) = index.live_description(&item.id()) {
+                        real.to_owned()
+                    } else {
+                        value_ref_str(&item.value).ok_or_else(invalid)?.to_owned()
+                    };
+                    vec![text]
+                } else {
+                    card_descriptions(graph, index, object)?
+                };
+                descriptions = Some(list);
+            }
+            "placement" => {
+                placements = if !item.conflict {
+                    let raw = value_ref_str(&item.value).ok_or_else(invalid)?;
+                    vec![crate::ordering::decode_place(raw)?]
+                } else {
+                    crate::ordering::placements(graph, object)?
+                };
+            }
+            "column" => {
+                column_single = Some((
+                    (!item.conflict)
+                        .then(|| value_ref_str(&item.value).map(str::to_owned))
+                        .flatten(),
+                    item.conflict,
+                ));
+            }
+            "position" => {
+                position_single = Some((
+                    (!item.conflict)
+                        .then(|| value_ref_rank(&item.value))
+                        .flatten(),
+                    item.conflict,
+                ));
+            }
+            "completed" => {
+                let list = if !item.conflict {
+                    vec![value_ref_bool(&item.value).ok_or_else(invalid)?]
+                } else {
+                    registers(graph, object, "completed", |v| v.as_bool())?
+                };
+                completed = Some(list);
+            }
+            "lifecycle" => {
+                let list = if !item.conflict {
+                    vec![value_ref_str(&item.value).ok_or_else(invalid)?.to_owned()]
+                } else {
+                    strings(graph, object, "lifecycle")?
+                };
+                lifecycle = Some(list);
+            }
+            "tags" => {
+                if item.conflict || !matches!(item.value, ValueRef::Object(ObjType::Map)) {
+                    return Err(invalid());
+                }
+                tags_obj = Some(item.id());
+            }
+            "history" => {
+                if item.conflict || !matches!(item.value, ValueRef::Object(ObjType::Map)) {
+                    return Err(invalid());
+                }
+                has_history = true;
+            }
+            crate::recovery_flags::CONFLICT => {}
+            _ => return Err(invalid()),
+        }
+    }
+
+    if !format_ok || !has_history {
         return Err(invalid());
     }
-    let titles = strings(graph, &object, "title")?;
-    if titles.iter().any(|s| s.trim().is_empty()) {
-        return Err(invalid());
-    }
-    let descriptions = card_descriptions(graph, index, &object)?;
-    let placements = crate::ordering::placements(graph, &object)?;
+    let titles = titles.ok_or_else(invalid)?;
+    let descriptions = descriptions.ok_or_else(invalid)?;
+    let completed = completed.ok_or_else(invalid)?;
+    let mut lifecycle = lifecycle.ok_or_else(invalid)?;
+    let tags_obj = tags_obj.ok_or_else(invalid)?;
+
     let (mut columns, mut positions) = if placements.is_empty() {
-        (
-            strings(graph, &object, "column")?,
-            crate::ordering::ranks(graph, &object)?,
-        )
+        let cols = match column_single {
+            Some((Some(col), false)) => vec![col],
+            Some((_, true)) => strings(graph, object, "column")?,
+            _ => return Err(invalid()),
+        };
+        let ranks = match position_single {
+            Some((Some(rank), false)) => vec![rank],
+            Some((_, true)) => crate::ordering::ranks(graph, object)?,
+            _ => return Err(invalid()),
+        };
+        (cols, ranks)
     } else {
         (
             placements.iter().map(|p| p.column.clone()).collect(),
             placements.iter().map(|p| p.rank.clone()).collect(),
         )
     };
-    columns.sort();
-    columns.dedup();
-    positions.sort_by_key(|r| r.key(card));
-    positions.dedup();
-    let mut parents = Vec::new();
+    if columns.len() > 1 {
+        columns.sort();
+        columns.dedup();
+    }
+    if positions.len() > 1 {
+        positions.sort_by_key(|r| r.key(card));
+        positions.dedup();
+    }
+    let mut parents = Vec::with_capacity(columns.len());
     for column in &columns {
         if !valid_id(column) {
             return Err(invalid());
         }
-        parents.push(column_object(graph, column).map_err(|error| match error {
-            StorageError::Rejected(CommandError {
-                code: ErrorCode::NotFound,
-            }) => invalid(),
-            other => other,
-        })?);
+        if let Some(known) = known_columns {
+            parents.push(known.get(column).cloned().ok_or_else(invalid)?);
+        } else {
+            parents.push(column_object(graph, column).map_err(|error| match error {
+                StorageError::Rejected(CommandError {
+                    code: ErrorCode::NotFound,
+                }) => invalid(),
+                other => other,
+            })?);
+        }
     }
-    let completed = registers(graph, &object, "completed", |v| v.as_bool())?;
-    let assignments =
-        crate::tags::convergence::merged_assignments(graph, index, &object, tag_snapshots)?;
+    let assignments = crate::tags::convergence::merged_assignments_from_map(
+        graph,
+        index,
+        &tags_obj,
+        tag_snapshots,
+    )?;
     let mut tags = Vec::new();
     let mut tags_conflicted = false;
     let mut has_known_tag = false;
@@ -233,7 +370,6 @@ pub(crate) fn snapshot(
         }
     }
     tags.sort();
-    let mut lifecycle = strings(graph, &object, "lifecycle")?;
     if lifecycle
         .iter()
         .any(|s| s != "active" && s != "purged" && !valid_group(s))
@@ -243,7 +379,7 @@ pub(crate) fn snapshot(
     let stored_purge = lifecycle.iter().any(|value| value == "purged");
     if stored_purge
         && !lifecycle.iter().any(|value| value == "active")
-        && !deletion::has_independent_edit(graph, index, &object, Some("purged"))?
+        && !deletion::has_independent_edit(graph, index, object, Some("purged"))?
     {
         return Err(CommandError {
             code: ErrorCode::NotFound,
@@ -253,7 +389,7 @@ pub(crate) fn snapshot(
     let mut late_arrival = false;
     if !stored_purge && lifecycle == ["active"] {
         for ancestor in parents.iter().chain(std::iter::once(&ROOT)) {
-            if deletion::activated_across_purge(graph, index, &object, ancestor)? {
+            if deletion::activated_across_purge(graph, index, object, ancestor)? {
                 late_arrival = true;
                 lifecycle.push("purged".into());
                 break;
@@ -264,7 +400,7 @@ pub(crate) fn snapshot(
     let restored_conflict = crate::recovery_flags::active_indexed(
         graph,
         index,
-        &object,
+        object,
         crate::recovery_flags::CONFLICT,
         "lifecycle",
     )?;
@@ -272,7 +408,7 @@ pub(crate) fn snapshot(
         || !purge_conflict
             && (lifecycle.len() > 1
                 || (lifecycle[0] != "active"
-                    && deletion::has_independent_edit(graph, index, &object, None)?))
+                    && deletion::has_independent_edit(graph, index, object, None)?))
             && !deletion::has_container_group(graph, index, &lifecycle)?;
     let conflicted = tags_conflicted
         || placements.len() > 1
@@ -321,7 +457,6 @@ pub(crate) fn snapshot(
     } else {
         version
     };
-    map(graph, &object, "history")?;
     Ok(CardSnapshot {
         space: space.into(),
         card: card.into(),
@@ -339,42 +474,60 @@ pub(crate) fn snapshot(
     })
 }
 
+pub(crate) fn snapshot(
+    graph: &Automerge,
+    index: &SpaceIndex,
+    space: &str,
+    card: &str,
+    tag_snapshots: &BTreeMap<String, zedone_core::tags::TagSnapshot>,
+) -> StorageResult<CardSnapshot> {
+    let object = object(graph, card)?;
+    snapshot_with_object(graph, index, space, card, &object, tag_snapshots, None)
+}
+
 pub(crate) fn snapshots_with_tags(
     graph: &Automerge,
     index: &SpaceIndex,
     space: &str,
     tags: &BTreeMap<String, zedone_core::tags::TagSnapshot>,
 ) -> StorageResult<Vec<CardSnapshot>> {
-    let mut result = Vec::new();
-    if !index.has_unknown_roots() {
-        for root in index.card_roots() {
-            if let Some(card) = root.strip_prefix("card:") {
-                if graph.get_all(ROOT, root)?.is_empty() {
-                    continue;
-                }
-                match snapshot(graph, index, space, card, tags) {
-                    Ok(card) => result.push(card),
-                    Err(StorageError::Rejected(CommandError {
-                        code: ErrorCode::NotFound,
-                    })) => {}
-                    Err(error) => return Err(error),
-                }
+    let mut column_objects: HashMap<String, ObjId> = HashMap::new();
+    let mut card_entries: Vec<(String, ObjId)> = Vec::with_capacity(index.card_roots().len());
+    for item in graph.map_range(ROOT, ..) {
+        let root = item.key.as_ref();
+        if let Some(column) = root.strip_prefix("column:") {
+            if valid_id(column)
+                && !item.conflict
+                && matches!(item.value, ValueRef::Object(ObjType::Map))
+            {
+                column_objects.insert(column.to_owned(), item.id());
             }
-        }
-        return Ok(result);
-    }
-    for root in graph.keys(ROOT) {
-        if let Some(card) = root.strip_prefix("card:") {
-            if !valid_id(card) {
+        } else if let Some(card) = root.strip_prefix("card:") {
+            if !valid_id(card)
+                || item.conflict
+                || !matches!(item.value, ValueRef::Object(ObjType::Map))
+            {
                 return Err(invalid());
             }
-            match snapshot(graph, index, space, card, tags) {
-                Ok(card) => result.push(card),
-                Err(StorageError::Rejected(CommandError {
-                    code: ErrorCode::NotFound,
-                })) => {}
-                Err(error) => return Err(error),
-            }
+            card_entries.push((card.to_owned(), item.id()));
+        }
+    }
+    let mut result = Vec::with_capacity(card_entries.len());
+    for (card, obj) in card_entries {
+        match snapshot_with_object(
+            graph,
+            index,
+            space,
+            &card,
+            &obj,
+            tags,
+            Some(&column_objects),
+        ) {
+            Ok(card) => result.push(card),
+            Err(StorageError::Rejected(CommandError {
+                code: ErrorCode::NotFound,
+            })) => {}
+            Err(error) => return Err(error),
         }
     }
     Ok(result)

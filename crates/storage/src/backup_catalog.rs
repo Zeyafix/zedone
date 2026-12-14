@@ -700,7 +700,8 @@ impl Storage {
         .await
     }
     pub async fn cleanup_backup_location(&self) -> StorageResult<()> {
-        self.transact(|ctx| cleanup(ctx.connection())).await
+        self.background_transact(|ctx| cleanup(ctx.connection()))
+            .await
     }
 }
 

@@ -190,7 +190,10 @@ async fn run_five_read_batch(
                     ctx,
                     &Credential(&secret),
                     &FixedClock,
-                    &req(ReadSpace { space: sp2 }),
+                    &req(ReadSpace {
+                        space: sp2,
+                        include_column_contents: None,
+                    }),
                 )?)
             })
             .await
@@ -1083,7 +1086,10 @@ async fn bug_027_k1_post_restart_board_refresh_within_10s() {
                 ctx,
                 &Credential(&secret),
                 &FixedClock,
-                &req(ReadSpace { space: sp }),
+                &req(ReadSpace {
+                    space: sp,
+                    include_column_contents: None,
+                }),
             )?)
         })
         .await

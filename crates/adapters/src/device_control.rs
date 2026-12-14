@@ -33,7 +33,10 @@ impl<S: SecretStore + 'static> Controller<S> {
     pub fn with_automatic(mut self, path: std::path::PathBuf) -> Self {
         let host = Arc::downgrade(&self.host);
         *self.automatic.get_mut() = Some(tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+            let mut interval = tokio::time::interval_at(
+                tokio::time::Instant::now() + std::time::Duration::from_secs(2),
+                std::time::Duration::from_secs(5),
+            );
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 interval.tick().await;

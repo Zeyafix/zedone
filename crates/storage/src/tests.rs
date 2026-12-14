@@ -879,3 +879,60 @@ async fn crash_child() {
         .await;
     panic!("crash checkpoint not reached");
 }
+
+#[tokio::test]
+async fn foreground_work_overtakes_queued_background_work_and_shutdown_drains_both() {
+    let (_dir, storage) = open().await;
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let (release, resume) = std::sync::mpsc::channel();
+    storage
+        .sender
+        .send(Message::Run(Box::new(move |_, _| {
+            started.send(()).unwrap();
+            resume.recv().unwrap();
+        })))
+        .await
+        .unwrap();
+    ready.await.unwrap();
+
+    let order = std::sync::Arc::new(std::sync::Mutex::new(Vec::<&'static str>::new()));
+    let (bg1_done, bg1_rx) = tokio::sync::oneshot::channel();
+    let bg_order_1 = order.clone();
+    storage
+        .sender
+        .send_background(Message::Run(Box::new(move |_, _| {
+            bg_order_1.lock().unwrap().push("bg1");
+            bg1_done.send(()).unwrap();
+        })))
+        .await
+        .unwrap();
+    let (bg2_done, bg2_rx) = tokio::sync::oneshot::channel();
+    let bg_order_2 = order.clone();
+    storage
+        .sender
+        .send_background(Message::Run(Box::new(move |_, _| {
+            bg_order_2.lock().unwrap().push("bg2");
+            bg2_done.send(()).unwrap();
+        })))
+        .await
+        .unwrap();
+    let (fg_done, fg_rx) = tokio::sync::oneshot::channel();
+    let fg_order = order.clone();
+    storage
+        .sender
+        .send(Message::Run(Box::new(move |_, _| {
+            fg_order.lock().unwrap().push("fg");
+            fg_done.send(()).unwrap();
+        })))
+        .await
+        .unwrap();
+    let (stopped, shutdown_rx) = tokio::sync::oneshot::channel();
+    storage.sender.send(Message::Stop(stopped)).await.unwrap();
+
+    release.send(()).unwrap();
+    fg_rx.await.unwrap();
+    bg1_rx.await.unwrap();
+    bg2_rx.await.unwrap();
+    shutdown_rx.await.unwrap();
+    assert_eq!(*order.lock().unwrap(), vec!["fg", "bg1", "bg2"]);
+}

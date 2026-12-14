@@ -107,16 +107,104 @@ enum Message {
     Stop(oneshot::Sender<()>),
 }
 
+struct Signal {
+    pending: std::sync::Mutex<bool>,
+    ready: std::sync::Condvar,
+}
+
+impl Signal {
+    fn new() -> Self {
+        Self {
+            pending: std::sync::Mutex::new(false),
+            ready: std::sync::Condvar::new(),
+        }
+    }
+
+    fn notify(&self) {
+        if let Ok(mut pending) = self.pending.lock() {
+            *pending = true;
+            self.ready.notify_one();
+        }
+    }
+
+    fn wait(&self) {
+        if let Ok(mut pending) = self.pending.lock() {
+            while !*pending {
+                pending = match self.ready.wait(pending) {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+            }
+            *pending = false;
+        }
+    }
+}
+
+struct DropSignal(std::sync::Arc<Signal>);
+
+impl Drop for DropSignal {
+    fn drop(&mut self) {
+        self.0.notify();
+    }
+}
+
+struct WorkerChannels {
+    foreground: mpsc::Sender<Message>,
+    background: mpsc::Sender<Message>,
+    signal: DropSignal,
+}
+
+#[derive(Clone)]
+pub(crate) struct WorkerSender(std::sync::Arc<WorkerChannels>);
+
+impl WorkerSender {
+    async fn send_foreground(&self, message: Message) -> StorageResult<()> {
+        self.0
+            .foreground
+            .send(message)
+            .await
+            .map_err(|_| StorageError::Unavailable)?;
+        self.0.signal.0.notify();
+        Ok(())
+    }
+
+    pub(crate) async fn send_background(&self, message: Message) -> StorageResult<()> {
+        self.0
+            .background
+            .send(message)
+            .await
+            .map_err(|_| StorageError::Unavailable)?;
+        self.0.signal.0.notify();
+        Ok(())
+    }
+
+    pub(crate) fn try_send_background(&self, message: Message) {
+        if self.0.background.try_send(message).is_ok() {
+            self.0.signal.0.notify();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn send(&self, message: Message) -> StorageResult<()> {
+        self.send_foreground(message).await
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_closed(&self) -> bool {
+        self.0.foreground.is_closed()
+    }
+}
+
 #[derive(Clone)]
 pub struct Storage {
-    sender: mpsc::Sender<Message>,
+    sender: WorkerSender,
     registry: schema::Registry,
     clock_anchor: std::sync::Arc<std::sync::Mutex<Option<(std::time::Instant, i64)>>>,
     path: std::sync::Arc<PathBuf>,
 }
 
 struct Opening {
-    sender: mpsc::Sender<Message>,
+    sender: WorkerSender,
     ready: oneshot::Receiver<StorageResult<()>>,
 }
 
@@ -144,7 +232,15 @@ impl Storage {
         options: Option<startup::MigrationOptions>,
         registry: schema::Registry,
     ) -> StorageResult<Opening> {
-        let (sender, mut receiver) = mpsc::channel(32);
+        let (fg_tx, mut fg_rx) = mpsc::channel(32);
+        let (bg_tx, mut bg_rx) = mpsc::channel(16);
+        let signal = std::sync::Arc::new(Signal::new());
+        let worker_signal = signal.clone();
+        let sender = WorkerSender(std::sync::Arc::new(WorkerChannels {
+            foreground: fg_tx,
+            background: bg_tx,
+            signal: DropSignal(signal),
+        }));
         let (ready, opened) = oneshot::channel();
         thread::Builder::new()
             .name("zedone-storage".into())
@@ -186,7 +282,38 @@ impl Storage {
                 let mut cache = document::DocumentCache::new();
                 let mut bg_checkpoint: Option<thread::JoinHandle<()>> = None;
                 let mut stopped = Vec::new();
-                while let Some(message) = receiver.blocking_recv() {
+                let mut fg_closed = false;
+                let mut bg_closed = false;
+                loop {
+                    let message = match fg_rx.try_recv() {
+                        Ok(msg) => Some(msg),
+                        Err(mpsc::error::TryRecvError::Empty) => match bg_rx.try_recv() {
+                            Ok(msg) => Some(msg),
+                            Err(mpsc::error::TryRecvError::Empty) => None,
+                            Err(mpsc::error::TryRecvError::Disconnected) => {
+                                bg_closed = true;
+                                None
+                            }
+                        },
+                        Err(mpsc::error::TryRecvError::Disconnected) => {
+                            fg_closed = true;
+                            match bg_rx.try_recv() {
+                                Ok(msg) => Some(msg),
+                                Err(mpsc::error::TryRecvError::Empty) => None,
+                                Err(mpsc::error::TryRecvError::Disconnected) => {
+                                    bg_closed = true;
+                                    None
+                                }
+                            }
+                        }
+                    };
+                    let Some(message) = message else {
+                        if fg_closed && bg_closed {
+                            break;
+                        }
+                        worker_signal.wait();
+                        continue;
+                    };
                     match message {
                         Message::Run(job) => job(&mut connection, &mut cache),
                         Message::Checkpoint => {
@@ -220,7 +347,8 @@ impl Storage {
                             }
                         }
                         Message::Stop(reply) => {
-                            receiver.close();
+                            fg_rx.close();
+                            bg_rx.close();
                             stopped.push(reply);
                         }
                     }
@@ -242,28 +370,49 @@ impl Storage {
         })
     }
 
+    async fn run_cached_priority<R: Send + 'static>(
+        &self,
+        background: bool,
+        work: impl FnOnce(&mut Connection, &mut document::DocumentCache) -> StorageResult<R>
+        + Send
+        + 'static,
+    ) -> StorageResult<R> {
+        let (reply, response) = oneshot::channel();
+        let message = Message::Run(Box::new(move |connection, cache| {
+            let result =
+                match std::panic::catch_unwind(AssertUnwindSafe(|| work(connection, cache))) {
+                    Ok(result) => result,
+                    Err(_) => {
+                        cache.clear();
+                        Err(StorageError::OutcomeUnknown)
+                    }
+                };
+            let _ = reply.send(result);
+        }));
+        if background {
+            self.sender.send_background(message).await?;
+        } else {
+            self.sender.send_foreground(message).await?;
+        }
+        response.await.map_err(|_| StorageError::OutcomeUnknown)?
+    }
+
     async fn run_cached<R: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Connection, &mut document::DocumentCache) -> StorageResult<R>
         + Send
         + 'static,
     ) -> StorageResult<R> {
-        let (reply, response) = oneshot::channel();
-        self.sender
-            .send(Message::Run(Box::new(move |connection, cache| {
-                let result =
-                    match std::panic::catch_unwind(AssertUnwindSafe(|| work(connection, cache))) {
-                        Ok(result) => result,
-                        Err(_) => {
-                            cache.clear();
-                            Err(StorageError::OutcomeUnknown)
-                        }
-                    };
-                let _ = reply.send(result);
-            })))
-            .await
-            .map_err(|_| StorageError::Unavailable)?;
-        response.await.map_err(|_| StorageError::OutcomeUnknown)?
+        self.run_cached_priority(false, work).await
+    }
+
+    async fn run_cached_background<R: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Connection, &mut document::DocumentCache) -> StorageResult<R>
+        + Send
+        + 'static,
+    ) -> StorageResult<R> {
+        self.run_cached_priority(true, work).await
     }
 
     #[cfg(test)]
@@ -289,6 +438,22 @@ impl Storage {
     ) -> StorageResult<R> {
         let registry = self.registry;
         self.run_cached(move |connection, cache| {
+            let tx = connection.transaction()?;
+            registry.check_version(&tx)?;
+            cache.begin_tx(&tx)?;
+            let result = work(&mut ReadContext::new(&tx, Some(cache)))?;
+            tx.commit()?;
+            Ok(result)
+        })
+        .await
+    }
+
+    pub(crate) async fn background_read<R: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut ReadContext<'_>) -> StorageResult<R> + Send + 'static,
+    ) -> StorageResult<R> {
+        let registry = self.registry;
+        self.run_cached_background(move |connection, cache| {
             let tx = connection.transaction()?;
             registry.check_version(&tx)?;
             cache.begin_tx(&tx)?;
@@ -357,7 +522,7 @@ impl Storage {
             }
             finish_deferred_checkpoint(connection, restore_ckpt);
             if defer_checkpoint {
-                let _ = sender.try_send(Message::Checkpoint);
+                sender.try_send_background(Message::Checkpoint);
             }
             checkpoint(Stage::AfterCommit).map_err(|_| StorageError::OutcomeUnknown)?;
             Ok(result)
@@ -369,17 +534,37 @@ impl Storage {
         &self,
         work: impl FnOnce(&mut WriteContext<'_>) -> StorageResult<R> + Send + 'static,
     ) -> StorageResult<R> {
-        self.transact_checked(work, |_| Ok(())).await
+        self.transact_checked_with_priority(false, work, |_| Ok(()))
+            .await
     }
 
+    pub(crate) async fn background_transact<R: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut WriteContext<'_>) -> StorageResult<R> + Send + 'static,
+    ) -> StorageResult<R> {
+        self.transact_checked_with_priority(true, work, |_| Ok(()))
+            .await
+    }
+
+    #[cfg(test)]
     async fn transact_checked<R: Send + 'static>(
         &self,
         work: impl FnOnce(&mut WriteContext<'_>) -> StorageResult<R> + Send + 'static,
         checkpoint: impl Fn(Stage) -> StorageResult<()> + Send + 'static,
     ) -> StorageResult<R> {
+        self.transact_checked_with_priority(false, work, checkpoint)
+            .await
+    }
+
+    async fn transact_checked_with_priority<R: Send + 'static>(
+        &self,
+        background: bool,
+        work: impl FnOnce(&mut WriteContext<'_>) -> StorageResult<R> + Send + 'static,
+        checkpoint: impl Fn(Stage) -> StorageResult<()> + Send + 'static,
+    ) -> StorageResult<R> {
         let registry = self.registry;
         let sender = self.sender.clone();
-        self.run_cached(move |connection, cache| {
+        self.run_cached_priority(background, move |connection, cache| {
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             registry.check_version(&tx)?;
             let gen_before = cache.begin_tx(&tx)?;
@@ -406,7 +591,7 @@ impl Storage {
             }
             finish_deferred_checkpoint(connection, restore_ckpt);
             if defer_checkpoint {
-                let _ = sender.try_send(Message::Checkpoint);
+                sender.try_send_background(Message::Checkpoint);
             }
             checkpoint(Stage::AfterCommit).map_err(|_| StorageError::OutcomeUnknown)?;
             Ok(result)
@@ -426,10 +611,7 @@ impl Storage {
 
     pub async fn shutdown(self) -> StorageResult<()> {
         let (reply, response) = oneshot::channel();
-        self.sender
-            .send(Message::Stop(reply))
-            .await
-            .map_err(|_| StorageError::Unavailable)?;
+        self.sender.send_foreground(Message::Stop(reply)).await?;
         response.await.map_err(|_| StorageError::Unavailable)
     }
 }

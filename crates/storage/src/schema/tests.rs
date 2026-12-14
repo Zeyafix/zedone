@@ -442,3 +442,54 @@ async fn layout_before_sync_control_is_rejected_without_writes() {
     );
     assert_eq!(durable_files(&path), before);
 }
+
+#[tokio::test]
+async fn fast_admission_rejects_broken_fk_in_changes_sync_incoming_and_control_tables() {
+    let cases = [
+        "INSERT INTO documents VALUES ('alpha', x'01');
+         INSERT INTO changes VALUES ('alpha', zeroblob(32), x'01');
+         INSERT INTO changes VALUES ('missing', zeroblob(32), x'02');",
+        "INSERT INTO sync_incoming VALUES ('missing', '00000000000000000000000000000001', zeroblob(32), x'01');",
+        "INSERT INTO peers VALUES ('missing', x'01', x'02');",
+    ];
+    for sql in cases {
+        let (_dir, path) = fixture();
+        let c = Connection::open(&path).unwrap();
+        c.pragma_update(None, "foreign_keys", false).unwrap();
+        c.execute_batch(sql).unwrap();
+        c.close().unwrap();
+        let before = durable_files(&path);
+        assert_eq!(
+            Storage::open(&path).await.err(),
+            Some(StorageError::InvalidDatabase)
+        );
+        assert_eq!(durable_files(&path), before);
+    }
+}
+
+#[tokio::test]
+async fn fast_admission_rejects_truncated_multi_page_database_without_writes() {
+    let (_dir, path) = fixture();
+    let c = Connection::open(&path).unwrap();
+    c.execute("INSERT INTO documents VALUES ('alpha', x'01')", [])
+        .unwrap();
+    for i in 0u8..8 {
+        let mut hash = [0u8; 32];
+        hash[0] = i;
+        c.execute(
+            "INSERT INTO changes VALUES ('alpha', ?1, zeroblob(16384))",
+            [hash.as_slice()],
+        )
+        .unwrap();
+    }
+    c.close().unwrap();
+    let mut bytes = fs::read(&path).unwrap();
+    bytes.truncate(bytes.len() - 4096);
+    fs::write(&path, &bytes).unwrap();
+    let before = durable_files(&path);
+    assert!(matches!(
+        Storage::open(&path).await.err(),
+        Some(StorageError::InvalidDatabase | StorageError::Unavailable)
+    ));
+    assert_eq!(durable_files(&path), before);
+}

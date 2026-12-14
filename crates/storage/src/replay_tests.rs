@@ -1257,7 +1257,10 @@ async fn read_commands_never_persist_command_results_and_mutation_receipts_stay_
                     &zedone_core::wire::CommandRequest {
                         id: [base_id + 1; 16],
                         operation: "space.read".into(),
-                        parameters: zedone_core::spaces::ReadSpace { space: sp.clone() },
+                        parameters: zedone_core::spaces::ReadSpace {
+                            space: sp.clone(),
+                            include_column_contents: None,
+                        },
                     },
                 )?;
                 assert!(!r2.replayed);
@@ -1776,7 +1779,10 @@ async fn dec_009_k1_command_results_growth_artifact() {
                         &zedone_core::wire::CommandRequest {
                             id: next_id(),
                             operation: "space.read".into(),
-                            parameters: zedone_core::spaces::ReadSpace { space: sp.clone() },
+                            parameters: zedone_core::spaces::ReadSpace {
+                                space: sp.clone(),
+                                include_column_contents: None,
+                            },
                         },
                     )?
                     .replayed

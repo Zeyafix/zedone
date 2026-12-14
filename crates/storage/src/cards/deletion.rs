@@ -142,7 +142,7 @@ pub(crate) fn has_independent_column_change(
     graph: &Automerge,
     index: &SpaceIndex,
     column: &ObjId,
-    cards: &[zedone_core::cards::CardSnapshot],
+    cards: &[&zedone_core::cards::CardSnapshot],
 ) -> StorageResult<bool> {
     if index.is_single_actor() {
         return Ok(false);

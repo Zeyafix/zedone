@@ -7449,6 +7449,12 @@
               "space"
             ],
             "properties": {
+              "include_column_contents": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
               "space": {
                 "type": "string"
               }
@@ -13575,6 +13581,12 @@
           "space"
         ],
         "properties": {
+          "include_column_contents": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "space": {
             "type": "string"
           }

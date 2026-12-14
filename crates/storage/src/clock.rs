@@ -129,11 +129,34 @@ impl Storage {
         + Send
         + 'static,
     ) -> StorageResult<R> {
-        self.timed_with_source(|| Ok(SystemTime::now()), work).await
+        self.timed_with_source_priority(false, || Ok(SystemTime::now()), work)
+            .await
     }
 
+    pub(crate) async fn background_timed_transact<R: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut WriteContext<'_>, &TransactionClock<'_>) -> StorageResult<R>
+        + Send
+        + 'static,
+    ) -> StorageResult<R> {
+        self.timed_with_source_priority(true, || Ok(SystemTime::now()), work)
+            .await
+    }
+
+    #[cfg(test)]
     async fn timed_with_source<R: Send + 'static>(
         &self,
+        source: impl Fn() -> CommandResult<SystemTime> + Send + 'static,
+        work: impl FnOnce(&mut WriteContext<'_>, &TransactionClock<'_>) -> StorageResult<R>
+        + Send
+        + 'static,
+    ) -> StorageResult<R> {
+        self.timed_with_source_priority(false, source, work).await
+    }
+
+    async fn timed_with_source_priority<R: Send + 'static>(
+        &self,
+        background: bool,
         source: impl Fn() -> CommandResult<SystemTime> + Send + 'static,
         work: impl FnOnce(&mut WriteContext<'_>, &TransactionClock<'_>) -> StorageResult<R>
         + Send
@@ -142,7 +165,7 @@ impl Storage {
         let registry = self.registry;
         let anchor = self.clock_anchor.clone();
         let sender = self.sender.clone();
-        self.run_cached(move |connection, cache| {
+        self.run_cached_priority(background, move |connection, cache| {
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             registry.check_version(&tx)?;
             let gen_before = cache.begin_tx(&tx)?;
@@ -199,7 +222,7 @@ impl Storage {
                     }
                     crate::finish_deferred_checkpoint(connection, restore_ckpt);
                     if defer_checkpoint {
-                        let _ = sender.try_send(crate::Message::Checkpoint);
+                        sender.try_send_background(crate::Message::Checkpoint);
                     }
                     Ok(result)
                 }

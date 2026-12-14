@@ -98,9 +98,20 @@ async fn setup() -> (TempDir, Storage, Arc<PendingAccess>) {
     (dir, storage, admin)
 }
 async fn fresh(storage: &Storage, key: &PendingAccess, id: u8, space: u8) -> SpaceSnapshot {
-    run!(storage, key, read, req(id, ReadSpace { space: sid(space) }))
-        .unwrap()
-        .result
+    run!(
+        storage,
+        key,
+        read,
+        req(
+            id,
+            ReadSpace {
+                space: sid(space),
+                include_column_contents: None,
+            }
+        )
+    )
+    .unwrap()
+    .result
 }
 fn rejected<T: std::fmt::Debug>(result: StorageResult<T>, code: ErrorCode) {
     assert_eq!(
@@ -146,7 +157,18 @@ async fn creation_keeps_existing_modes_and_admin_separate_and_replay_never_regra
         ErrorCode::AccessDenied,
     );
     rejected(
-        run!(&storage, admin, read, req(4, ReadSpace { space: sid(2) })),
+        run!(
+            &storage,
+            admin,
+            read,
+            req(
+                4,
+                ReadSpace {
+                    space: sid(2),
+                    include_column_contents: None,
+                }
+            )
+        ),
         ErrorCode::AccessDenied,
     );
     rejected(
@@ -273,7 +295,13 @@ async fn creation_keeps_existing_modes_and_admin_separate_and_replay_never_regra
             &storage,
             limited,
             read,
-            req(10, ReadSpace { space: sid(2) })
+            req(
+                10,
+                ReadSpace {
+                    space: sid(2),
+                    include_column_contents: None,
+                }
+            )
         ),
         ErrorCode::AccessDenied,
     );
@@ -1158,4 +1186,288 @@ async fn compact_summary_rebuilds_after_a_committed_change_and_restart() {
     assert_eq!(updated.names, ["Beta"]);
     assert_eq!(updated.version, renamed.version);
     assert_ne!(updated.version, first.version);
+}
+
+#[tokio::test]
+async fn read_space_without_column_contents_matches_full_snapshot_metadata_and_versions() {
+    let (_dir, storage, admin) = setup().await;
+    let secret = admin.credential().0.to_vec();
+    run!(&storage, admin, create, creation(1, 1, "Board")).unwrap();
+    storage
+        .transact({
+            let secret = secret.clone();
+            move |ctx| {
+                zedone_core::columns::create(
+                    ctx,
+                    &Credential(&secret),
+                    &Now,
+                    &req(
+                        2,
+                        zedone_core::columns::CreateColumn {
+                            space: sid(1),
+                            column: sid(2),
+                            name: "Todo".into(),
+                        },
+                    ),
+                )?;
+                let created = zedone_core::cards::create(
+                    ctx,
+                    &Credential(&secret),
+                    &Now,
+                    &req(
+                        3,
+                        zedone_core::cards::CreateCard {
+                            space: sid(1),
+                            card: sid(3),
+                            column: sid(2),
+                            title: "Active card".into(),
+                            description: "Body".into(),
+                        },
+                    ),
+                )?
+                .result;
+                let trashed = zedone_core::cards::create(
+                    ctx,
+                    &Credential(&secret),
+                    &Now,
+                    &req(
+                        4,
+                        zedone_core::cards::CreateCard {
+                            space: sid(1),
+                            card: sid(4),
+                            column: sid(2),
+                            title: "Trashed card".into(),
+                            description: "Hidden".into(),
+                        },
+                    ),
+                )?
+                .result;
+                zedone_core::cards::trash(
+                    ctx,
+                    &Credential(&secret),
+                    &Now,
+                    &req(
+                        5,
+                        zedone_core::cards::TrashCard {
+                            space: sid(1),
+                            card: trashed.card,
+                            expected: trashed.version,
+                        },
+                    ),
+                )?;
+                assert_eq!(created.titles, ["Active card"]);
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+
+    let full = run!(
+        &storage,
+        admin,
+        read,
+        req(
+            10,
+            ReadSpace {
+                space: sid(1),
+                include_column_contents: Some(true),
+            }
+        )
+    )
+    .unwrap()
+    .result;
+    let compact = run!(
+        &storage,
+        admin,
+        read,
+        req(
+            11,
+            ReadSpace {
+                space: sid(1),
+                include_column_contents: Some(false),
+            }
+        )
+    )
+    .unwrap()
+    .result;
+
+    let mut expected = full.clone();
+    let expected_contents = expected.contents.as_mut().unwrap();
+    assert!(
+        expected_contents
+            .columns
+            .iter()
+            .all(|col| col.contents.is_some())
+    );
+    for col in &mut expected_contents.columns {
+        col.contents = None;
+    }
+    assert_eq!(compact, expected);
+    storage.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn summary_cache_updates_incrementally_and_invalidates_on_raw_sql_change() {
+    let (dir, storage, admin) = setup().await;
+    run!(&storage, admin, create, creation(1, 1, "Initial")).unwrap();
+    let initial = storage
+        .transact(|ctx| super::summary_cache::read_or_rebuild(ctx, &sid(1)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(initial.names, ["Initial"]);
+
+    let initial_hash: Vec<u8> = storage
+        .read(|ctx| {
+            Ok(ctx.connection().query_row(
+                "SELECT hash FROM changes WHERE space = ?1",
+                [sid(1)],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+
+    let renamed = run!(
+        &storage,
+        admin,
+        rename,
+        rename_req(2, 1, "Incremental", initial.version)
+    )
+    .unwrap()
+    .result;
+    let cached_blob: Vec<u8> = storage
+        .read(|ctx| {
+            Ok(ctx.connection().query_row(
+                "SELECT result FROM command_results WHERE key = ?1",
+                [format!("\0zedone/internal/space-list/v1/{}", sid(1)).into_bytes()],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert!(
+        std::str::from_utf8(&cached_blob)
+            .unwrap()
+            .contains("Incremental")
+    );
+
+    storage.shutdown().await.unwrap();
+    let path = dir.path().join("spaces.db");
+    let reopened = Storage::open(&path).await.unwrap();
+    let after_restart = reopened
+        .transact(|ctx| super::summary_cache::read_or_rebuild(ctx, &sid(1)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_restart.names, ["Incremental"]);
+    assert_eq!(after_restart.version, renamed.version);
+
+    reopened
+        .transact(move |ctx| {
+            ctx.connection().execute(
+                "DELETE FROM changes WHERE space = ?1 AND hash != ?2",
+                (sid(1), initial_hash.as_slice()),
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let rebuilt = reopened
+        .transact(|ctx| super::summary_cache::read_or_rebuild(ctx, &sid(1)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(rebuilt.names, ["Initial"]);
+    assert_eq!(rebuilt.version, initial.version);
+    reopened.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn summary_cache_promotes_valid_v2_entry_to_v3_without_rebuilding_and_rejects_stale_v2() {
+    let (_dir, storage, admin) = setup().await;
+    let created = run!(&storage, admin, create, creation(1, 1, "LegacyV2"))
+        .unwrap()
+        .result;
+    let mut legacy_summary = created.clone();
+    legacy_summary.contents = None;
+    let legacy_bytes = serde_json::to_vec(&legacy_summary).unwrap();
+    storage
+        .transact({
+            let legacy_bytes = legacy_bytes.clone();
+            move |ctx| {
+                let mut hash = sha2::Sha256::new();
+                use sha2::Digest;
+                hash.update(b"zedone.space-list.fingerprint.v2");
+                let mut q = ctx.connection().prepare(
+                    "SELECT hash, length(bytes) FROM changes WHERE space = ?1 ORDER BY hash",
+                )?;
+                let mut rows = q.query([sid(1)])?;
+                while let Some(row) = rows.next()? {
+                    hash.update(row.get::<_, [u8; 32]>(0)?);
+                    let len: i64 = row.get(1)?;
+                    hash.update(len.to_le_bytes());
+                }
+                let fp_v2: [u8; 32] = hash.finalize().into();
+                ctx.connection().execute(
+                    "INSERT INTO command_results(key, request, result) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(key) DO UPDATE SET request = excluded.request, result = excluded.result",
+                    (
+                        format!("\0zedone/internal/space-list/v1/{}", sid(1)).into_bytes(),
+                        fp_v2.as_slice(),
+                        legacy_bytes,
+                    ),
+                )?;
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+
+    let promoted = storage
+        .transact(|ctx| super::summary_cache::read_or_rebuild(ctx, &sid(1)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(promoted, legacy_summary);
+
+    let stored_after: Vec<u8> = storage
+        .read(|ctx| {
+            Ok(ctx.connection().query_row(
+                "SELECT result FROM command_results WHERE key = ?1",
+                [format!("\0zedone/internal/space-list/v1/{}", sid(1)).into_bytes()],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert!(
+        std::str::from_utf8(&stored_after)
+            .unwrap()
+            .contains("\"sum\"")
+    );
+
+    let mut wrong_summary = legacy_summary.clone();
+    wrong_summary.names = vec!["StaleV2".into()];
+    storage
+        .transact(move |ctx| {
+            ctx.connection().execute(
+                "UPDATE command_results SET request = ?1, result = ?2 WHERE key = ?3",
+                (
+                    [0u8; 32].as_slice(),
+                    serde_json::to_vec(&wrong_summary).unwrap(),
+                    format!("\0zedone/internal/space-list/v1/{}", sid(1)).into_bytes(),
+                ),
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let rebuilt = storage
+        .transact(|ctx| super::summary_cache::read_or_rebuild(ctx, &sid(1)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(rebuilt.names, ["LegacyV2"]);
+    storage.shutdown().await.unwrap();
 }

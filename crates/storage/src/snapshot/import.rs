@@ -23,6 +23,7 @@ pub(crate) mod model;
 
 const PARALLEL_THRESHOLD: usize = 256;
 const BULK_TRIGGER_THRESHOLD: usize = 256;
+const EAGER_SUMMARY_CACHE_BYTES: usize = 1024 * 1024;
 const DEFER_CHECKPOINT_CHANGES: usize = 1024;
 const DEFER_CHECKPOINT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_IMPORT_THREADS: usize = 8;
@@ -112,8 +113,8 @@ fn strict_topo_order(
 }
 
 enum ValidationState {
-    Ready(StorageResult<()>),
-    Running(std::thread::JoinHandle<StorageResult<()>>),
+    Ready(StorageResult<Option<ImportedSpace>>),
+    Running(std::thread::JoinHandle<StorageResult<Option<ImportedSpace>>>),
 }
 
 pub(crate) struct PreparedImport {
@@ -121,17 +122,19 @@ pub(crate) struct PreparedImport {
     doc_actor: Vec<u8>,
     changes: Vec<(ChangeHash, Vec<u8>)>,
     total_change_bytes: usize,
+    fingerprint_sum: [u64; 4],
+    fingerprint_count: u64,
     validation: Option<ValidationState>,
 }
 
 impl PreparedImport {
-    fn finish_validation(&mut self) -> StorageResult<()> {
+    fn finish_validation(&mut self) -> StorageResult<Option<ImportedSpace>> {
         match self.validation.take() {
             Some(ValidationState::Ready(result)) => result,
             Some(ValidationState::Running(handle)) => {
                 handle.join().map_err(|_| StorageError::Unavailable)?
             }
-            None => Ok(()),
+            None => Ok(None),
         }
     }
 }
@@ -144,10 +147,10 @@ impl Drop for PreparedImport {
     }
 }
 
-struct RunningGuard(Option<std::thread::JoinHandle<StorageResult<()>>>);
+struct RunningGuard(Option<std::thread::JoinHandle<StorageResult<Option<ImportedSpace>>>>);
 
 impl RunningGuard {
-    fn into_handle(mut self) -> std::thread::JoinHandle<StorageResult<()>> {
+    fn into_handle(mut self) -> std::thread::JoinHandle<StorageResult<Option<ImportedSpace>>> {
         self.0.take().expect("validation handle present")
     }
 }
@@ -163,22 +166,33 @@ impl Drop for RunningGuard {
 struct CompactEntry {
     decoded: automerge::legacy::Change,
     dep_positions: Vec<usize>,
+    op_entries: Vec<[u8; 32]>,
 }
 
 fn validate_compact_entries(
     entries: Vec<CompactEntry>,
     new_space: &str,
     has_retired_tag: bool,
-) -> StorageResult<()> {
+) -> StorageResult<Option<ImportedSpace>> {
     let count = entries.len();
     let mut val_hashes = vec![ChangeHash([0; 32]); count];
     let mut compact_changes = Vec::with_capacity(count);
+    let mut index = crate::space_index::SpaceIndex::new();
     for (pos, mut entry) in entries.into_iter().enumerate() {
-        entry.decoded.deps = entry.dep_positions.iter().map(|&d| val_hashes[d]).collect();
-        entry.decoded.deps.sort();
+        let mut deps: Vec<ChangeHash> =
+            entry.dep_positions.iter().map(|&d| val_hashes[d]).collect();
+        deps.sort();
+        let pending = index
+            .ingest_decoded_precomputed_begin(&deps, &entry.decoded, &entry.op_entries)
+            .map_err(|_| invalid())?;
+        entry.decoded.deps = deps;
         entry.decoded.hash = None;
         let compact = Change::from(entry.decoded);
-        val_hashes[pos] = compact.hash();
+        let compact_hash = compact.hash();
+        index
+            .ingest_decoded_precomputed_finish(pending, compact_hash, compact.raw_bytes().len())
+            .map_err(|_| invalid())?;
+        val_hashes[pos] = compact_hash;
         compact_changes.push(compact);
     }
     let mut graph = Automerge::new();
@@ -188,7 +202,9 @@ fn validate_compact_entries(
     if !graph.get_missing_deps(&[]).is_empty() {
         return Err(invalid());
     }
-    model::validate_imported(&graph, new_space, has_retired_tag)
+    index.set_applied_heads(graph.get_heads());
+    model::validate_imported(&graph, new_space, has_retired_tag)?;
+    crate::spaces::snapshot_summary_indexed(&graph, &index, new_space, false).map_err(|_| invalid())
 }
 
 fn rewrite_change_pair(
@@ -196,7 +212,7 @@ fn rewrite_change_pair(
     ids: &BTreeMap<String, String>,
     actors: &BTreeMap<ActorId, ActorId>,
     decoded: &mut automerge::legacy::Change,
-) -> StorageResult<automerge::legacy::Change> {
+) -> StorageResult<(automerge::legacy::Change, Vec<[u8; 32]>)> {
     schema.rewrite(decoded, ids)?;
     let mut compact_ops = Vec::with_capacity(decoded.operations.len());
     for operation in &mut decoded.operations {
@@ -233,18 +249,22 @@ fn rewrite_change_pair(
         }
     }
     decoded.actor_id = actors.get(&decoded.actor_id).cloned().ok_or_else(invalid)?;
-    Ok(automerge::legacy::Change {
-        operations: compact_ops,
-        actor_id: decoded.actor_id.clone(),
-        hash: None,
-        seq: decoded.seq,
-        start_op: decoded.start_op,
-        time: decoded.time,
-        message: decoded.message.clone(),
-        deps: Vec::new(),
-        extra_bytes: Vec::new(),
-        author: None,
-    })
+    let op_entries = crate::space_index::precompute_op_entries(decoded);
+    Ok((
+        automerge::legacy::Change {
+            operations: compact_ops,
+            actor_id: decoded.actor_id.clone(),
+            hash: None,
+            seq: decoded.seq,
+            start_op: decoded.start_op,
+            time: decoded.time,
+            message: decoded.message.clone(),
+            deps: Vec::new(),
+            extra_bytes: Vec::new(),
+            author: None,
+        },
+        op_entries,
+    ))
 }
 
 fn parse_record_slice(
@@ -478,14 +498,16 @@ pub(crate) fn prepare_import_bytes(
     let compact_entries: Vec<CompactEntry> = compact_decoded
         .into_iter()
         .zip(ordered_dep_positions.iter())
-        .map(|(decoded, deps)| CompactEntry {
+        .map(|((decoded, op_entries), deps)| CompactEntry {
             decoded,
             dep_positions: deps.clone(),
+            op_entries,
         })
         .collect();
 
     let doc_actor = Automerge::new().get_actor().to_bytes().to_vec();
 
+    let mut ready_summary = None;
     let validation_guard = if count > PARALLEL_THRESHOLD {
         let space_for_val = new_space.clone();
         let handle = std::thread::Builder::new()
@@ -496,7 +518,7 @@ pub(crate) fn prepare_import_bytes(
             .map_err(|_| StorageError::Unavailable)?;
         Some(RunningGuard(Some(handle)))
     } else {
-        validate_compact_entries(compact_entries, &new_space, has_retired_tag)?;
+        ready_summary = validate_compact_entries(compact_entries, &new_space, has_retired_tag)?;
         None
     };
 
@@ -504,6 +526,8 @@ pub(crate) fn prepare_import_bytes(
     let mut seen_new = BTreeSet::new();
     let mut changes = Vec::with_capacity(count);
     let mut total_change_bytes = 0usize;
+    let mut fingerprint_sum = [0u64; 4];
+    let mut fingerprint_count = 0u64;
     for (pos, (mut decoded, dep_positions)) in ordered_full
         .into_iter()
         .zip(ordered_dep_positions)
@@ -530,6 +554,11 @@ pub(crate) fn prepare_import_bytes(
             return Err(StorageError::Unavailable);
         }
         total_change_bytes = total_change_bytes.saturating_add(raw_bytes.len());
+        crate::spaces::summary_cache::accumulate_hash(
+            &mut fingerprint_sum,
+            &mut fingerprint_count,
+            &new_hash.0,
+        );
         hashes[pos] = new_hash;
         changes.push((new_hash, raw_bytes.to_vec()));
     }
@@ -537,7 +566,7 @@ pub(crate) fn prepare_import_bytes(
 
     let validation = match validation_guard {
         Some(guard) => ValidationState::Running(guard.into_handle()),
-        None => ValidationState::Ready(Ok(())),
+        None => ValidationState::Ready(Ok(ready_summary)),
     };
 
     Ok(PreparedImport {
@@ -545,6 +574,8 @@ pub(crate) fn prepare_import_bytes(
         doc_actor,
         changes,
         total_change_bytes,
+        fingerprint_sum,
+        fingerprint_count,
         validation: Some(validation),
     })
 }
@@ -623,17 +654,31 @@ impl WriteContext<'_> {
                 .checked_add(inserted_changes)
                 .ok_or(StorageError::Unavailable)?;
 
+            let eager_summary_cache = prepared.changes.len() >= BULK_TRIGGER_THRESHOLD
+                || prepared.total_change_bytes >= EAGER_SUMMARY_CACHE_BYTES;
             let defer_checkpoint = prepared.changes.len() >= DEFER_CHECKPOINT_CHANGES
                 || prepared.total_change_bytes >= DEFER_CHECKPOINT_BYTES;
             prepared.changes.clear();
             prepared.changes.shrink_to_fit();
 
-            prepared.finish_validation()?;
+            let summary = prepared.finish_validation()?;
 
             if defer_checkpoint {
                 self.mark_defer_wal_checkpoint();
             }
             self.record_direct_space_write(&new_space, gen_bumps)?;
+            if eager_summary_cache
+                && let Some(summary) = summary
+                && u64::try_from(inserted_changes).ok() == Some(prepared.fingerprint_count)
+            {
+                crate::spaces::summary_cache::store(
+                    self.connection(),
+                    &new_space,
+                    &summary,
+                    prepared.fingerprint_sum,
+                    prepared.fingerprint_count,
+                )?;
+            }
             Ok(new_space)
         })();
         self.checked(result)

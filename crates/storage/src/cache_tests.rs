@@ -154,7 +154,13 @@ async fn cache_invalidates_on_raw_sql_mutation_in_same_connection() {
                 ctx,
                 &Credential(&secret),
                 &FixedClock,
-                &req(11, ReadSpace { space: hex(1) }),
+                &req(
+                    11,
+                    ReadSpace {
+                        space: hex(1),
+                        include_column_contents: None,
+                    },
+                ),
             )?)
         })
         .await
@@ -930,7 +936,13 @@ async fn slim_cache_mode_matches_full_mode_across_conflicts_history_search_and_m
                     ctx,
                     &Credential(&secret),
                     &FixedClock,
-                    &req(310, ReadSpace { space: hex(1) }),
+                    &req(
+                        310,
+                        ReadSpace {
+                            space: hex(1),
+                            include_column_contents: None,
+                        },
+                    ),
                 )?
                 .result)
             }
@@ -995,7 +1007,13 @@ async fn slim_cache_mode_matches_full_mode_across_conflicts_history_search_and_m
                     ctx,
                     &Credential(&secret),
                     &FixedClock,
-                    &req(320, ReadSpace { space: hex(1) }),
+                    &req(
+                        320,
+                        ReadSpace {
+                            space: hex(1),
+                            include_column_contents: None,
+                        },
+                    ),
                 )?
                 .result)
             }
@@ -1125,4 +1143,260 @@ async fn slim_cache_mode_matches_full_mode_across_conflicts_history_search_and_m
         .unwrap();
     assert_eq!(verified, after_edit);
     reopened.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn parallel_streaming_slim_loader_matches_full_load_across_batch_boundary_and_import() {
+    let (_dir, path, storage, admin) = setup_basic().await;
+    let secret = admin.credential().0.to_vec();
+    storage
+        .transact({
+            let secret = secret.clone();
+            move |ctx| {
+                for i in 1u64..=360 {
+                    let card_id = hex(1000 + i);
+                    let created = core_cards::create(
+                        ctx,
+                        &Credential(&secret),
+                        &FixedClock,
+                        &req(
+                            1000 + i * 4,
+                            CreateCard {
+                                space: hex(1),
+                                card: card_id.clone(),
+                                column: hex(2),
+                                title: format!("Batch card {i}"),
+                                description: format!("Initial description {i} {}", "a".repeat(256)),
+                            },
+                        ),
+                    )?
+                    .result;
+                    let edited = core_cards::edit(
+                        ctx,
+                        &Credential(&secret),
+                        &FixedClock,
+                        &req(
+                            1000 + i * 4 + 1,
+                            EditCard {
+                                space: hex(1),
+                                card: card_id.clone(),
+                                title: format!("Batch card {i} v2"),
+                                description: format!("Second description {i} {}", "b".repeat(256)),
+                                expected: created.version,
+                            },
+                        ),
+                    )?
+                    .result;
+                    let _ = core_cards::edit(
+                        ctx,
+                        &Credential(&secret),
+                        &FixedClock,
+                        &req(
+                            1000 + i * 4 + 2,
+                            EditCard {
+                                space: hex(1),
+                                card: card_id,
+                                title: format!("Batch card {i} v3"),
+                                description: format!("Final description {i} {}", "c".repeat(256)),
+                                expected: edited.version,
+                            },
+                        ),
+                    )?;
+                }
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+
+    let full_space = storage
+        .transact({
+            let secret = secret.clone();
+            move |ctx| {
+                Ok(core_spaces::read(
+                    ctx,
+                    &Credential(&secret),
+                    &FixedClock,
+                    &req(
+                        9001,
+                        ReadSpace {
+                            space: hex(1),
+                            include_column_contents: None,
+                        },
+                    ),
+                )?
+                .result)
+            }
+        })
+        .await
+        .unwrap();
+    let full_history = storage
+        .transact({
+            let secret = secret.clone();
+            move |ctx| {
+                Ok(core_cards::history(
+                    ctx,
+                    &Credential(&secret),
+                    &FixedClock,
+                    &req(
+                        9002,
+                        ReadCardHistory {
+                            space: hex(1),
+                            card: hex(1150),
+                            after: None,
+                            limit: 50,
+                            expected: None,
+                        },
+                    ),
+                )?
+                .result)
+            }
+        })
+        .await
+        .unwrap();
+    let limits = crate::snapshot::SnapshotLimits {
+        max_bytes: zedone_core::snapshots::MAX_ARCHIVE_BYTES,
+        max_changes: 200_000,
+    };
+    let exported = storage
+        .export_snapshot(hex(1), 1_700_000_000_000, limits)
+        .await
+        .unwrap()
+        .encode(limits)
+        .unwrap();
+
+    storage.shutdown().await.unwrap();
+    let slim_storage = Storage::open(&path).await.unwrap();
+    slim_storage.set_slim_threshold(0).await.unwrap();
+
+    let slim_space = slim_storage
+        .transact({
+            let secret = secret.clone();
+            move |ctx| {
+                Ok(core_spaces::read(
+                    ctx,
+                    &Credential(&secret),
+                    &FixedClock,
+                    &req(
+                        9003,
+                        ReadSpace {
+                            space: hex(1),
+                            include_column_contents: None,
+                        },
+                    ),
+                )?
+                .result)
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(slim_space, full_space);
+
+    let slim_history = slim_storage
+        .transact({
+            let secret = secret.clone();
+            move |ctx| {
+                Ok(core_cards::history(
+                    ctx,
+                    &Credential(&secret),
+                    &FixedClock,
+                    &req(
+                        9004,
+                        ReadCardHistory {
+                            space: hex(1),
+                            card: hex(1150),
+                            after: None,
+                            limit: 50,
+                            expected: None,
+                        },
+                    ),
+                )?
+                .result)
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(slim_history, full_history);
+
+    let imported_id = slim_storage
+        .transact({
+            let subject = admin.subject().to_owned();
+            move |ctx| {
+                let prepared =
+                    crate::snapshot::import::prepare_import_bytes(exported, None, limits)?;
+                let new_space = ctx.persist_prepared_import(prepared)?;
+                ctx.connection().execute(
+                    "INSERT INTO access_spaces VALUES (?1, ?2, 1)",
+                    (&subject, &new_space),
+                )?;
+                Ok(new_space)
+            }
+        })
+        .await
+        .unwrap();
+
+    let has_eager_cache: bool = slim_storage
+        .read({
+            let imported_id = imported_id.clone();
+            move |ctx| {
+                Ok(ctx.connection().query_row(
+                    "SELECT EXISTS(SELECT 1 FROM command_results WHERE key = ?1)",
+                    [format!("\0zedone/internal/space-list/v1/{imported_id}").into_bytes()],
+                    |r| r.get(0),
+                )?)
+            }
+        })
+        .await
+        .unwrap();
+    assert!(has_eager_cache);
+
+    let listed = slim_storage
+        .transact({
+            let secret = secret.clone();
+            move |ctx| {
+                Ok(core_spaces::list(
+                    ctx,
+                    &Credential(&secret),
+                    &FixedClock,
+                    &req(
+                        9005,
+                        zedone_core::spaces::ListSpaces {
+                            include_trashed: true,
+                            include_contents: Some(false),
+                        },
+                    ),
+                )?
+                .result)
+            }
+        })
+        .await
+        .unwrap();
+    let listed_imported = listed
+        .spaces
+        .iter()
+        .find(|s| s.space == imported_id)
+        .unwrap();
+    let read_imported = slim_storage
+        .transact(move |ctx| {
+            Ok(core_spaces::read(
+                ctx,
+                &Credential(&secret),
+                &FixedClock,
+                &req(
+                    9006,
+                    ReadSpace {
+                        space: imported_id,
+                        include_column_contents: Some(false),
+                    },
+                ),
+            )?
+            .result)
+        })
+        .await
+        .unwrap();
+    assert_eq!(listed_imported.version, read_imported.version);
+    assert_eq!(listed_imported.names, read_imported.names);
+    assert_eq!(listed_imported.state, read_imported.state);
+    assert_eq!(listed_imported.empty, read_imported.empty);
+    slim_storage.shutdown().await.unwrap();
 }

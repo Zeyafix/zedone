@@ -17,6 +17,13 @@ impl Worker {
         let stopping = Arc::new(AtomicBool::new(false));
         let stopped = stopping.clone();
         let task = tokio::spawn(async move {
+            tokio::select! {
+                _ = notify.notified() => (),
+                _ = tokio::time::sleep(Duration::from_secs(2)) => (),
+            }
+            if stopped.load(Ordering::Acquire) {
+                return;
+            }
             let _ = storage.cleanup_backup_location().await;
             let _ = storage.initialize_daily_backups().await;
             let _ = storage.cleanup_daily_backups().await;

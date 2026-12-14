@@ -1070,6 +1070,7 @@ async fn parallel_bulk_import_restores_trigger_and_checkpoint_and_rolls_back_on_
                     30,
                     zedone_core::spaces::ReadSpace {
                         space: space_id.clone(),
+                        include_column_contents: None,
                     },
                 ),
             )?
@@ -1425,6 +1426,7 @@ async fn off_worker_import_command_handles_large_hex_staged_replay_mismatch_and_
                     63,
                     zedone_core::spaces::ReadSpace {
                         space: space_for_trash.clone(),
+                        include_column_contents: None,
                     },
                 ),
             )?

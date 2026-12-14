@@ -1,6 +1,9 @@
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
-use rusqlite::{Connection, OpenFlags, Transaction};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction};
 
 use crate::{StorageError, StorageResult};
 
@@ -74,6 +77,13 @@ impl Registry {
         check_integrity_with(connection, "PRAGMA integrity_check")
     }
 
+    pub fn admit_current(self, connection: &Connection, path: Option<&Path>) -> StorageResult<()> {
+        self.check_version(connection)?;
+        check_file_bounds(connection, path)?;
+        check_schema_layout(connection, self.current())?;
+        check_fast_integrity(connection)
+    }
+
     pub fn migrate(self, tx: &Transaction<'_>) -> StorageResult<()> {
         self.validate(tx)?;
         let source = self.known(tx)?.version;
@@ -125,7 +135,15 @@ pub(crate) fn preflight_with(path: &Path, registry: Registry) -> StorageResult<(
     connection.busy_timeout(Duration::from_secs(5))?;
     let tx = connection.transaction()?;
     if !empty(&tx)? {
-        registry.validate(&tx)?;
+        let known = registry.known(&tx)?;
+        if known.version != registry.current().version {
+            registry.validate(&tx)?;
+        } else {
+            registry.admit_current(&tx, Some(path))?;
+            if crate::migration_backup::publication::has_commit_witness(&tx)? {
+                registry.validate(&tx)?;
+            }
+        }
     }
     tx.rollback()?;
     Ok(())
@@ -172,6 +190,172 @@ fn check_integrity_with(connection: &Connection, pragma: &str) -> StorageResult<
             .is_some()
     {
         return Err(StorageError::InvalidDatabase);
+    }
+    Ok(())
+}
+
+fn check_file_bounds(connection: &Connection, path: Option<&Path>) -> StorageResult<()> {
+    let page_count: i64 = connection.pragma_query_value(None, "page_count", |r| r.get(0))?;
+    let page_size: i64 = connection.pragma_query_value(None, "page_size", |r| r.get(0))?;
+    let freelist_count: i64 =
+        connection.pragma_query_value(None, "freelist_count", |r| r.get(0))?;
+    if page_count <= 0 || page_size <= 0 || freelist_count < 0 || freelist_count >= page_count {
+        return Err(StorageError::InvalidDatabase);
+    }
+    let db_path = path.map(Path::to_path_buf).or_else(|| {
+        connection
+            .path()
+            .filter(|raw| !raw.is_empty())
+            .map(PathBuf::from)
+    });
+    if let Some(db_path) = db_path {
+        let expected_bytes = (page_count as u64)
+            .checked_mul(page_size as u64)
+            .ok_or(StorageError::InvalidDatabase)?;
+        let mut wal_name = db_path.as_os_str().to_owned();
+        wal_name.push("-wal");
+        let wal_len = std::fs::metadata(Path::new(&wal_name))
+            .map(|meta| meta.len())
+            .unwrap_or(0);
+        if wal_len == 0 {
+            let main_len = std::fs::metadata(&db_path)
+                .map_err(|_| StorageError::Unavailable)?
+                .len();
+            if main_len < expected_bytes {
+                return Err(StorageError::InvalidDatabase);
+            }
+            if main_len >= 100 {
+                let mut file =
+                    std::fs::File::open(&db_path).map_err(|_| StorageError::Unavailable)?;
+                let mut header = [0u8; 100];
+                std::io::Read::read_exact(&mut file, &mut header)
+                    .map_err(|_| StorageError::Unavailable)?;
+                let change_counter =
+                    u32::from_be_bytes([header[24], header[25], header[26], header[27]]);
+                let header_pages = u64::from(u32::from_be_bytes([
+                    header[28], header[29], header[30], header[31],
+                ]));
+                let valid_for =
+                    u32::from_be_bytes([header[92], header[93], header[94], header[95]]);
+                if header_pages > 0 && change_counter == valid_for {
+                    let header_bytes = header_pages
+                        .checked_mul(page_size as u64)
+                        .ok_or(StorageError::InvalidDatabase)?;
+                    if main_len < header_bytes {
+                        return Err(StorageError::InvalidDatabase);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_changes_foreign_keys(connection: &Connection) -> StorageResult<()> {
+    let mut first = connection.prepare("SELECT space FROM changes ORDER BY space LIMIT 1")?;
+    let mut next =
+        connection.prepare("SELECT space FROM changes WHERE space > ?1 ORDER BY space LIMIT 1")?;
+    let mut exists =
+        connection.prepare("SELECT EXISTS(SELECT 1 FROM documents WHERE space = ?1)")?;
+    let mut current: Option<String> = first.query_row([], |r| r.get(0)).optional()?;
+    while let Some(space) = current {
+        let present: bool = exists.query_row([&space], |r| r.get(0))?;
+        if !present {
+            return Err(StorageError::InvalidDatabase);
+        }
+        current = next.query_row([&space], |r| r.get(0)).optional()?;
+    }
+    let _: Option<i64> = connection
+        .query_row(
+            "SELECT 1 FROM changes ORDER BY space DESC, hash DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(())
+}
+
+fn check_sync_incoming_foreign_keys(connection: &Connection) -> StorageResult<()> {
+    let mut first = connection
+        .prepare("SELECT space, pairing FROM sync_incoming ORDER BY space, pairing LIMIT 1")?;
+    let mut next = connection.prepare(
+        "SELECT space, pairing FROM sync_incoming
+         WHERE (space, pairing) > (?1, ?2)
+         ORDER BY space, pairing LIMIT 1",
+    )?;
+    let mut exists = connection.prepare(
+        "SELECT EXISTS(SELECT 1 FROM sync_selections WHERE space = ?1 AND pairing = ?2)",
+    )?;
+    let mut current: Option<(String, String)> = first
+        .query_row([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    while let Some((space, pairing)) = current {
+        let present: bool = exists.query_row((&space, &pairing), |r| r.get(0))?;
+        if !present {
+            return Err(StorageError::InvalidDatabase);
+        }
+        current = next
+            .query_row((&space, &pairing), |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+    }
+    let _: Option<i64> = connection
+        .query_row(
+            "SELECT 1 FROM sync_incoming ORDER BY space DESC, pairing DESC, hash DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(())
+}
+
+fn check_command_results_bounds(connection: &Connection) -> StorageResult<()> {
+    let _: Option<i64> = connection
+        .query_row(
+            "SELECT 1 FROM command_results ORDER BY key LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let _: Option<i64> = connection
+        .query_row(
+            "SELECT 1 FROM command_results ORDER BY key DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(())
+}
+
+fn check_fast_integrity(connection: &Connection) -> StorageResult<()> {
+    let tables = connection
+        .prepare(
+            "SELECT name FROM sqlite_schema
+             WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+             ORDER BY name",
+        )?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for table in tables {
+        match table.as_str() {
+            "changes" => check_changes_foreign_keys(connection)?,
+            "sync_incoming" => check_sync_incoming_foreign_keys(connection)?,
+            "command_results" => check_command_results_bounds(connection)?,
+            _ => {
+                let escaped = table.replace('"', "\"\"");
+                let quick = connection
+                    .prepare(&format!("PRAGMA quick_check(\"{escaped}\")"))?
+                    .query_map([], |r| r.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                if quick != ["ok"] {
+                    return Err(StorageError::InvalidDatabase);
+                }
+                let mut fk =
+                    connection.prepare(&format!("PRAGMA foreign_key_check(\"{escaped}\")"))?;
+                if fk.query([])?.next()?.is_some() {
+                    return Err(StorageError::InvalidDatabase);
+                }
+            }
+        }
     }
     Ok(())
 }

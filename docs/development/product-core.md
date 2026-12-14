@@ -1,8 +1,10 @@
 # Разработка продуктового Rust-ядра
 
-Оптимизации производительности и памяти (FIX.40/FIX.42, [EV-222](../agent/verification/EV-222-p09-blockers-runtime-memory.md)):
-- Крупные пространства (>4 МиБ без orphan changes) кэшируются в slim-режиме `DocumentCache`: в памяти `Automerge` хранит пустые строки в поле `"description"`, актуальные описания карточек индексируются в `SpaceIndex::live_descriptions`, а `card.history` дочитывает только изменения запрашиваемых карточек из SQLite. При записи `edit`/`apply_changes` транслируют зависимости и возвращают подлинные байты Automerge; `ReadContext::document()` при прямом вызове материализует полный граф.
-- `SpaceIndex` использует аддитивный 256-битный дайджест `RootOps` и ленивые `vector_clocks`; проход 1 загрузки читает 512-байтовые префиксы заголовков `changes`; `space.list` строит `document_fingerprint` по `(hash, length(bytes))`.
+Оптимизации производительности и памяти (FIX.40/FIX.42/FIX.46, [EV-222](../agent/verification/EV-222-p09-blockers-runtime-memory.md), [EV-230](../agent/verification/EV-230-gap-066-startup.md), [ADR-0101](../architecture/decisions/0101-fast-startup-admission-and-board-loading.md)):
+- Стартовый допуск текущей схемы без миграции и `commit_witness` выполняется через `Registry::admit_current` (заголовок/границы файла, точный DDL, `access_clock`, `PRAGMA quick_check`/`foreign_key_check` на малых управляющих таблицах, O(число пространств/пар) skip-scan проверка внешних ключей и граничные пробы `changes`/`sync_incoming`/`command_results`); миграции и `commit_witness` сохраняют полный `PRAGMA integrity_check` + `PRAGMA foreign_key_check`.
+- Поток `zedone-storage` обслуживает приоритетную очередь (`foreground` > `background`), `daily_backup::revision()` перенесён в `spawn_blocking` на read-only WAL, а автоматические циклы копий и обмена уступают 2 с при старте.
+- Крупные пространства (>4 МиБ без orphan changes) кэшируются в slim-режиме `DocumentCache` и загружаются за один последовательный проход `changes` с параллельным декодированием и предвычислением `precompute_op_entries` до обнуления `"description"`, двухфазной индексацией `SpaceIndex` без `decoded.clone()`, конвейерным `Automerge::apply_changes` и однопроходными `map_range`-снимками карточек/тегов. При записи `edit`/`apply_changes` транслируют зависимости и возвращают подлинные байты Automerge; `ReadContext::document()` при прямом вызове материализует полный граф.
+- `SpaceIndex` использует аддитивный 256-битный дайджест `RootOps` и ленивые `vector_clocks`; `space.list` использует коммутативный `summary_cache` `v3` только по `SELECT hash FROM changes` с предзаполнением при крупных импортах, инкрементальным обновлением в `flush_document` и переводом `v2 -> v3` на месте. `space.read` поддерживает необязательный `include_column_contents` (по умолчанию `true`) для исключения дублирования карточек в `columns[*].contents` при сохранении точных `version`/`state`/`empty`.
 - `OrderStore` читает ранги колонок/карточек по индексу без сборки всех `CardSnapshot`; `CardStore::apply_lifecycles` выполняет массовые `space`/`column` переходы одной Automerge-транзакцией; `card.search` использует `space_summary`, `ColumnSummary` и быстрый без-аллокационный Unicode-матчер с доказанной эквивалентностью `NFD→casefold→NFC`.
 - `space.recovery.restore`/`restore_missing` планируют изменения на компактных графах с общим причинным префиксом `common` (одно построение базового графа, сверка общих записей SQLite по `memcmp`, in-place компактизация без `decoded.clone()`, предварительная валидация текущего графа для страховочной копии), пакетными коммитами, быстрой проверкой неизменённой `"history"` (`history_maps_equal`) и компактным отпечатком запроса в `command_results` (`[2, op, space, expected, sha256(archive)]` с обратной совместимостью `[1, ...]`). `Service::dispatch_json_owned` освобождает сырое тело до транзакции; `space.export` переиспользует кэшированный `(graph, index)` при отсутствии pending-правок; потоковые `HexReader`/`HexWriter`/`TeeHexReader`, `verify_raw_change_hash`, `verify_header_and_digest` и in-place обёртка `ToJson::encode_archive` исключают повторные проходы по 102 МБ и двойную проверку страховочной копии.
 
@@ -129,11 +131,15 @@ HTTP ограничивает чтение тела по конкретной о
 Результаты и ограничения — [EV-149](../agent/verification/EV-149-authorized-space-transfer.md).
 
 `space.list` с `include_contents: false` хранит производные метаданные
-больших пространств в SQLite. При чтении в той же транзакции сверяется
-SHA-256 записей журнала Automerge. На промахе метаданные строятся заново,
-поэтому кэш совместим с базами и записями прежних версий. Доступ и фильтр
-корзины проверяются общим API. При восстановлении кэша клиент и TLS дают
-`space.list` до 60 секунд. [EV-212](../agent/verification/EV-212-large-space-list.md)
+пространств в SQLite (`summary_cache` v3). При чтении в той же транзакции
+сверяется коммутативный отпечаток хешей `changes` без чтения `bytes`; крупные
+импорты предзаполняют кэш, а `flush_document` обновляет существующие записи
+инкрементально. Валидные записи `v2` прежних установок переводятся в `v3` на
+месте без пересборки графа; на промахе метаданные строятся заново. Доступ и
+фильтр корзины проверяются общим API. Клиент и TLS сохраняют срок ответа до
+60 секунд. [EV-212](../agent/verification/EV-212-large-space-list.md),
+[EV-230](../agent/verification/EV-230-gap-066-startup.md),
+[ADR-0101](../architecture/decisions/0101-fast-startup-admission-and-board-loading.md).
 
 P07.02.2 реализует доверенный `WriteContext::import_snapshot`: строгая схема
 всех исторических операций, новые согласованные ID/actors, сохранение порядка

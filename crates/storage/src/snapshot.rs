@@ -1,4 +1,4 @@
-use automerge::{Automerge, Change, ChangeHash};
+use automerge::{Automerge, Change, ChangeHash, ROOT, ReadDoc};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -177,45 +177,70 @@ impl SpaceSnapshot {
     }
 
     pub fn decode(bytes: &[u8], limits: SnapshotLimits) -> Result<Self, SnapshotError> {
-        check_limits(bytes.len(), 0, limits)?;
-        if bytes.len() < HEADER + DIGEST || &bytes[..8] != MAGIC {
-            return Err(SnapshotError::Invalid);
-        }
-        if bytes[8..12] != VERSION.to_le_bytes() {
-            return Err(SnapshotError::UnsupportedVersion);
-        }
-        let (body, digest) = bytes.split_at(bytes.len() - DIGEST);
-        if Sha256::digest(body).as_slice() != digest {
-            return Err(SnapshotError::Invalid);
-        }
-        let mut input = &body[12..];
-        let metadata_len = length(&mut input)?;
-        let count = length(&mut input)?;
-        check_limits(bytes.len(), count, limits)?;
-        let metadata: SnapshotMetadata = serde_json::from_slice(take(&mut input, metadata_len)?)
-            .map_err(|_| SnapshotError::Invalid)?;
-        metadata_bytes(&metadata)?;
-        if count > input.len() / 9 {
-            return Err(SnapshotError::Invalid);
-        }
-        let mut changes = Vec::new();
-        for _ in 0..count {
-            let len = length(&mut input)?;
-            let change = parse_change(take(&mut input, len)?)?;
-            if changes
-                .last()
-                .is_some_and(|previous: &Change| previous.hash() >= change.hash())
-            {
-                return Err(SnapshotError::Invalid);
-            }
-            changes.push(change);
-        }
-        if !input.is_empty() {
-            return Err(SnapshotError::Invalid);
-        }
+        let (metadata, changes) = decode_parts(bytes, limits)?;
         validate_graph(&changes)?;
         Ok(Self { metadata, changes })
     }
+
+    pub(crate) fn decode_with_names(
+        bytes: &[u8],
+        limits: SnapshotLimits,
+    ) -> Result<(SnapshotMetadata, Vec<String>), SnapshotError> {
+        let (metadata, changes) = decode_parts(bytes, limits)?;
+        let mut graph = Automerge::new();
+        crate::document::apply_changes_batched(&mut graph, &changes)
+            .map_err(|_| SnapshotError::Invalid)?;
+        let names = graph
+            .get_all(ROOT, "name")
+            .map_err(|_| SnapshotError::Invalid)?
+            .into_iter()
+            .filter_map(|(v, _)| v.as_str().map(str::to_owned))
+            .collect();
+        Ok((metadata, names))
+    }
+}
+
+fn decode_parts(
+    bytes: &[u8],
+    limits: SnapshotLimits,
+) -> Result<(SnapshotMetadata, Vec<Change>), SnapshotError> {
+    check_limits(bytes.len(), 0, limits)?;
+    if bytes.len() < HEADER + DIGEST || &bytes[..8] != MAGIC {
+        return Err(SnapshotError::Invalid);
+    }
+    if bytes[8..12] != VERSION.to_le_bytes() {
+        return Err(SnapshotError::UnsupportedVersion);
+    }
+    let (body, digest) = bytes.split_at(bytes.len() - DIGEST);
+    if Sha256::digest(body).as_slice() != digest {
+        return Err(SnapshotError::Invalid);
+    }
+    let mut input = &body[12..];
+    let metadata_len = length(&mut input)?;
+    let count = length(&mut input)?;
+    check_limits(bytes.len(), count, limits)?;
+    let metadata: SnapshotMetadata = serde_json::from_slice(take(&mut input, metadata_len)?)
+        .map_err(|_| SnapshotError::Invalid)?;
+    metadata_bytes(&metadata)?;
+    if count > input.len() / 9 {
+        return Err(SnapshotError::Invalid);
+    }
+    let mut changes = Vec::with_capacity(count);
+    for _ in 0..count {
+        let len = length(&mut input)?;
+        let change = parse_change(take(&mut input, len)?)?;
+        if changes
+            .last()
+            .is_some_and(|previous: &Change| previous.hash() >= change.hash())
+        {
+            return Err(SnapshotError::Invalid);
+        }
+        changes.push(change);
+    }
+    if !input.is_empty() {
+        return Err(SnapshotError::Invalid);
+    }
+    Ok((metadata, changes))
 }
 
 pub(crate) struct HexReader<'a> {
@@ -638,6 +663,10 @@ fn scan_stream<R: Read + Seek>(
             return Err(SnapshotError::Invalid);
         }
     }
+    let mut trailing = [0u8; 1];
+    if matches!(buffered.read(&mut trailing), Ok(n) if n > 0) {
+        return Err(SnapshotError::Invalid);
+    }
     Ok(metadata)
 }
 
@@ -684,6 +713,15 @@ pub(crate) fn parse_change(bytes: &[u8]) -> Result<Change, SnapshotError> {
 fn validate_graph(changes: &[Change]) -> Result<(), SnapshotError> {
     let mut graph = Automerge::new();
     crate::document::apply_changes_batched(&mut graph, changes).map_err(|_| SnapshotError::Invalid)
+}
+
+pub(crate) fn verify_archive_stream<R: Read + Seek>(
+    reader: &mut R,
+    total_len: u64,
+    expected_sha256: &[u8; 32],
+    limits: SnapshotLimits,
+) -> Result<SnapshotMetadata, SnapshotError> {
+    scan_stream(reader, total_len, Some(expected_sha256), limits)
 }
 
 pub(crate) fn verify_stream<R: Read + Seek>(

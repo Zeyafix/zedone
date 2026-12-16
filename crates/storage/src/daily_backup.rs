@@ -479,6 +479,7 @@ impl Storage {
                     .await
                 }
                 Plan::CheckAndCapture(plan) => {
+                    let _backup_guard = self.backup_transfer_lock.lock().await;
                     let CapturePlan {
                         db_path,
                         mut global,
@@ -662,6 +663,7 @@ impl Storage {
         Ok(failed)
     }
     pub async fn cleanup_daily_backups(&self) -> StorageResult<()> {
+        let _backup_guard = self.backup_transfer_lock.lock().await;
         self.background_transact(|ctx| files::cleanup(ctx.connection()))
             .await
     }

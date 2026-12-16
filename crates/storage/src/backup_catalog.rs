@@ -2,18 +2,21 @@ use crate::{
     Storage, StorageError, StorageResult, WriteContext, backup_io as io,
     snapshot::{SnapshotLimits, SpaceSnapshot},
 };
-use automerge::{Automerge, ROOT, ReadDoc};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::{Instant, SystemTime},
+};
 use zedone_core::{
     access::{Credential, RequiredAccess, with_authorized},
     backup_catalog::*,
-    command::CommandResult,
+    command::{Command, CommandResult},
     error::{CommandError, ErrorCode},
-    replay::{StateVersion, require_current},
+    replay::{self, Execution, StateVersion, require_current},
     snapshots::{MAX_ARCHIVE_BYTES, MAX_ARCHIVE_CHANGES, SpaceArchive},
+    wire::CommandRequest,
 };
 
 mod migration;
@@ -36,7 +39,7 @@ struct Capability {
     writable: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileRecord {
     name: String,
@@ -44,14 +47,14 @@ struct FileRecord {
     digest: [u8; 32],
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CopyRecord {
     id: String,
     files: Vec<FileRecord>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Transfer {
     source: String,
@@ -59,7 +62,7 @@ struct Transfer {
     copies: Vec<CopyRecord>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Deletion {
     root: String,
@@ -366,21 +369,79 @@ fn file_records(path: &Path) -> StorageResult<Vec<FileRecord>> {
     entries
         .into_iter()
         .map(|e| {
-            let bytes = io::read(
-                &path.join(&e.name),
-                if e.name == "space.bin" {
-                    MAX_ARCHIVE_BYTES
-                } else {
-                    4096
-                },
-            )?;
+            let limit = if e.name == "space.bin" {
+                MAX_ARCHIVE_BYTES
+            } else {
+                4096
+            };
+            let (size, digest) = io::measure(&path.join(&e.name), limit)?;
             Ok(FileRecord {
                 name: e.name,
-                size: bytes.len(),
-                digest: Sha256::digest(bytes).into(),
+                size,
+                digest,
             })
         })
         .collect()
+}
+fn validate_daily_commit(
+    commit_bytes: &[u8],
+    id: &str,
+    space: &str,
+    created_at_unix_ms: u64,
+    space_size: usize,
+    space_digest: &[u8; 32],
+) -> StorageResult<()> {
+    let marker: serde_json::Value =
+        serde_json::from_slice(commit_bytes).map_err(|_| StorageError::InvalidDatabase)?;
+    if marker["id"] != id
+        || marker["space"] != space
+        || marker["created_at_unix_ms"] != created_at_unix_ms
+        || marker["bytes"] != space_size
+        || marker["digest"] != serde_json::json!(space_digest)
+    {
+        return Err(StorageError::InvalidDatabase);
+    }
+    Ok(())
+}
+fn validate_copy_for_transfer(root: &Path, id: &str) -> StorageResult<CopyRecord> {
+    if !recognized(id) || migration::name(id) || id == migration::INDEX {
+        return Err(rejected(ErrorCode::InvalidRequest));
+    }
+    let path = root.join(id);
+    let files = file_records(&path)?;
+    let space_file = files
+        .iter()
+        .find(|f| f.name == "space.bin")
+        .ok_or(StorageError::InvalidDatabase)?;
+    let mut reader = io::open_reader(&path.join("space.bin"), space_file.size)?;
+    let metadata = crate::snapshot::verify_archive_stream(
+        &mut reader,
+        space_file.size as u64,
+        &space_file.digest,
+        LIMITS,
+    )
+    .map_err(|_| StorageError::InvalidDatabase)?;
+    if metadata.created_at_unix_ms > zedone_core::access_commands::MAX_EXPIRY_UNIX_MS as u64 {
+        return Err(StorageError::InvalidDatabase);
+    }
+    if id.starts_with("zedone-daily-") {
+        if !files.iter().any(|f| f.name == "commit.json") {
+            return Err(StorageError::InvalidDatabase);
+        }
+        let commit_bytes = io::read(&path.join("commit.json"), 4096)?;
+        validate_daily_commit(
+            &commit_bytes,
+            id,
+            &metadata.space,
+            metadata.created_at_unix_ms,
+            space_file.size,
+            &space_file.digest,
+        )?;
+    }
+    Ok(CopyRecord {
+        id: id.into(),
+        files,
+    })
 }
 fn inspect_copy(root: &Path, id: &str) -> StorageResult<(CatalogCopy, CopyRecord)> {
     if let Some((group, file)) = id.split_once('@') {
@@ -400,39 +461,63 @@ fn inspect_copy(root: &Path, id: &str) -> StorageResult<(CatalogCopy, CopyRecord
         return Err(rejected(ErrorCode::InvalidRequest));
     }
     let path = root.join(id);
-    let files = file_records(&path)?;
-    let bytes = io::read(&path.join("space.bin"), MAX_ARCHIVE_BYTES)?;
-    let snapshot =
-        SpaceSnapshot::decode(&bytes, LIMITS).map_err(|_| StorageError::InvalidDatabase)?;
-    if snapshot.metadata().created_at_unix_ms
-        > zedone_core::access_commands::MAX_EXPIRY_UNIX_MS as u64
+    let mut entries = io::list(&path)?;
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    if entries.is_empty()
+        || entries.len() > 2
+        || entries
+            .iter()
+            .any(|e| e.directory || !matches!(e.name.as_str(), "space.bin" | "commit.json"))
     {
         return Err(StorageError::InvalidDatabase);
     }
-    if id.starts_with("zedone-daily-") {
-        let marker: serde_json::Value =
-            serde_json::from_slice(&io::read(&path.join("commit.json"), 4096)?)
-                .map_err(|_| StorageError::InvalidDatabase)?;
-        if marker["id"] != id
-            || marker["space"] != snapshot.metadata().space
-            || marker["created_at_unix_ms"] != snapshot.metadata().created_at_unix_ms
-            || marker["bytes"] != bytes.len()
-            || marker["digest"] != serde_json::json!(<[u8; 32]>::from(Sha256::digest(&bytes)))
-        {
-            return Err(StorageError::InvalidDatabase);
-        }
+    let has_commit = entries.iter().any(|e| e.name == "commit.json");
+    if !entries.iter().any(|e| e.name == "space.bin")
+        || (id.starts_with("zedone-daily-") && !has_commit)
+    {
+        return Err(StorageError::InvalidDatabase);
     }
-    let mut graph = Automerge::new();
-    graph.apply_changes(snapshot.changes().iter().cloned())?;
-    let names = graph
-        .get_all(ROOT, "name")?
-        .into_iter()
-        .filter_map(|(v, _)| v.as_str().map(str::to_owned))
-        .collect();
+    let commit_bytes = if has_commit {
+        Some(io::read(&path.join("commit.json"), 4096)?)
+    } else {
+        None
+    };
+    let bytes = io::read(&path.join("space.bin"), MAX_ARCHIVE_BYTES)?;
+    let space_digest: [u8; 32] = Sha256::digest(&bytes).into();
+    let (metadata, names) = SpaceSnapshot::decode_with_names(&bytes, LIMITS)
+        .map_err(|_| StorageError::InvalidDatabase)?;
+    if metadata.created_at_unix_ms > zedone_core::access_commands::MAX_EXPIRY_UNIX_MS as u64 {
+        return Err(StorageError::InvalidDatabase);
+    }
+    if let Some(commit) = commit_bytes.as_deref()
+        && id.starts_with("zedone-daily-")
+    {
+        validate_daily_commit(
+            commit,
+            id,
+            &metadata.space,
+            metadata.created_at_unix_ms,
+            bytes.len(),
+            &space_digest,
+        )?;
+    }
+    let mut files = Vec::with_capacity(entries.len());
+    if let Some(commit) = commit_bytes {
+        files.push(FileRecord {
+            name: "commit.json".into(),
+            size: commit.len(),
+            digest: Sha256::digest(&commit).into(),
+        });
+    }
+    files.push(FileRecord {
+        name: "space.bin".into(),
+        size: bytes.len(),
+        digest: space_digest,
+    });
     Ok((
         CatalogCopy {
             id: id.into(),
-            space: snapshot.metadata().space.clone(),
+            space: metadata.space,
             names,
             kind: if id.starts_with("zedone-daily-") {
                 "daily"
@@ -440,8 +525,8 @@ fn inspect_copy(root: &Path, id: &str) -> StorageResult<(CatalogCopy, CopyRecord
                 "recovery"
             }
             .into(),
-            created_at_unix_ms: snapshot.metadata().created_at_unix_ms,
-            digest: StateVersion(Sha256::digest(&bytes).into()),
+            created_at_unix_ms: metadata.created_at_unix_ms,
+            digest: StateVersion(space_digest),
         },
         CopyRecord {
             id: id.into(),
@@ -514,9 +599,7 @@ fn check_record(root: &Path, record: &CopyRecord) -> StorageResult<()> {
     valid_root(root)?;
     valid_record(record)?;
     let actual = file_records(&root.join(&record.id))?;
-    if serde_json::to_vec(&actual).map_err(|_| unavailable())?
-        != serde_json::to_vec(&record.files).map_err(|_| unavailable())?
-    {
+    if actual != record.files {
         return Err(StorageError::InvalidDatabase);
     }
     Ok(())
@@ -558,22 +641,147 @@ fn remove_record(root: &Path, record: &CopyRecord) -> StorageResult<()> {
     }
     io::remove_dir(&dir)
 }
-fn cleanup(c: &Connection) -> StorageResult<()> {
-    let mut loc = location(c)?;
-    if let Some(pending) = &loc.pending {
+fn cleanup_files(pending: Option<&Transfer>, deletions: &[Deletion]) -> StorageResult<()> {
+    if let Some(pending) = pending {
         for record in &pending.copies {
             check_record(Path::new(&pending.target), record)?;
         }
         for record in &pending.copies {
             remove_record(Path::new(&pending.source), record)?;
         }
-        loc.pending = None;
     }
-    for deletion in &loc.deletions {
+    for deletion in deletions {
         remove_record(Path::new(&deletion.root), &deletion.copy)?;
     }
+    Ok(())
+}
+
+fn cleanup(c: &Connection) -> StorageResult<()> {
+    let mut loc = location(c)?;
+    cleanup_files(loc.pending.as_ref(), &loc.deletions)?;
+    loc.pending = None;
     loc.deletions.clear();
     save(c, KEY, &loc)
+}
+
+fn collect_transfer_record(source: &Path, entry: &io::Entry) -> StorageResult<CopyRecord> {
+    if migration::name(&entry.name) {
+        if !entry.directory {
+            return Err(StorageError::InvalidDatabase);
+        }
+        migration::validate_for_transfer(source, &entry.name)
+    } else if entry.name == migration::INDEX {
+        Ok(CopyRecord {
+            id: entry.name.clone(),
+            files: migration::records(&source.join(&entry.name))?,
+        })
+    } else {
+        if !entry.directory {
+            return Err(StorageError::InvalidDatabase);
+        }
+        validate_copy_for_transfer(source, &entry.name)
+    }
+}
+
+fn sorted_source_entries(source: &Path) -> StorageResult<Vec<io::Entry>> {
+    let mut entries = io::list(source)?;
+    entries.sort_by(|a, b| {
+        (a.name == migration::INDEX)
+            .cmp(&(b.name == migration::INDEX))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(entries)
+}
+
+fn prepare_transfer_records(source: &Path, target: &Path) -> StorageResult<Vec<CopyRecord>> {
+    io::directory(source)?;
+    io::directory(target)?;
+    let mut copies = Vec::new();
+    for entry in sorted_source_entries(source)? {
+        if !recognized(&entry.name) {
+            continue;
+        }
+        let record = collect_transfer_record(source, &entry)?;
+        migration::transfer_record(source, target, &record)?;
+        copies.push(record);
+    }
+    io::sync(target)?;
+    Ok(copies)
+}
+
+fn source_matches_prepared(source: &Path, copies: &[CopyRecord]) -> StorageResult<bool> {
+    let current: Vec<String> = sorted_source_entries(source)?
+        .into_iter()
+        .filter(|entry| recognized(&entry.name))
+        .map(|entry| entry.name)
+        .collect();
+    if current.len() != copies.len() {
+        return Ok(false);
+    }
+    for (name, record) in current.iter().zip(copies.iter()) {
+        if name != &record.id {
+            return Ok(false);
+        }
+        if name == migration::INDEX {
+            let actual = migration::measure(&source.join(name))?;
+            if record.files.len() != 1 || record.files[0] != actual {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn preflight_subject(
+    connection: &Connection,
+    clock_anchor: &std::sync::Mutex<Option<(Instant, i64)>>,
+    credential: &[u8; 32],
+    command_id: [u8; 16],
+) -> Option<String> {
+    let (subject, expires_ms) = connection
+        .query_row(
+            "SELECT p.subject, p.expires_ms FROM access_keys k JOIN access_principals p ON p.subject = k.subject
+             WHERE k.verifier = ?1 AND k.active = 1 AND p.revoked = 0",
+            [crate::access::verifier(credential).as_slice()],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?)),
+        )
+        .optional()
+        .ok()??;
+    let (calendar_ms, effective_ms) = connection
+        .query_row(
+            "SELECT calendar_ms, effective_ms FROM access_clock WHERE singleton = 1",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+        )
+        .ok()?;
+    let wall_ms = crate::clock::millis(SystemTime::now()).ok()?;
+    if wall_ms < calendar_ms {
+        return None;
+    }
+    let projected = match clock_anchor.lock().ok().and_then(|g| *g) {
+        Some((start, anchor)) => Instant::now()
+            .checked_duration_since(start)
+            .and_then(|d| i64::try_from(d.as_millis()).ok())
+            .and_then(|e| anchor.checked_add(e))
+            .unwrap_or(i64::MAX),
+        None => wall_ms,
+    };
+    let now_ms = wall_ms.max(projected).max(effective_ms);
+    if expires_ms.is_some_and(|exp| now_ms >= exp) {
+        return None;
+    }
+    let key = replay::canonical_json(&("zedone.command.v1", subject.as_str(), command_id)).ok()?;
+    let recorded = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM command_results WHERE key = ?1)",
+            [key.as_slice()],
+            |r| r.get::<_, bool>(0),
+        )
+        .ok()?;
+    if recorded {
+        return None;
+    }
+    Some(subject)
 }
 
 impl Storage {
@@ -699,9 +907,332 @@ impl Storage {
         })
         .await
     }
-    pub async fn cleanup_backup_location(&self) -> StorageResult<()> {
-        self.background_transact(|ctx| cleanup(ctx.connection()))
+    pub async fn execute_backup_location_change(
+        &self,
+        credential: [u8; 32],
+        request: CommandRequest<ChangeBackupLocation>,
+    ) -> StorageResult<Execution<BackupLocation>> {
+        if request.operation != ChangeBackupLocation::NAME || request.id == [0; 16] {
+            return Err(rejected(ErrorCode::InvalidRequest));
+        }
+        let _guard = self.backup_transfer_lock.lock().await;
+        for _ in 0..3 {
+            let folder_id = request.parameters.folder.clone();
+            let expected = request.parameters.expected;
+            let command_id = request.id;
+            let clock_anchor = self.clock_anchor.clone();
+            let preflight = self
+                .read(move |ctx| {
+                    let c = ctx.connection();
+                    let Some(subject) =
+                        preflight_subject(c, &clock_anchor, &credential, command_id)
+                    else {
+                        return Ok(None);
+                    };
+                    let Ok(cap) = capability(c, &subject, &folder_id, true) else {
+                        return Ok(None);
+                    };
+                    let Ok(source) = folder(c) else {
+                        return Ok(None);
+                    };
+                    let target = PathBuf::from(&cap.root);
+                    let Ok(loc) = location(c) else {
+                        return Ok(None);
+                    };
+                    if version(&loc)? != expected
+                        || !capabilities(c, &subject)?
+                            .iter()
+                            .any(|c| c.writable && Path::new(&c.root) == source)
+                        || loc.pending.is_some()
+                        || !loc.deletions.is_empty()
+                        || source == target
+                        || target.starts_with(&source)
+                        || source.starts_with(&target)
+                    {
+                        return Ok(None);
+                    }
+                    Ok(Some((source, target)))
+                })
+                .await?;
+            let Some((source, target)) = preflight else {
+                return self
+                    .timed_transact(move |ctx, clock| {
+                        Ok(zedone_core::backup_catalog::change(
+                            ctx,
+                            &Credential(&credential),
+                            clock,
+                            &request,
+                        )?)
+                    })
+                    .await;
+            };
+            let source_work = source.clone();
+            let target_work = target.clone();
+            let copies = tokio::task::spawn_blocking(move || {
+                prepare_transfer_records(&source_work, &target_work)
+            })
             .await
+            .map_err(|_| unavailable())??;
+            let req = CommandRequest {
+                id: request.id,
+                operation: request.operation.clone(),
+                parameters: request.parameters.clone(),
+            };
+            let attempt = self
+                .timed_transact(move |ctx, clock| {
+                    enum Attempt {
+                        Done(Execution<BackupLocation>),
+                        Retry,
+                    }
+                    let out = with_authorized(
+                        ctx,
+                        &Credential(&credential),
+                        &[RequiredAccess::ActiveGrant],
+                        clock,
+                        |ctx, subject| {
+                            ctx.authorize_folder(subject, &req.parameters.folder, true)?;
+                            let replay_key =
+                                replay::canonical_json(&("zedone.command.v1", subject, req.id))
+                                    .map_err(|_| CommandError {
+                                        code: ErrorCode::Unavailable,
+                                    })?;
+                            let recorded = ctx.read().recorded(&replay_key).map(|r| r.is_some());
+                            let has_replay = ctx.checked(recorded)?;
+                            if has_replay {
+                                let execution = replay::execute_as(
+                                    ctx,
+                                    &Credential(&credential),
+                                    clock,
+                                    &[RequiredAccess::ActiveGrant],
+                                    req.id,
+                                    &req.parameters,
+                                    |ctx, subject| ctx.backup_change(subject, &req.parameters),
+                                )?;
+                                return Ok(Attempt::Done(execution));
+                            }
+                            let verified = (|| -> StorageResult<bool> {
+                                let cap = capability(
+                                    ctx.connection(),
+                                    subject,
+                                    &req.parameters.folder,
+                                    true,
+                                )?;
+                                let current_source = folder(ctx.connection())?;
+                                let current_target = PathBuf::from(&cap.root);
+                                let loc = location(ctx.connection())?;
+                                require_current(req.parameters.expected, version(&loc)?)?;
+                                if !capabilities(ctx.connection(), subject)?
+                                    .iter()
+                                    .any(|c| c.writable && Path::new(&c.root) == current_source)
+                                {
+                                    return Err(rejected(ErrorCode::AccessDenied));
+                                }
+                                if loc.pending.is_some() || !loc.deletions.is_empty() {
+                                    return Err(unavailable());
+                                }
+                                if current_source != source || current_target != target {
+                                    return Ok(false);
+                                }
+                                source_matches_prepared(&source, &copies)
+                            })();
+                            if !ctx.checked(verified)? {
+                                return Ok(Attempt::Retry);
+                            }
+                            let mut prepared = Some(copies);
+                            let execution = replay::execute_as(
+                                ctx,
+                                &Credential(&credential),
+                                clock,
+                                &[RequiredAccess::ActiveGrant],
+                                req.id,
+                                &req.parameters,
+                                |ctx, subject| {
+                                    let result = (|| {
+                                        let cap = capability(
+                                            ctx.connection(),
+                                            subject,
+                                            &req.parameters.folder,
+                                            true,
+                                        )?;
+                                        let current_source = folder(ctx.connection())?;
+                                        let current_target = PathBuf::from(&cap.root);
+                                        let mut loc = location(ctx.connection())?;
+                                        require_current(req.parameters.expected, version(&loc)?)?;
+                                        let records = prepared.take().ok_or_else(unavailable)?;
+                                        loc.current = if current_target
+                                            == default_folder(ctx.connection())?
+                                        {
+                                            None
+                                        } else {
+                                            Some(cap.root.clone())
+                                        };
+                                        loc.generation = loc
+                                            .generation
+                                            .checked_add(1)
+                                            .ok_or_else(unavailable)?;
+                                        loc.pending = Some(Transfer {
+                                            source: root_text(&current_source)?,
+                                            target: cap.root,
+                                            copies: records,
+                                        });
+                                        save(ctx.connection(), KEY, &loc)?;
+                                        location_view(ctx.connection(), subject)
+                                    })();
+                                    Ok(ctx.checked(result)?)
+                                },
+                            )?;
+                            Ok(Attempt::Done(execution))
+                        },
+                    );
+                    match out {
+                        Ok(Attempt::Done(execution)) => Ok(Some(execution)),
+                        Ok(Attempt::Retry) => Ok(None),
+                        Err(error) => Err(error.into()),
+                    }
+                })
+                .await?;
+            if let Some(execution) = attempt {
+                return Ok(execution);
+            }
+        }
+        self.timed_transact(move |ctx, clock| {
+            Ok(zedone_core::backup_catalog::change(
+                ctx,
+                &Credential(&credential),
+                clock,
+                &request,
+            )?)
+        })
+        .await
+    }
+
+    pub async fn execute_backup_location_cleanup(
+        &self,
+        credential: [u8; 32],
+        request: CommandRequest<CleanupBackupLocation>,
+    ) -> StorageResult<Execution<BackupLocation>> {
+        if request.operation != CleanupBackupLocation::NAME || request.id == [0; 16] {
+            return Err(rejected(ErrorCode::InvalidRequest));
+        }
+        let _guard = self.backup_transfer_lock.lock().await;
+        let expected = request.parameters.expected;
+        let command_id = request.id;
+        let clock_anchor = self.clock_anchor.clone();
+        let preflight = self
+            .read(move |ctx| {
+                let c = ctx.connection();
+                let Some(subject) = preflight_subject(c, &clock_anchor, &credential, command_id)
+                else {
+                    return Ok(None);
+                };
+                let Ok(loc) = location(c) else {
+                    return Ok(None);
+                };
+                let Ok(root) = folder(c) else {
+                    return Ok(None);
+                };
+                if version(&loc)? != expected
+                    || !capabilities(c, &subject)?
+                        .iter()
+                        .any(|c| c.writable && Path::new(&c.root) == root)
+                    || (loc.pending.is_none() && loc.deletions.is_empty())
+                {
+                    return Ok(None);
+                }
+                Ok(Some((loc.generation, loc.pending, loc.deletions)))
+            })
+            .await?;
+        let Some((generation, pending, deletions)) = preflight else {
+            return self
+                .timed_transact(move |ctx, clock| {
+                    Ok(zedone_core::backup_catalog::cleanup(
+                        ctx,
+                        &Credential(&credential),
+                        clock,
+                        &request,
+                    )?)
+                })
+                .await;
+        };
+        let pending_work = pending.clone();
+        let deletions_work = deletions.clone();
+        tokio::task::spawn_blocking(move || cleanup_files(pending_work.as_ref(), &deletions_work))
+            .await
+            .map_err(|_| unavailable())??;
+        self.timed_transact(move |ctx, clock| {
+            let result = with_authorized(
+                ctx,
+                &Credential(&credential),
+                &[RequiredAccess::ActiveGrant],
+                clock,
+                |ctx, _subject| {
+                    replay::execute_as(
+                        ctx,
+                        &Credential(&credential),
+                        clock,
+                        &[RequiredAccess::ActiveGrant],
+                        request.id,
+                        &request.parameters,
+                        |ctx, subject| {
+                            let result = (|| {
+                                let mut loc = location(ctx.connection())?;
+                                require_current(request.parameters.expected, version(&loc)?)?;
+                                let root = folder(ctx.connection())?;
+                                if !capabilities(ctx.connection(), subject)?
+                                    .iter()
+                                    .any(|cap| cap.writable && Path::new(&cap.root) == root)
+                                {
+                                    return Err(rejected(ErrorCode::AccessDenied));
+                                }
+                                if loc.generation == generation
+                                    && loc.pending == pending
+                                    && loc.deletions == deletions
+                                {
+                                    loc.pending = None;
+                                    loc.deletions.clear();
+                                    save(ctx.connection(), KEY, &loc)?;
+                                } else {
+                                    cleanup(ctx.connection())?;
+                                }
+                                location_view(ctx.connection(), subject)
+                            })();
+                            Ok(ctx.checked(result)?)
+                        },
+                    )
+                },
+            );
+            Ok(result?)
+        })
+        .await
+    }
+
+    pub async fn cleanup_backup_location(&self) -> StorageResult<()> {
+        let _guard = self.backup_transfer_lock.lock().await;
+        let (generation, pending, deletions) = self
+            .background_read(|ctx| {
+                let loc = location(ctx.connection())?;
+                Ok((loc.generation, loc.pending, loc.deletions))
+            })
+            .await?;
+        if pending.is_none() && deletions.is_empty() {
+            return Ok(());
+        }
+        let pending_work = pending.clone();
+        let deletions_work = deletions.clone();
+        tokio::task::spawn_blocking(move || cleanup_files(pending_work.as_ref(), &deletions_work))
+            .await
+            .map_err(|_| unavailable())??;
+        self.background_transact(move |ctx| {
+            let mut loc = location(ctx.connection())?;
+            if loc.generation == generation && loc.pending == pending && loc.deletions == deletions
+            {
+                loc.pending = None;
+                loc.deletions.clear();
+                return save(ctx.connection(), KEY, &loc);
+            }
+            cleanup(ctx.connection())
+        })
+        .await
     }
 }
 
@@ -831,32 +1362,7 @@ impl CatalogStore for WriteContext<'_> {
             if target.starts_with(&source) || source.starts_with(&target) {
                 return Err(rejected(ErrorCode::InvalidRequest));
             }
-            io::directory(&source)?;
-            io::directory(&target)?;
-            let mut copies = Vec::new();
-            let mut entries = io::list(&source)?;
-            entries.sort_by_key(|entry| entry.name == migration::INDEX);
-            for entry in entries {
-                if !recognized(&entry.name) {
-                    continue;
-                }
-                let record = if migration::name(&entry.name) {
-                    migration::copies(&source, &entry.name)?.1
-                } else if entry.name == migration::INDEX {
-                    CopyRecord {
-                        id: entry.name.clone(),
-                        files: migration::records(&source.join(&entry.name))?,
-                    }
-                } else {
-                    if !entry.directory {
-                        return Err(StorageError::InvalidDatabase);
-                    }
-                    inspect_copy(&source, &entry.name)?.1
-                };
-                migration::transfer_record(&source, &target, &record)?;
-                copies.push(record);
-            }
-            io::sync(&target)?;
+            let copies = prepare_transfer_records(&source, &target)?;
             loc.current = if target == default_folder(self.connection())? {
                 None
             } else {

@@ -201,6 +201,7 @@ pub struct Storage {
     registry: schema::Registry,
     clock_anchor: std::sync::Arc<std::sync::Mutex<Option<(std::time::Instant, i64)>>>,
     path: std::sync::Arc<PathBuf>,
+    backup_transfer_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
 }
 
 struct Opening {

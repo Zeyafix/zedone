@@ -765,3 +765,620 @@ async fn corrupt_location_never_falls_back_and_saved_cleanup_cannot_escape_its_r
     assert_eq!(std::fs::read(&outside).unwrap(), b"keep");
     db.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn saf_location_change_streams_without_blocking_foreground_and_roundtrips() {
+    use crate::backup_io::{
+        Entry, STREAM_CHUNK_BYTES, TREE_TEST_LOCK, TreeBackend, TreeReply, TreeRequest,
+        decode_base64, encode_base64, register_tree_backend,
+    };
+    use std::{
+        collections::HashMap,
+        io::{Read, Seek, SeekFrom, Write},
+        sync::{Condvar, Mutex},
+    };
+    use zedone_core::{
+        cards::{CardStore, CreateCard},
+        columns::ColumnStore,
+        spaces::SpaceStore,
+    };
+
+    enum Handle {
+        Reader {
+            file: std::fs::File,
+            pos: u64,
+        },
+        Writer {
+            file: std::fs::File,
+            path: PathBuf,
+            pos: u64,
+        },
+    }
+
+    struct PauseGate {
+        armed: bool,
+        entered: bool,
+        released: bool,
+    }
+
+    struct DirSafTree {
+        root_dir: PathBuf,
+        streams: Mutex<(u64, HashMap<String, Handle>)>,
+        space_bin_syncs: Mutex<usize>,
+        stream_write_calls: Mutex<usize>,
+        legacy_append_calls: Mutex<usize>,
+        measure_calls: Mutex<usize>,
+        gate: (Mutex<PauseGate>, Condvar),
+    }
+
+    impl DirSafTree {
+        fn new(root_dir: PathBuf) -> Self {
+            Self {
+                root_dir,
+                streams: Mutex::new((0, HashMap::new())),
+                space_bin_syncs: Mutex::new(0),
+                stream_write_calls: Mutex::new(0),
+                legacy_append_calls: Mutex::new(0),
+                measure_calls: Mutex::new(0),
+                gate: (
+                    Mutex::new(PauseGate {
+                        armed: false,
+                        entered: false,
+                        released: false,
+                    }),
+                    Condvar::new(),
+                ),
+            }
+        }
+
+        fn arm_pause(&self) {
+            let mut g = self.gate.0.lock().unwrap();
+            g.armed = true;
+            g.entered = false;
+            g.released = false;
+        }
+
+        fn wait_until_paused(&self) {
+            let mut g = self.gate.0.lock().unwrap();
+            while !g.entered {
+                g = self.gate.1.wait(g).unwrap();
+            }
+        }
+
+        fn release_pause(&self) {
+            let mut g = self.gate.0.lock().unwrap();
+            g.released = true;
+            self.gate.1.notify_all();
+        }
+    }
+
+    impl TreeBackend for DirSafTree {
+        fn execute(&self, request: TreeRequest) -> StorageResult<TreeReply> {
+            match request.operation.as_str() {
+                "stream_read" => {
+                    let token = request.stream.unwrap();
+                    let mut guard = self.streams.lock().unwrap();
+                    let Some(Handle::Reader { file, pos }) = guard.1.get_mut(&token) else {
+                        return Err(StorageError::Unavailable);
+                    };
+                    if *pos != request.offset {
+                        file.seek(SeekFrom::Start(request.offset))
+                            .map_err(|_| StorageError::Unavailable)?;
+                        *pos = request.offset;
+                    }
+                    let mut buf = vec![0u8; request.limit];
+                    let mut filled = 0usize;
+                    while filled < buf.len() {
+                        let n = file
+                            .read(&mut buf[filled..])
+                            .map_err(|_| StorageError::Unavailable)?;
+                        if n == 0 {
+                            break;
+                        }
+                        filled += n;
+                    }
+                    *pos += filled as u64;
+                    Ok(TreeReply {
+                        data: Some(encode_base64(&buf[..filled])),
+                        ..Default::default()
+                    })
+                }
+                "stream_write" => {
+                    assert!(request.bytes.is_none());
+                    let decoded = decode_base64(&request.data.unwrap())?;
+                    assert!(!decoded.is_empty() && decoded.len() <= STREAM_CHUNK_BYTES);
+                    {
+                        let mut g = self.gate.0.lock().unwrap();
+                        if g.armed && !g.entered {
+                            g.entered = true;
+                            self.gate.1.notify_all();
+                            while !g.released {
+                                g = self.gate.1.wait(g).unwrap();
+                            }
+                        }
+                    }
+                    let token = request.stream.unwrap();
+                    let mut guard = self.streams.lock().unwrap();
+                    let Some(Handle::Writer { file, pos, .. }) = guard.1.get_mut(&token) else {
+                        return Err(StorageError::Unavailable);
+                    };
+                    assert_eq!(*pos, request.offset);
+                    file.write_all(&decoded)
+                        .map_err(|_| StorageError::Unavailable)?;
+                    *pos += decoded.len() as u64;
+                    *self.stream_write_calls.lock().unwrap() += 1;
+                    Ok(TreeReply::default())
+                }
+                "close_stream" => {
+                    let token = request.stream.unwrap();
+                    let sync = request.limit == 1;
+                    let removed = self.streams.lock().unwrap().1.remove(&token);
+                    if sync {
+                        let Some(Handle::Writer { file, path, .. }) = removed else {
+                            return Err(StorageError::Unavailable);
+                        };
+                        file.sync_all().map_err(|_| StorageError::Unavailable)?;
+                        if path.file_name().is_some_and(|n| n == "space.bin") {
+                            *self.space_bin_syncs.lock().unwrap() += 1;
+                        }
+                    }
+                    Ok(TreeReply::default())
+                }
+                other => {
+                    assert_eq!(request.root, "beef01");
+                    let path = request
+                        .path
+                        .iter()
+                        .fold(self.root_dir.clone(), |p, part| p.join(part));
+                    let mut reply = TreeReply::default();
+                    match other {
+                        "exists" => reply.exists = path.exists(),
+                        "directory" | "sync" => {
+                            if !path.is_dir() {
+                                return Err(StorageError::InvalidDatabase);
+                            }
+                        }
+                        "label" => reply.bytes = b"SAF Test Folder".to_vec(),
+                        "list" => {
+                            reply.entries = std::fs::read_dir(&path)
+                                .map_err(|_| StorageError::Unavailable)?
+                                .map(|entry| {
+                                    let entry = entry.unwrap();
+                                    Entry {
+                                        name: entry.file_name().to_str().unwrap().into(),
+                                        directory: entry.file_type().unwrap().is_dir(),
+                                    }
+                                })
+                                .collect();
+                        }
+                        "mkdir" => {
+                            std::fs::create_dir(&path).map_err(|_| StorageError::Unavailable)?
+                        }
+                        "measure" => {
+                            *self.measure_calls.lock().unwrap() += 1;
+                            let bytes =
+                                std::fs::read(&path).map_err(|_| StorageError::Unavailable)?;
+                            if bytes.len() as u64 > request.offset {
+                                return Err(StorageError::InvalidDatabase);
+                            }
+                            let mut out = Vec::with_capacity(40);
+                            out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+                            out.extend_from_slice(&Sha256::digest(&bytes));
+                            reply.bytes = out;
+                        }
+                        "open_read" => {
+                            let file = std::fs::File::open(&path)
+                                .map_err(|_| StorageError::Unavailable)?;
+                            let len = file
+                                .metadata()
+                                .map_err(|_| StorageError::Unavailable)?
+                                .len();
+                            let mut guard = self.streams.lock().unwrap();
+                            guard.0 += 1;
+                            let token = format!("{:032x}", guard.0);
+                            guard
+                                .1
+                                .insert(token.clone(), Handle::Reader { file, pos: 0 });
+                            reply.bytes = len.to_le_bytes().to_vec();
+                            reply.stream = Some(token);
+                        }
+                        "open_write" => {
+                            let file = match request.limit {
+                                1 => std::fs::OpenOptions::new()
+                                    .write(true)
+                                    .create_new(true)
+                                    .open(&path),
+                                2 => std::fs::OpenOptions::new()
+                                    .write(true)
+                                    .create(true)
+                                    .truncate(true)
+                                    .open(&path),
+                                3 => std::fs::OpenOptions::new().append(true).open(&path),
+                                _ => return Err(StorageError::InvalidDatabase),
+                            }
+                            .map_err(|_| StorageError::Unavailable)?;
+                            let size = file
+                                .metadata()
+                                .map_err(|_| StorageError::Unavailable)?
+                                .len();
+                            if size != request.offset {
+                                return Err(StorageError::InvalidDatabase);
+                            }
+                            let mut guard = self.streams.lock().unwrap();
+                            guard.0 += 1;
+                            let token = format!("{:032x}", guard.0);
+                            guard.1.insert(
+                                token.clone(),
+                                Handle::Writer {
+                                    file,
+                                    path,
+                                    pos: size,
+                                },
+                            );
+                            reply.stream = Some(token);
+                        }
+                        "create" | "write" => {
+                            let mut f = std::fs::OpenOptions::new()
+                                .write(true)
+                                .create_new(other == "create")
+                                .create(other == "write")
+                                .truncate(other == "write")
+                                .open(&path)
+                                .map_err(|_| StorageError::Unavailable)?;
+                            f.write_all(&request.bytes.unwrap())
+                                .map_err(|_| StorageError::Unavailable)?;
+                            f.sync_all().map_err(|_| StorageError::Unavailable)?;
+                        }
+                        "append" => {
+                            *self.legacy_append_calls.lock().unwrap() += 1;
+                            let mut f = std::fs::OpenOptions::new()
+                                .append(true)
+                                .open(&path)
+                                .map_err(|_| StorageError::Unavailable)?;
+                            f.write_all(&request.bytes.unwrap())
+                                .map_err(|_| StorageError::Unavailable)?;
+                        }
+                        "read" => {
+                            let bytes =
+                                std::fs::read(&path).map_err(|_| StorageError::Unavailable)?;
+                            if bytes.len() > request.limit {
+                                return Err(StorageError::InvalidDatabase);
+                            }
+                            reply.bytes = bytes;
+                        }
+                        "remove_file" => {
+                            std::fs::remove_file(&path).map_err(|_| StorageError::Unavailable)?;
+                        }
+                        "remove_dir" => {
+                            std::fs::remove_dir(&path).map_err(|_| StorageError::Unavailable)?;
+                        }
+                        _ => panic!("Unexpected SAF op: {other}"),
+                    }
+                    Ok(reply)
+                }
+            }
+        }
+    }
+
+    let _tree_lock = TREE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let saf_dir = dir.path().join("saf-backing");
+    std::fs::create_dir(&saf_dir).unwrap();
+    let tree = Arc::new(DirSafTree::new(saf_dir.clone()));
+    register_tree_backend(tree.clone()).unwrap();
+
+    let db = Storage::open(dir.path().join("large.db")).await.unwrap();
+    let admin = Arc::new(PendingAccess::generate().unwrap());
+    let a = admin.clone();
+    let col = "00000000000000000000000000000002";
+    db.transact(move |ctx| {
+        ctx.bootstrap_access(&a)?;
+        ctx.create_space(SPACE, "Большое SAF пространство", a.subject())?;
+        ctx.create_column(SPACE, col, "Колонка")?;
+        let body: String = (0..18000)
+            .map(|i| char::from(b'a' + (i % 26) as u8))
+            .collect();
+        for idx in 0..45u32 {
+            let card_id = format!("{:032x}", idx + 100);
+            let cmd_id = format!("{:032x}", idx + 1000);
+            let unique = format!("card-{idx}-{body}");
+            ctx.create_card(
+                &CreateCard {
+                    space: SPACE.into(),
+                    card: card_id,
+                    column: col.into(),
+                    title: format!("Карточка {idx}"),
+                    description: unique,
+                },
+                a.subject(),
+                &cmd_id,
+            )?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    db.daily_tick(true).await.unwrap();
+    let source = dir.path().join("large.db.backups");
+    let copy_entry = std::fs::read_dir(&source).unwrap().next().unwrap().unwrap();
+    let orig_bytes = std::fs::read(copy_entry.path().join("space.bin")).unwrap();
+    assert!(
+        orig_bytes.len() > STREAM_CHUNK_BYTES,
+        "expected archive > 512 KiB, got {}",
+        orig_bytes.len()
+    );
+
+    let saf_cap = grant(&db, &admin, Some("saf-beef01".into()), true).await;
+    let subject = admin.subject().to_owned();
+    let before = db
+        .read(move |ctx| location_view(ctx.connection(), &subject))
+        .await
+        .unwrap();
+
+    tree.arm_pause();
+    let db_change = db.clone();
+    let cred: [u8; 32] = admin.credential().0.try_into().unwrap();
+    let change_id = [11u8; 16];
+    let change_cap = saf_cap.id.clone();
+    let change_task = tokio::spawn(async move {
+        db_change
+            .execute_backup_location_change(
+                cred,
+                CommandRequest {
+                    id: change_id,
+                    operation: ChangeBackupLocation::NAME.into(),
+                    parameters: ChangeBackupLocation {
+                        folder: change_cap,
+                        expected: before.version,
+                    },
+                },
+            )
+            .await
+    });
+
+    let tree_wait = tree.clone();
+    tokio::task::spawn_blocking(move || tree_wait.wait_until_paused())
+        .await
+        .unwrap();
+
+    let fg_subject = admin.subject().to_owned();
+    let fg_started = Instant::now();
+    let fg_result = db
+        .transact(move |ctx| {
+            ctx.create_card(
+                &CreateCard {
+                    space: SPACE.into(),
+                    card: "0000000000000000000000000000ffff".into(),
+                    column: col.into(),
+                    title: "Пока перенос идёт".into(),
+                    description: "Не заблокировано".into(),
+                },
+                &fg_subject,
+                "0000000000000000000000000000fffe",
+            )?;
+            let snapshot = ctx.space_snapshot(SPACE)?;
+            Ok(snapshot.names)
+        })
+        .await
+        .unwrap();
+    assert!(fg_started.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(fg_result, ["Большое SAF пространство"]);
+
+    tree.release_pause();
+    let moved = change_task.await.unwrap().unwrap();
+    assert!(!moved.replayed);
+    assert!(!moved.result.is_default);
+    assert!(moved.result.cleanup_pending);
+    assert_eq!(*tree.legacy_append_calls.lock().unwrap(), 0);
+    assert!(*tree.stream_write_calls.lock().unwrap() >= 2);
+    assert_eq!(*tree.space_bin_syncs.lock().unwrap(), 1);
+    assert!(*tree.measure_calls.lock().unwrap() >= 1);
+    assert!(tree.streams.lock().unwrap().1.is_empty());
+
+    let cleanup_exec = db
+        .execute_backup_location_cleanup(
+            cred,
+            CommandRequest {
+                id: [12u8; 16],
+                operation: CleanupBackupLocation::NAME.into(),
+                parameters: CleanupBackupLocation {
+                    expected: moved.result.version,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!cleanup_exec.result.cleanup_pending);
+    assert_eq!(std::fs::read_dir(&source).unwrap().count(), 0);
+    assert_eq!(
+        std::fs::read(saf_dir.join(copy_entry.file_name()).join("space.bin")).unwrap(),
+        orig_bytes
+    );
+
+    let subject_cat = admin.subject().to_owned();
+    let saf_cap_id = saf_cap.id.clone();
+    let orig_len = orig_bytes.len();
+    db.transact(move |ctx| {
+        let cat = ctx.backup_catalog(
+            &subject_cat,
+            &CatalogFolder {
+                folder: saf_cap_id.clone(),
+            },
+        )?;
+        assert_eq!(cat.copies.len(), 1);
+        assert_eq!(cat.copies[0].names, ["Большое SAF пространство"]);
+        let archive = ctx.backup_read(
+            &subject_cat,
+            &CatalogRead {
+                folder: saf_cap_id,
+                copy: cat.copies[0].id.clone(),
+                expected: cat.copies[0].digest,
+            },
+        )?;
+        assert_eq!(archive.archive.len(), orig_len * 2);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert!(tree.streams.lock().unwrap().1.is_empty());
+
+    let default_cap = grant(&db, &admin, None, true).await;
+    let back_req = CommandRequest {
+        id: [13u8; 16],
+        operation: ChangeBackupLocation::NAME.into(),
+        parameters: ChangeBackupLocation {
+            folder: default_cap.id.clone(),
+            expected: cleanup_exec.result.version,
+        },
+    };
+    let back = db
+        .execute_backup_location_change(cred, back_req)
+        .await
+        .unwrap();
+    assert!(back.result.is_default);
+    assert!(back.result.cleanup_pending);
+    let replayed = db
+        .execute_backup_location_change(
+            cred,
+            CommandRequest {
+                id: [13u8; 16],
+                operation: ChangeBackupLocation::NAME.into(),
+                parameters: ChangeBackupLocation {
+                    folder: default_cap.id,
+                    expected: cleanup_exec.result.version,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert!(replayed.replayed);
+    assert_eq!(replayed.result.version, back.result.version);
+    db.cleanup_backup_location().await.unwrap();
+    assert_eq!(std::fs::read_dir(&saf_dir).unwrap().count(), 0);
+    assert_eq!(
+        std::fs::read(source.join(copy_entry.file_name()).join("space.bin")).unwrap(),
+        orig_bytes
+    );
+    assert!(tree.streams.lock().unwrap().1.is_empty());
+    db.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn off_worker_backup_location_commands_preserve_auth_stale_and_corrupt_refusals() {
+    let (dir, db, a) = setup().await;
+    let target = dir.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    let ro_cap = grant(&db, &a, Some(target.to_str().unwrap().into()), false).await;
+    let rw_cap = grant(&db, &a, Some(target.to_str().unwrap().into()), true).await;
+    let default_cap = grant(&db, &a, None, true).await;
+    let subject = a.subject().to_owned();
+    let loc = db
+        .read(move |ctx| location_view(ctx.connection(), &subject))
+        .await
+        .unwrap();
+    let cred: [u8; 32] = a.credential().0.try_into().unwrap();
+
+    let bad_cred_err = db
+        .execute_backup_location_change(
+            [0xff; 32],
+            CommandRequest {
+                id: [21u8; 16],
+                operation: ChangeBackupLocation::NAME.into(),
+                parameters: ChangeBackupLocation {
+                    folder: rw_cap.id.clone(),
+                    expected: loc.version,
+                },
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        CommandError::from(bad_cred_err).code,
+        ErrorCode::AccessDenied
+    );
+
+    let ro_err = db
+        .execute_backup_location_change(
+            cred,
+            CommandRequest {
+                id: [22u8; 16],
+                operation: ChangeBackupLocation::NAME.into(),
+                parameters: ChangeBackupLocation {
+                    folder: ro_cap.id,
+                    expected: loc.version,
+                },
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(CommandError::from(ro_err).code, ErrorCode::AccessDenied);
+
+    let stale_err = db
+        .execute_backup_location_change(
+            cred,
+            CommandRequest {
+                id: [23u8; 16],
+                operation: ChangeBackupLocation::NAME.into(),
+                parameters: ChangeBackupLocation {
+                    folder: rw_cap.id.clone(),
+                    expected: StateVersion([9u8; 32]),
+                },
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(CommandError::from(stale_err).code, ErrorCode::StaleState);
+
+    let noop = db
+        .execute_backup_location_change(
+            cred,
+            CommandRequest {
+                id: [24u8; 16],
+                operation: ChangeBackupLocation::NAME.into(),
+                parameters: ChangeBackupLocation {
+                    folder: default_cap.id,
+                    expected: loc.version,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert!(noop.result.is_default);
+    assert!(!noop.result.cleanup_pending);
+
+    let source = dir.path().join("source.db.backups");
+    let name = std::fs::read_dir(&source)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .file_name();
+    std::fs::create_dir(target.join(&name)).unwrap();
+    std::fs::write(target.join(&name).join("space.bin"), b"corrupt").unwrap();
+    assert!(
+        db.execute_backup_location_change(
+            cred,
+            CommandRequest {
+                id: [25u8; 16],
+                operation: ChangeBackupLocation::NAME.into(),
+                parameters: ChangeBackupLocation {
+                    folder: rw_cap.id,
+                    expected: loc.version,
+                },
+            },
+        )
+        .await
+        .is_err()
+    );
+    assert!(source.join(&name).join("space.bin").is_file());
+    db.read(|ctx| {
+        assert!(location(ctx.connection())?.current.is_none());
+        Ok(())
+    })
+    .await
+    .unwrap();
+    db.shutdown().await.unwrap();
+}

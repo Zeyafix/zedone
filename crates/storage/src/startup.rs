@@ -141,6 +141,7 @@ impl Startup {
             registry: self.registry,
             clock_anchor: Default::default(),
             path: std::sync::Arc::new(self.path.clone()),
+            backup_transfer_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
         })
     }
 }

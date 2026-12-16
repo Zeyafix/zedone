@@ -62,10 +62,21 @@ bytes порциями до 64 КиБ с проверкой offset и закры
 архив не сериализуется Kotlin/JSONObject. Договор — [ADR-0097](../architecture/decisions/0097-snapshot-file-streams.md).
 Это не потоковая передача продуктовых команд:
 полный архив, JSON, receipts и граф по-прежнему требуют памяти.
-Большие read/write резервных копий через SAF также используют существующие
-read_chunk/append по 64 КиБ. Общий лимит чтения применяется в Rust, поэтому
-Java не отклоняет маленький файл лишь из-за разрешённых 128 МиБ и не получает
-полный byte-array JSON. Проверки — [EV-198](../agent/verification/EV-198-saf-backup-streams.md).
+Большие read/write резервных копий через SAF используют ограниченные потоки
+`open_read`/`stream_read`/`open_write`/`stream_write`/`close_stream` по 512 КиБ
+в Base64 с единственным `fd.sync()` при закрытии записи, однопроходным нативным
+подсчётом `(size, sha256)` через `measure` и закрытием дескрипторов при ошибке
+или `onDestroy` (legacy `read_chunk`/`append` по 64 КиБ сохранены для
+совместимости, причём `read_chunk` использует `FileChannel.position`). Тяжёлый
+файловый перенос и очистка `backups.location.change`/`backups.location.cleanup`
+вынесены за пределы однопоточного воркера `zedone-storage` (preflight +
+`spawn_blocking` + короткий атомарный коммит SQLite с повторной проверкой
+состава исходной папки и сериализацией фоновых захватов `daily_tick`), чтобы
+переднеплановые команды не блокировались во время переноса. Общий лимит чтения
+применяется в Rust, поэтому Java не отклоняет маленький файл лишь из-за
+разрешённых 128 МиБ и не получает полный byte-array JSON. Проверки —
+[EV-198](../agent/verification/EV-198-saf-backup-streams.md),
+[EV-233](../agent/verification/EV-233-fix-47-saf-backup-transfer.md).
 OpenAPI сохраняет bounded pattern архива. Генератор проверяет точную форму
 этого pattern и выводит эквивалентный Ajv keyword только в рабочей копии схемы:
 длина, чётность и поиск недопустимого hex. Регулярное выражение с повторением

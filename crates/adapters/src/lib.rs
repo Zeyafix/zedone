@@ -344,8 +344,26 @@ impl Service {
                 "backups.catalog" => run!(zedone_core::backup_catalog::CatalogFolder, zedone_core::backup_catalog::catalog),
                 "backups.catalog.read" => run_archive!(zedone_core::backup_catalog::CatalogRead, zedone_core::backup_catalog::read),
                 "backups.catalog.delete" => run!(zedone_core::backup_catalog::CatalogDelete, zedone_core::backup_catalog::delete),
-                "backups.location.change" => run!(zedone_core::backup_catalog::ChangeBackupLocation, zedone_core::backup_catalog::change),
-                "backups.location.cleanup" => run!(zedone_core::backup_catalog::CleanupBackupLocation, zedone_core::backup_catalog::cleanup),
+                "backups.location.change" => {
+                    let request = decode_request::<zedone_core::backup_catalog::ChangeBackupLocation>(body.as_ref())?;
+                    drop(body);
+                    let execution = self
+                        .storage
+                        .execute_backup_location_change(secret, request)
+                        .await
+                        .map_err(CommandError::from)?;
+                    O::encode(execution)
+                }
+                "backups.location.cleanup" => {
+                    let request = decode_request::<zedone_core::backup_catalog::CleanupBackupLocation>(body.as_ref())?;
+                    drop(body);
+                    let execution = self
+                        .storage
+                        .execute_backup_location_cleanup(secret, request)
+                        .await
+                        .map_err(CommandError::from)?;
+                    O::encode(execution)
+                }
                 "space.backups.inspect" => run!(zedone_core::backups::InspectDailyBackups, zedone_core::backups::inspect),
                 "space.backups.retry" => run!(zedone_core::backups::RetryDailyBackup, zedone_core::backups::retry),
                 "space.backups.delete" => run!(zedone_core::backups::DeleteDailyBackup, zedone_core::backups::delete),

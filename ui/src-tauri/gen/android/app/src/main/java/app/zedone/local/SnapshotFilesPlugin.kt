@@ -124,7 +124,10 @@ class SnapshotFilesPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   override fun onDestroy(activity: androidx.appcompat.app.AppCompatActivity) {
-    worker.execute { try { closeTransfer(false) } catch (_: Exception) { } }
+    worker.execute {
+      try { closeTransfer(false) } catch (_: Exception) { }
+      try { BackupTrees.closeAll() } catch (_: Exception) { }
+    }
     worker.shutdown()
   }
 

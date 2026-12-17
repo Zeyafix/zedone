@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { nextTick, onUnmounted, ref, watch } from "vue";
+import { commandResponseTimeoutMs } from "../../client/commands";
 import type { components } from "../../api/schema";
 import { createMutation, deliverMutation, errorMessage, mutationCredential, read } from "./workspace-api";
 import { fileLimitLabel, nativeFiles, openNativeArchive, readArchive } from "./snapshot-files";
 
-const props = defineProps<{ blocked: boolean; ready: boolean }>();
+const props = defineProps<{ blocked: boolean; ready: boolean; checking: boolean }>();
 const emit = defineEmits<{ busy: [value: boolean]; restored: [space: string] }>();
 const input = ref<HTMLInputElement>(), details = ref<HTMLDetailsElement>();
 const state = ref<components["schemas"]["MissingRecoveryState"]>();
 const archive = ref(""), subject = ref(""), confirmed = ref(false), working = ref(false);
 const error = ref(""), message = ref("");
-let generation = 0;
+let generation = 0, alive = true, cancelReady: (() => void) | undefined;
 function clear() { generation++; archive.value = ""; state.value = undefined; subject.value = ""; confirmed.value = false; }
 
 async function work(action: () => Promise<void>) {
@@ -35,11 +36,27 @@ async function prepare(value: string) {
   if (details.value) details.value.open = true;
 }
 defineExpose({ selectArchive: async (value: string) => { await nextTick(); await work(() => prepare(value)); } });
-async function readyAfterPicker() {
+async function readyAfterPicker(deadline: number) {
+  if (!alive) throw new Error("unavailable");
   if (props.ready) return;
+  if (!props.checking) throw new Error("unavailable");
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new Error("unavailable");
   await new Promise<void>((resolve, reject) => {
-    const stop = watch(() => props.ready, value => { if (value) { clearTimeout(timer); stop(); resolve(); } });
-    const timer = setTimeout(() => { stop(); reject(new Error("unavailable")); }, 10_000);
+    const finish = (ok: boolean) => {
+      clearTimeout(timer);
+      stop();
+      if (cancelReady === cancel) cancelReady = undefined;
+      if (ok) resolve();
+      else reject(new Error("unavailable"));
+    };
+    const cancel = () => finish(false);
+    cancelReady = cancel;
+    const stop = watch(() => [props.ready, props.checking] as const, ([ready, checking]) => {
+      if (ready) finish(alive);
+      else if (!checking) finish(false);
+    });
+    const timer = setTimeout(cancel, remaining);
   });
 }
 async function choose() {
@@ -49,7 +66,7 @@ async function choose() {
   await work(async () => {
     const identity = (await mutationCredential()).subject;
     const value = await openNativeArchive();
-    await readyAfterPicker();
+    await readyAfterPicker(Date.now() + commandResponseTimeoutMs);
     if ((await mutationCredential()).subject !== identity) { clear(); throw new Error("identity_changed"); }
     if (value !== undefined) await prepare(value);
     else message.value = "Выбор отменён. Восстановление не выполнялось.";
@@ -71,7 +88,7 @@ async function restore() {
     emit("restored", space);
   });
 }
-onUnmounted(clear);
+onUnmounted(() => { alive = false; cancelReady?.(); clear(); });
 </script>
 
 <template>

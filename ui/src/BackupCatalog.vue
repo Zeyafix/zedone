@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { commandResponseTimeoutMs } from "../../client/commands";
 import type { Parameters } from "../../api/validate-response.js";
 import type { components } from "../../api/schema";
 import { chooseBackupFolder } from "./backup-folders";
@@ -7,7 +8,7 @@ import { createMutation, deliverMutation, errorMessage, pendingChanged, pendingC
 import { saveArchive } from "./snapshot-files";
 type Folder = components["schemas"]["BackupFolder"];
 type Copy = components["schemas"]["CatalogCopy"];
-const props = defineProps<{ ready: boolean }>();
+const props = defineProps<{ ready: boolean; checking: boolean }>();
 const emit = defineEmits<{ selected: [space: string, archive: string, missing: boolean] }>();
 const folders = ref<Folder[]>([]), selected = ref("");
 const catalog = ref<components["schemas"]["BackupCatalog"]>();
@@ -19,7 +20,7 @@ const folder = computed(() => folders.value.find(item => item.id === selected.va
 const groups = computed(() => [...new Set(catalog.value?.copies.map(copy => copy.space) ?? [])].map(space => ({ space, copies: catalog.value!.copies.filter(copy => copy.space === space) })));
 const blocked = computed(() => !props.ready || busy.value || pending.value);
 const date = (ms: number) => new Date(ms).toLocaleString("ru-RU");
-let generation = 0, alive = true;
+let generation = 0, alive = true, cancelReady: (() => void) | undefined;
 async function queueChanged() {
   try { pending.value = (await pendingCommands()).length > 0; }
   catch { pending.value = true; error.value = "Не удалось прочитать незавершённые действия. Проверьте хранилище устройства перед изменениями."; }
@@ -47,23 +48,41 @@ async function work(action: () => Promise<void>) {
   }
   finally { busy.value = false; }
 }
-async function readyAfterPicker(): Promise<boolean> {
+async function readyAfterPicker(deadline: number): Promise<boolean> {
   if (!alive) return false;
   if (props.ready) return true;
+  if (!props.checking) return false;
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return false;
   return new Promise(resolve => {
-    const stop = watch(() => props.ready, value => { if (value) { clearTimeout(timer); stop(); resolve(alive); } });
-    const timer = setTimeout(() => { stop(); resolve(false); }, 10_000);
+    const finish = (ready: boolean) => {
+      clearTimeout(timer);
+      stop();
+      if (cancelReady === cancel) cancelReady = undefined;
+      resolve(ready);
+    };
+    const cancel = () => finish(false);
+    cancelReady = cancel;
+    const stop = watch(() => [props.ready, props.checking] as const, ([ready, checking]) => {
+      if (ready) finish(alive);
+      else if (!checking) finish(false);
+    });
+    const timer = setTimeout(cancel, remaining);
   });
 }
 async function choose(writable: boolean, useDefault = false) {
   await work(async () => {
     const identity = (await mutationCredential()).subject;
     const reply = await chooseBackupFolder(writable, useDefault);
-    if (!await readyAfterPicker()) throw new Error("unavailable");
-    if ((await mutationCredential()).subject !== identity) throw new Error("identity_changed");
-    const current = generation;
-    await refresh();
-    if (current !== generation || !props.ready || !alive) return;
+    const deadline = Date.now() + commandResponseTimeoutMs;
+    for (;;) {
+      if (!await readyAfterPicker(deadline)) throw new Error("unavailable");
+      if ((await mutationCredential()).subject !== identity) throw new Error("identity_changed");
+      const current = generation;
+      await refresh();
+      if (!alive) return;
+      if (current === generation && props.ready) break;
+    }
     if (reply.status === "cancelled") { message.value = "Выбор папки отменён."; return; }
     if (writable) { destination.value = reply.folder; acknowledge.value = false; }
     else { selected.value = reply.folder.id; await browse(); }
@@ -113,7 +132,7 @@ async function useCopy(copy: Copy, restore: boolean) {
 watch(() => props.ready, value => { generation++; if (value) void work(refresh); else { folders.value = []; catalog.value = undefined; location.value = undefined; removing.value = undefined; destination.value = undefined; } });
 watch(selected, () => { void work(browse); });
 onMounted(() => { window.addEventListener(pendingChanged, queueChanged); void queueChanged().catch(() => { pending.value = true; }); if (props.ready) void work(refresh); });
-onUnmounted(() => { alive = false; generation++; window.removeEventListener(pendingChanged, queueChanged); });
+onUnmounted(() => { alive = false; cancelReady?.(); generation++; window.removeEventListener(pendingChanged, queueChanged); });
 </script>
 
 <template>

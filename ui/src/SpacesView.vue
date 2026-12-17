@@ -35,7 +35,7 @@ defineExpose({
     await selectDailyArchive(archive);
   },
 });
-const props = defineProps<{ ready: boolean }>();
+const props = defineProps<{ ready: boolean; checking: boolean }>();
 type Action =
   | { kind: "space.create" }
   | { kind: "column.create"; space: string }
@@ -518,7 +518,7 @@ function pendingName(item: Pending) {
     </div>
     <SpaceTransfer v-show="ready" ref="transferPanel" :space="selected" :blocked="blocked || dialogOpen" @busy="busy = $event" @changed="refresh" />
     <SpaceBackups v-show="ready && selected" :space="selected" :blocked="blocked || dialogOpen" @busy="busy = $event" @selected="selectDailyArchive" />
-    <MissingRecovery ref="missingRecovery" v-show="ready" :ready="ready" :blocked="blocked || dialogOpen" @busy="busy = $event" @restored="missingRestored" />
+    <MissingRecovery ref="missingRecovery" v-show="ready" :ready="ready" :checking="checking" :blocked="blocked || dialogOpen" @busy="busy = $event" @restored="missingRestored" />
     <SpaceRecovery ref="recoveryPanel" v-show="ready && selected" :space="selected" :blocked="blocked || dialogOpen" @busy="busy = $event" @changed="refresh" />
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="error" role="alert" class="action-error">{{ error }}</p>

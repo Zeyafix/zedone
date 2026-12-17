@@ -163,11 +163,11 @@ onUnmounted(() => {
             <p>Для просмотра и изменения пространств нужен действующий локальный доступ. Оформление доступно сейчас.</p>
             <a class="primary-link" href="#/settings" @click.prevent="navigate('settings')">Выбрать оформление</a>
           </section>
-          <SpacesView ref="spacesView" :ready="connection === 'ready'" />
+          <SpacesView ref="spacesView" :ready="connection === 'ready'" :checking="connection === 'checking'" />
         </div>
 
         <template v-if="page === 'settings'">
-          <BackupCatalog :ready="connection === 'ready'" @selected="selectBackup" />
+          <BackupCatalog :ready="connection === 'ready'" :checking="connection === 'checking'" @selected="selectBackup" />
           <DevicesPanel v-if="managementOpened" :ready="managementReady" />
           <AccessPanel v-if="managementOpened" :ready="managementReady" />
           <ExchangePanel v-if="managementOpened" :ready="managementReady" />

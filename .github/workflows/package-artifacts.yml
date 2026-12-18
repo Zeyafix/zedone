@@ -30,7 +30,7 @@ env:
   PACKAGE_CHANNEL: ${{ inputs.channel }}
   PACKAGE_VERSION: ${{ inputs.version }}
   SOURCE_SHA: ${{ inputs.source_sha }}
-  DELIVERY_PROVENANCE: docs/reports/delivery-provenance.json
+  DELIVERY_PROVENANCE: .reports/delivery-provenance.json
 
 jobs:
   source:
@@ -58,7 +58,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p docs/reports
+          mkdir -p .reports
           bun scripts/delivery-source.mjs
           bun scripts/package-notices.mjs
 
@@ -101,15 +101,15 @@ jobs:
         run: |
           bun scripts/delivery-source.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Source verification failed' }
-          $package = "docs/reports/windows-packages/$env:PACKAGE_CHANNEL-$env:PACKAGE_VERSION"
-          bun scripts/delivery-artifact.mjs --provenance $env:DELIVERY_PROVENANCE --receipt "$package/receipt.json" --binary "$package/ZeDone-$env:PACKAGE_CHANNEL-$env:PACKAGE_VERSION-windows-x64.exe" --platform windows --target x86_64-pc-windows-msvc --output docs/reports/delivery/windows-x64
+          $package = ".reports/windows-packages/$env:PACKAGE_CHANNEL-$env:PACKAGE_VERSION"
+          bun scripts/delivery-artifact.mjs --provenance $env:DELIVERY_PROVENANCE --receipt "$package/receipt.json" --binary "$package/ZeDone-$env:PACKAGE_CHANNEL-$env:PACKAGE_VERSION-windows-x64.exe" --platform windows --target x86_64-pc-windows-msvc --output .reports/delivery/windows-x64
           if ($LASTEXITCODE -ne 0) { throw 'Artifact staging failed' }
-          bun scripts/delivery-artifact.mjs --verify docs/reports/delivery/windows-x64
+          bun scripts/delivery-artifact.mjs --verify .reports/delivery/windows-x64
           if ($LASTEXITCODE -ne 0) { throw 'Artifact verification failed' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ZeDone-${{ inputs.channel }}-${{ inputs.version }}-${{ github.sha }}-windows-x64
-          path: docs/reports/delivery/windows-x64/
+          path: .reports/delivery/windows-x64/
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
@@ -151,27 +151,27 @@ jobs:
           ALIAS: ${{ vars[format('ZEDONE_{0}_ANDROID_ALIAS', inputs.channel)] }}
           CERTIFICATE: ${{ vars[format('ZEDONE_{0}_ANDROID_CERTIFICATE', inputs.channel)] }}
         run: |
-          mkdir -p docs/reports
+          mkdir -p .reports
           bun scripts/prepare-package-signing.mjs
       - name: Build signed APK
         env:
           ZEDONE_ANDROID_STORE_PASSWORD: ${{ secrets[format('ZEDONE_{0}_ANDROID_STORE_PASSWORD', inputs.channel)] }}
           ZEDONE_ANDROID_KEY_PASSWORD: ${{ secrets[format('ZEDONE_{0}_ANDROID_KEY_PASSWORD', inputs.channel)] }}
-        run: bun scripts/build-android-package.mjs --channel "$PACKAGE_CHANNEL" --version "$PACKAGE_VERSION" --target "${{ matrix.target }}" --signing docs/reports/package-signing.json --output docs/reports/android-package
+        run: bun scripts/build-android-package.mjs --channel "$PACKAGE_CHANNEL" --version "$PACKAGE_VERSION" --target "${{ matrix.target }}" --signing .reports/package-signing.json --output .reports/android-package
       - name: Recheck source and stage exact files
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           bun scripts/delivery-source.mjs
-          bun scripts/delivery-artifact.mjs --provenance "$DELIVERY_PROVENANCE" --receipt docs/reports/android-package/receipt.json --binary "docs/reports/android-package/ZeDone-$PACKAGE_CHANNEL-$PACKAGE_VERSION-android-${{ matrix.target }}.apk" --platform android --target "${{ matrix.target }}" --output docs/reports/delivery/android
-          bun scripts/delivery-artifact.mjs --verify docs/reports/delivery/android
+          bun scripts/delivery-artifact.mjs --provenance "$DELIVERY_PROVENANCE" --receipt .reports/android-package/receipt.json --binary ".reports/android-package/ZeDone-$PACKAGE_CHANNEL-$PACKAGE_VERSION-android-${{ matrix.target }}.apk" --platform android --target "${{ matrix.target }}" --output .reports/delivery/android
+          bun scripts/delivery-artifact.mjs --verify .reports/delivery/android
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ZeDone-${{ inputs.channel }}-${{ inputs.version }}-${{ github.sha }}-android-${{ matrix.target }}
-          path: docs/reports/delivery/android/
+          path: .reports/delivery/android/
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
       - name: Remove this job's signing material
         if: always()
-        run: rm -f -- "$RUNNER_TEMP/zedone-package.jks" docs/reports/package-signing.json
+        run: rm -f -- "$RUNNER_TEMP/zedone-package.jks" .reports/package-signing.json

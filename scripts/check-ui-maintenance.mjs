@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { chromium } from "playwright";
 
 const root = resolve(import.meta.dir, "..");
-const reports = resolve(root, "docs/reports/ui-maintenance");
+const reports = resolve(root, ".reports/ui-maintenance");
 await mkdir(reports, { recursive: true });
 const binary = resolve(process.env.CARGO_TARGET_DIR || resolve(root, "target"), `debug/examples/maintenance-fixture${process.platform === "win32" ? ".exe" : ""}`);
 let sequence = 30;

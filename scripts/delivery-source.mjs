@@ -64,7 +64,7 @@ if (import.meta.main) {
   try {
     const env = process.env;
     const result = await deliverySource({ repository: env.GITHUB_REPOSITORY, channel: env.PACKAGE_CHANNEL, version: env.PACKAGE_VERSION, expected: env.SOURCE_SHA, event: env.GITHUB_EVENT_NAME, ref: env.GITHUB_REF, head: env.GITHUB_SHA }, githubRequest(env.GITHUB_TOKEN));
-    writeFileSync(env.DELIVERY_PROVENANCE || "docs/reports/delivery-provenance.json", JSON.stringify(result, null, 2) + "\n");
+    writeFileSync(env.DELIVERY_PROVENANCE || ".reports/delivery-provenance.json", JSON.stringify(result, null, 2) + "\n");
     console.log(`Accepted ${result.channel} source ${result.source}.`);
   } catch (error) {
     console.error(`Artifact source rejected: ${error.message}`);

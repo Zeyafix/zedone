@@ -7,7 +7,7 @@ import { chromium } from "playwright";
 import { readPending } from "./ui-pending.mjs";
 
 const root = resolve(import.meta.dir, "..");
-const reports = resolve(root, "docs/reports/ui-installation-cleanup");
+const reports = resolve(root, ".reports/ui-installation-cleanup");
 await mkdir(reports, { recursive: true });
 const binary = resolve(process.env.CARGO_TARGET_DIR || resolve(root, "target"), `debug/examples/cleanup-fixture${process.platform === "win32" ? ".exe" : ""}`);
 async function tree(path) {

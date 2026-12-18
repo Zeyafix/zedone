@@ -102,7 +102,7 @@ test("packaging workflow never publishes or passes signing secrets to source che
     const steps = workflow.jobs[name].steps;
     const upload = steps.find(step => step.uses?.startsWith("actions/upload-artifact@"));
     expect(upload.with["if-no-files-found"]).toBe("error");
-    expect(upload.with.path.startsWith("docs/reports/delivery/")).toBe(true);
+    expect(upload.with.path.startsWith(".reports/delivery/")).toBe(true);
     expect(steps.some(step => step.run?.includes("delivery-artifact.mjs --verify"))).toBe(true);
   }
   expect(JSON.stringify(workflow)).not.toContain("contents:write");

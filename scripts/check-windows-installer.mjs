@@ -11,7 +11,7 @@ for (const name of ["initial","update","stable","fixture","report"]) assert.ok(v
 assert.equal(process.platform,"win32");
 const root=resolve(import.meta.dirname,"..");
 const report=resolve(values.report);
-assert.ok(relative(resolve(root,"docs/reports"),report) && !relative(resolve(root,"docs/reports"),report).startsWith("..") && !isAbsolute(relative(resolve(root,"docs/reports"),report)));
+assert.ok(relative(resolve(root,".reports"),report) && !relative(resolve(root,".reports"),report).startsWith("..") && !isAbsolute(relative(resolve(root,".reports"),report)));
 assert.equal(existsSync(report),false,"Use a new report directory");
 mkdirSync(report,{recursive:true});
 const channels=JSON.parse(readFileSync(join(root,"packaging/windows/channels.json"),"utf8"));

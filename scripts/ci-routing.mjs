@@ -24,7 +24,7 @@ export function requiresChecks(workflow, paths) {
       "scripts/ci-routing.mjs", "tests/ci-routing.test.mjs",
     ].includes(path));
   }
-  return paths.some(path => !(/^(docs\/|\.agents\/)/.test(path) && path.endsWith(".md")) && !/^[^/]+\.md$/.test(path));
+  return paths.some(path => !/^\.agents\/.*\.md$/.test(path) && !/^[^/]+\.md$/.test(path));
 }
 
 if (import.meta.main) {

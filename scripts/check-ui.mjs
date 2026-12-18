@@ -39,6 +39,7 @@ if (mode === "--conflicts") {
   run(["cargo", `+${versions.rust}`, "build", "--manifest-path", "ui/src-tauri/Cargo.toml", "-p", "zedone-adapters", "--bin", "zedone", "--locked", "--offline"]);
 }
 if (mode !== "--conflicts") run([process.execPath, "scripts/check-desktop-lifecycle.mjs"]);
+if (mode !== "--conflicts") run([process.execPath, "scripts/impact.mjs", "--check", "--ui"]);
 run([process.execPath, "scripts/check-ui-browser.mjs", mode || "--main"]);
 if (mode !== "--conflicts") run([process.execPath, "scripts/check-ui-large-import.mjs"]);
 if (mode !== "--conflicts") run([process.execPath, "scripts/check-ui-maintenance.mjs"]);

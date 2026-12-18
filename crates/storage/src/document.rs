@@ -16,6 +16,29 @@ use zedone_core::replay::RecordedCommand;
 
 use crate::{StorageError, StorageResult, space_index::SpaceIndex};
 
+#[cfg(test)]
+thread_local! {
+    static TEST_DOCUMENT_ACTOR: std::cell::Cell<Option<[u8; 16]>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_document_actor(actor: Option<[u8; 16]>) {
+    TEST_DOCUMENT_ACTOR.with(|slot| slot.set(actor));
+}
+
+#[cfg(test)]
+fn new_document_graph() -> Automerge {
+    match TEST_DOCUMENT_ACTOR.with(std::cell::Cell::get) {
+        Some(bytes) => Automerge::new().with_actor(ActorId::from(bytes.as_slice())),
+        None => Automerge::new(),
+    }
+}
+
+#[cfg(not(test))]
+fn new_document_graph() -> Automerge {
+    Automerge::new()
+}
+
 const RECORDED_ZLIB_MAGIC: &[u8; 8] = b"\0ZEDZLIB";
 const RECORDED_COMPRESS_THRESHOLD: usize = 128;
 const MAX_RECORDED_BYTES: usize = 2 * zedone_core::snapshots::MAX_ARCHIVE_BYTES + 131_072;
@@ -1679,7 +1702,7 @@ impl<'a> WriteContext<'a> {
 
     pub fn create_document(&mut self, space: &str) -> StorageResult<()> {
         let result = (|| {
-            let graph = Automerge::new();
+            let graph = new_document_graph();
             let inserted = self.read.connection.execute(
                 "INSERT INTO documents(space, actor) VALUES (?1, ?2)",
                 (space, graph.get_actor().to_bytes()),

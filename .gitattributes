@@ -21,3 +21,4 @@
 # SQLite stores the SQL text; checkout line endings must not change its layout.
 /crates/storage/src/schema/*.sql text eol=lf
 /crates/storage/tests/fixtures/*.sqlite binary
+/impact/*.yaml text eol=lf

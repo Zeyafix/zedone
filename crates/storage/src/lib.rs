@@ -36,6 +36,8 @@ mod version;
 #[cfg(test)]
 mod cache_tests;
 #[cfg(test)]
+mod impact_counters;
+#[cfg(test)]
 mod profile_tests;
 #[cfg(test)]
 mod replay_tests;

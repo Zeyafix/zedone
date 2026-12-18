@@ -52,7 +52,7 @@ const suffix = process.platform === 'win32' ? '.exe' : '';
 const adb = resolve(process.env.ANDROID_HOME, `platform-tools/adb${suffix}`);
 const app = 'app.zedone.local';
 const run = randomBytes(16).toString('hex');
-const report = resolve(root, 'docs/reports', `pairing-app-${run}`);
+const report = resolve(root, '.reports', `pairing-app-${run}`);
 await mkdir(report, { recursive: true });
 console.log('Pairing acceptance started; isolated fixtures and original APK/data are retained in ignored reports.');
 function invoke(args, { input, allowFailure = false, timeout = 30000 } = {}) {

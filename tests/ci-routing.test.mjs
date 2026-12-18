@@ -14,15 +14,15 @@ const load = async path => Bun.YAML.parse(await Bun.file(join(root, path)).text(
 
 test("documentation completes gates; source and CI changes select complete matrices", () => {
   for (const kind of workflows) {
-    expect(requiresChecks(kind, ["README.md", "docs/agent/plan-journal.md", ".agents/skills/example/SKILL.md"])).toBe(false);
+    expect(requiresChecks(kind, ["README.md", "AGENTS.md", ".agents/skills/example/SKILL.md"])).toBe(false);
     expect(requiresChecks(kind, null)).toBe(true);
     for (const path of [".github/workflows/prototype-foundation.yml", ".github/actions/route-checks/action.yml", "scripts/ci-routing.mjs", "tests/ci-routing.test.mjs", "scripts/environment-versions.json"]) {
       expect(requiresChecks(kind, [path])).toBe(true);
     }
   }
   for (const kind of ["host", "android"]) {
-    for (const path of ["crates/core/src/lib.rs", "ui/src/App.vue", "client/types.ts", "api/openapi.json", "Cargo.lock", "bun.lock", "prototypes/Cargo.toml", "scripts/new-script.mjs", "docs/fixture.sql", "unknown/new.file", "docs/README.md\nui/payload.rs"]) {
-      expect(requiresChecks(kind, ["docs/user/search.md", path])).toBe(true);
+    for (const path of ["crates/core/src/lib.rs", "ui/src/App.vue", "client/types.ts", "api/openapi.json", "Cargo.lock", "bun.lock", "prototypes/Cargo.toml", "scripts/new-script.mjs", "docs/user/search.md", ".agents/fixture.sql", "unknown/new.file", ".agents/README.md\nui/payload.rs"]) {
+      expect(requiresChecks(kind, ["README.md", path])).toBe(true);
     }
   }
   expect(requiresChecks("windows-environment", ["crates/core/src/lib.rs"])).toBe(false);
@@ -32,8 +32,8 @@ test("documentation completes gates; source and CI changes select complete matri
 
 test("event ranges and unavailable history cannot silently skip checks", () => {
   const calls = [];
-  const git = args => { calls.push(args); return { status: 0, stdout: "ui/old.ts\0docs/new.md\0" }; };
-  expect(changedPaths("pull_request", { pull_request: { base: { sha }, head: { sha: next } } }, git)).toEqual(["ui/old.ts", "docs/new.md"]);
+  const git = args => { calls.push(args); return { status: 0, stdout: "ui/old.ts\0README.md\0" }; };
+  expect(changedPaths("pull_request", { pull_request: { base: { sha }, head: { sha: next } } }, git)).toEqual(["ui/old.ts", "README.md"]);
   expect(calls[0]).toEqual(["diff", "--name-only", "--no-renames", "-z", `${sha}...${next}`, "--"]);
   changedPaths("push", { before: sha, after: next }, git);
   expect(calls[1].slice(-3)).toEqual([sha, next, "--"]);
@@ -58,13 +58,13 @@ test("real git detects deleted and renamed code, divergence and more than 300 fi
     git(["init", "-b", "main"]);
     git(["config", "user.name", "CI fixture"]);
     git(["config", "user.email", "fixture@users.noreply.github.com"]);
-    mkdirSync(join(temporary, "docs"));
+    mkdirSync(join(temporary, ".agents/skills"), { recursive: true });
     writeFileSync(join(temporary, "code.ts"), "export const fixture = 1;\n");
     git(["add", "."]); git(["commit", "-m", "fixture base"]);
     const base = git(["rev-parse", "HEAD"]).stdout.trim();
     git(["switch", "-c", "feature"]);
-    git(["mv", "code.ts", "docs/code.md"]);
-    for (let index = 0; index < 305; index++) writeFileSync(join(temporary, `docs/${index}.md`), "fixture\n");
+    git(["mv", "code.ts", ".agents/skills/code.md"]);
+    for (let index = 0; index < 305; index++) writeFileSync(join(temporary, `.agents/skills/${index}.md`), "fixture\n");
     git(["add", "."]); git(["commit", "-m", "fixture changes"]);
     const head = git(["rev-parse", "HEAD"]).stdout.trim();
     git(["switch", "main"]);

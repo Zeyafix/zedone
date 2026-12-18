@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)][ValidateSet('nightly', 'stable')][string]$Channel,
     [Parameter(Mandatory)][string]$Version,
     [Parameter(Mandatory)][string]$Compiler,
-    [string]$OutputDirectory = 'docs/reports/windows-packages'
+    [string]$OutputDirectory = '.reports/windows-packages'
 )
 
 $ErrorActionPreference = 'Stop'

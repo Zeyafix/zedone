@@ -1,6 +1,6 @@
 {
   "paths": [
-    "api", "client", "crates", "design", "packaging", "scripts", "tests",
+    "api", "client", "crates", "packaging", "scripts", "tests",
     "ui/src", "ui/index.html", "ui/vite.config.mjs", "ui/src-tauri/build.rs",
     "ui/src-tauri/src", "ui/src-tauri/tests", "ui/src-tauri/examples",
     "ui/src-tauri/gen/android/app/src/main/java", "ui/src-tauri/gen/android/app/src/main/res",

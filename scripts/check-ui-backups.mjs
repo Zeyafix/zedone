@@ -59,7 +59,7 @@ export async function checkDailyBackups(browser,executable) {
       await button("Выбрать для восстановления").waitFor();
       assert.equal((await command("space.backups.inspect",{space:second})).copies.length,1);
       assert.deepEqual(errors,[]);
-      await page.screenshot({path:resolve("docs/reports/p07-04-complete",`${basename(directory)}-${touch?"touch":"desktop"}.png`),fullPage:true});
+      await page.screenshot({path:resolve(".reports/ui-backups",`${basename(directory)}-${touch?"touch":"desktop"}.png`),fullPage:true});
       console.log(`Daily backups ${touch?"touch":"desktop"}: startup/limit, download, restore choice/cancel/confirmation, delete cancel, lost reply/reload/replay, folder error and explicit retry passed.`);
     } finally {await context?.close();fixture.kill();await fixture.exited;assert.ok(directory.startsWith(resolve(tmpdir(),"zedone-daily-ui-")));await rm(directory,{recursive:true});}
   }

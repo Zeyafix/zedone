@@ -46,8 +46,8 @@ test("rejects comments in new sources and preserves the third-party boundary", (
     const generated = "ui/src-tauri/gen/android/app/src/main/java/app/zedone/local/generated";
     mkdirSync(resolve(root, generated), { recursive: true });
     writeFileSync(resolve(root, generated, "Upstream.kt"), "// upstream license");
-    mkdirSync(resolve(root, "docs"));
-    writeFileSync(resolve(root, "docs/example.ts"), "// documentation example");
+    mkdirSync(resolve(root, ".reports"));
+    writeFileSync(resolve(root, ".reports/example.ts"), "// non-policy path example");
     expect(checkSources(root)).toEqual(["client/new.ts"]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -60,9 +60,9 @@ for (const scenario of impact.cases) test(`PR impact: ${scenario.id}`, () => {
     expect(file.startsWith(root + sep)).toBe(true);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, scenario.source);
-    if (scenario.after === "rejected") expect(() => checkSources(root)).toThrow(scenario.diagnostic);
+    if (scenario.expected === "rejected") expect(() => checkSources(root)).toThrow(scenario.diagnostic);
     else {
-      expect(scenario.after).toBe("accepted");
+      expect(scenario.expected).toBe("accepted");
       expect(() => checkSources(root)).not.toThrow();
     }
     if (scenario.recovery_source !== undefined) {

@@ -1,6 +1,6 @@
 # ADR-0101 — Быстрый стартовый допуск базы и ускорение загрузки доски
 
-Дата: 2026-12-14. FIX.46 / GAP-066. Уточняет [ADR-0035](0035-schema-migrations-and-startup.md) и [ADR-0036](0036-migration-safety-and-recovery.md) в части производительности стартовых проверок больших баз.
+Дата: 2026-12-14. FIX.46 / GAP-066. Уточняет [ADR-0035](0035-schema-admission.md) и [ADR-0036](0036-atomic-migration-startup.md) в части производительности стартовых проверок больших баз.
 
 ## Причина
 
@@ -8,7 +8,7 @@
 
 Профилирование на реальном Galaxy A32 (565 MiB `heavy.db`, 14 пространств, 122 440 изменений) и на `app.zedone.local` выявило пять независимых узких мест:
 
-1. **Двойное полное сканирование SQLite на каждом обычном открытии.** `Storage::open` (выполняемый на Android синхронно в `tauri::Builder::setup()` до создания WebView) запускал `PRAGMA quick_check` + `PRAGMA foreign_key_check` в `preflight_with` и затем `PRAGMA integrity_check` + `PRAGMA foreign_key_check` в `startup::initialize`. На зашифрованном flash FBE при базе больше свободного page cache оба прохода перечитывали всю базу (~24 с на проход для 565 MiB и ~140–160 с на 3,33 ГБ), блокируя создание WebView. В [ADR-0036](0036-migration-safety-and-recovery.md) производительность стартовых проверок больших баз была явно отложена.
+1. **Двойное полное сканирование SQLite на каждом обычном открытии.** `Storage::open` (выполняемый на Android синхронно в `tauri::Builder::setup()` до создания WebView) запускал `PRAGMA quick_check` + `PRAGMA foreign_key_check` в `preflight_with` и затем `PRAGMA integrity_check` + `PRAGMA foreign_key_check` в `startup::initialize`. На зашифрованном flash FBE при базе больше свободного page cache оба прохода перечитывали всю базу (~24 с на проход для 565 MiB и ~140–160 с на 3,33 ГБ), блокируя создание WebView. В [ADR-0036](0036-atomic-migration-startup.md) производительность стартовых проверок больших баз была явно отложена.
 2. **Конкуренция фоновых задач на старте.** Поток `zedone-storage` имел единую FIFO-очередь, а фоновые `daily_backup`, `device_control` и `updates` стартовали сразу, конкурируя с первыми пользовательскими `space.list`/`space.read`. Дополнительно `daily_backup::daily_tick` вычислял `revision()` на потоке `zedone-storage`.
 3. **Промахи `summary_cache` после импорта/правок и чтение `length(bytes)`.** Ни `space.import`, ни `flush_document` не обновляли кэш метаданных `space.list`, из-за чего первый `space.list` после 14 импортов пересобирал графы за 48,0 с. Кроме того, `document_fingerprint` `v2` запрашивал `length(bytes)` из `changes`.
 4. **Многопроходная однопоточная загрузка `k5`.** `load_space_with_threshold` выполнял три прохода (подсчёт байтов, чтение префиксов заголовков, 34 573 точечных `SELECT` по хешу) и однопоточные `Change::from_bytes`, `decode`, `decoded.clone()`, `op_digest` SHA-256 и `Automerge::apply_changes` (~9,1 с), а `cards::snapshots_with_tags` делал ~13 отдельных B-tree-поисков Automerge на каждую из 5 000 карточек.

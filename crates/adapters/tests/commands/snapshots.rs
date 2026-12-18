@@ -118,18 +118,29 @@ async fn tls_command_response_deadline_is_bounded() {
 
 #[tokio::test]
 async fn tls_incomplete_command_body_keeps_connection_deadline() {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    struct DropFlag(Arc<AtomicBool>);
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
     let (_dir, storage, service, admin) = super::cards::setup_cards().await;
     let identity = channel::create_identity(&MemoryIdentity::default())
         .await
         .unwrap();
     let pin = identity.fingerprint();
     let headers_received = Arc::new(tokio::sync::Notify::new());
+    let server_dropped = Arc::new(AtomicBool::new(false));
     let router = http::router(service).layer(axum::middleware::from_fn({
         let received = headers_received.clone();
+        let dropped = server_dropped.clone();
         move |request: axum::extract::Request, next: axum::middleware::Next| {
             let received = received.clone();
+            let dropped = dropped.clone();
             async move {
+                let _guard = DropFlag(dropped);
                 received.notify_one();
                 next.run(request).await
             }
@@ -139,6 +150,7 @@ async fn tls_incomplete_command_body_keeps_connection_deadline() {
         network::SecureListener::start("127.0.0.1:0".parse().unwrap(), Arc::new(identity), router)
             .await
             .unwrap();
+    let started = tokio::time::Instant::now();
     let mut tls = channel::connect(network::connect(listener.address).await.unwrap(), pin)
         .await
         .unwrap();
@@ -148,10 +160,23 @@ async fn tls_incomplete_command_body_keeps_connection_deadline() {
         .await
         .unwrap();
     tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(16)).await;
+    let paused_at = tokio::time::Instant::now();
+    let before_deadline = started + Duration::from_secs(14);
+    if paused_at < before_deadline {
+        tokio::time::sleep_until(before_deadline).await;
+    }
+    assert!(
+        !server_dropped.load(Ordering::SeqCst),
+        "Incomplete body closed before the connection deadline"
+    );
+    tokio::time::sleep_until(paused_at + Duration::from_secs(16)).await;
+    assert!(
+        server_dropped.load(Ordering::SeqCst),
+        "Server kept incomplete body past the connection deadline"
+    );
+    tokio::time::resume();
     let mut response = Vec::new();
     let closed = tokio::time::timeout(Duration::from_secs(1), tls.read_to_end(&mut response)).await;
-    tokio::time::resume();
     assert!(
         closed.is_ok(),
         "Incomplete body outlived the connection deadline"

@@ -180,6 +180,74 @@
         ]
       }
     },
+    "/v1/commands/archive.upload.abort": {
+      "post": {
+        "tags": [
+          "snapshots"
+        ],
+        "operationId": "archive_upload_abort",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandRequest_AbortArchiveUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse_AbortedArchiveUpload"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access_key": []
+          }
+        ]
+      }
+    },
+    "/v1/commands/archive.upload.write": {
+      "post": {
+        "tags": [
+          "snapshots"
+        ],
+        "operationId": "archive_upload_write",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandRequest_WriteArchiveUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse_ArchiveUploadStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access_key": []
+          }
+        ]
+      }
+    },
     "/v1/commands/backups.catalog": {
       "post": {
         "tags": [
@@ -1596,6 +1664,74 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CommandResponse_HistoryPreview"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access_key": []
+          }
+        ]
+      }
+    },
+    "/v1/commands/installation.cleanup": {
+      "post": {
+        "tags": [
+          "installation_cleanup"
+        ],
+        "operationId": "installation_cleanup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandRequest_CleanupCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse_CleanupView"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access_key": []
+          }
+        ]
+      }
+    },
+    "/v1/commands/installation.setup": {
+      "post": {
+        "tags": [
+          "installation_setup"
+        ],
+        "operationId": "installation_setup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandRequest_SetupCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse_SetupView"
                 }
               }
             }
@@ -3205,10 +3341,72 @@
           }
         ]
       }
+    },
+    "/v1/commands/updates.execute": {
+      "post": {
+        "tags": [
+          "updates"
+        ],
+        "operationId": "updates_execute",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandRequest_UpdateCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResponse_UpdateView"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access_key": []
+          }
+        ]
+      }
     }
   },
   "components": {
     "schemas": {
+      "AbortArchiveUpload": {
+        "type": "object",
+        "required": [
+          "upload"
+        ],
+        "properties": {
+          "upload": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AbortedArchiveUpload": {
+        "type": "object",
+        "required": [
+          "upload",
+          "deleted"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "upload": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "AccessList": {
         "type": "object",
         "required": [
@@ -3326,6 +3524,34 @@
         "properties": {
           "kind": {
             "$ref": "#/components/schemas/AdministrationKind"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ArchiveUploadStatus": {
+        "type": "object",
+        "required": [
+          "upload",
+          "bytes",
+          "finalized"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "finalized": {
+            "type": "boolean"
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "upload": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -3848,6 +4074,250 @@
         },
         "additionalProperties": false
       },
+      "CleanupCommand": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "inspect"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "selection",
+              "expected",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "prepare"
+                ]
+              },
+              "expected": {
+                "$ref": "#/components/schemas/StateVersion"
+              },
+              "selection": {
+                "$ref": "#/components/schemas/CleanupSelection"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "plan",
+              "expected",
+              "confirm_final_loss",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "apply"
+                ]
+              },
+              "confirm_final_loss": {
+                "type": "boolean"
+              },
+              "expected": {
+                "$ref": "#/components/schemas/StateVersion"
+              },
+              "plan": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "plan",
+              "expected",
+              "confirm_final_loss",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "continue"
+                ]
+              },
+              "confirm_final_loss": {
+                "type": "boolean"
+              },
+              "expected": {
+                "$ref": "#/components/schemas/StateVersion"
+              },
+              "plan": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "plan",
+              "expected",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "cancel"
+                ]
+              },
+              "expected": {
+                "$ref": "#/components/schemas/StateVersion"
+              },
+              "plan": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "CleanupItem": {
+        "type": "object",
+        "required": [
+          "kind",
+          "location",
+          "files",
+          "bytes"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "kind": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CleanupPhase": {
+        "type": "string",
+        "enum": [
+          "preparing",
+          "prepared",
+          "applying",
+          "completed",
+          "cancelled"
+        ]
+      },
+      "CleanupPlan": {
+        "type": "object",
+        "required": [
+          "id",
+          "selection",
+          "phase",
+          "items",
+          "removed_files",
+          "total_bytes",
+          "preserved_unknown_files"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CleanupItem"
+            }
+          },
+          "phase": {
+            "$ref": "#/components/schemas/CleanupPhase"
+          },
+          "preserved_unknown_files": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "removed_files": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "selection": {
+            "$ref": "#/components/schemas/CleanupSelection"
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "CleanupSelection": {
+        "type": "object",
+        "required": [
+          "working_data",
+          "automatic_copies"
+        ],
+        "properties": {
+          "automatic_copies": {
+            "type": "boolean"
+          },
+          "working_data": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CleanupView": {
+        "type": "object",
+        "required": [
+          "version",
+          "normal_ready"
+        ],
+        "properties": {
+          "normal_ready": {
+            "type": "boolean"
+          },
+          "plan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CleanupPlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reset_epoch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "$ref": "#/components/schemas/StateVersion"
+          }
+        },
+        "additionalProperties": false
+      },
       "ClearHistory": {
         "type": "object",
         "required": [
@@ -4007,6 +4477,43 @@
           },
           "status": {
             "$ref": "#/components/schemas/ErrorStatus"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CommandRequest_AbortArchiveUpload": {
+        "type": "object",
+        "description": "Preserve this entire request, including the ID, for every delivery of an\nintention. New intentions require new client-generated cryptographic IDs.\nConcrete command types define all targets, parameters and original versions.\nThe Value specialization in OpenAPI describes only this envelope, not an\nimplemented operation or a substitute for concrete command validation.",
+        "required": [
+          "id",
+          "operation",
+          "parameters"
+        ],
+        "properties": {
+          "id": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "maxItems": 16,
+            "minItems": 16
+          },
+          "operation": {
+            "type": "string"
+          },
+          "parameters": {
+            "type": "object",
+            "required": [
+              "upload"
+            ],
+            "properties": {
+              "upload": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
@@ -4426,6 +4933,145 @@
               }
             },
             "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "CommandRequest_CleanupCommand": {
+        "type": "object",
+        "description": "Preserve this entire request, including the ID, for every delivery of an\nintention. New intentions require new client-generated cryptographic IDs.\nConcrete command types define all targets, parameters and original versions.\nThe Value specialization in OpenAPI describes only this envelope, not an\nimplemented operation or a substitute for concrete command validation.",
+        "required": [
+          "id",
+          "operation",
+          "parameters"
+        ],
+        "properties": {
+          "id": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "maxItems": 16,
+            "minItems": 16
+          },
+          "operation": {
+            "type": "string"
+          },
+          "parameters": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "inspect"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "selection",
+                  "expected",
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "prepare"
+                    ]
+                  },
+                  "expected": {
+                    "$ref": "#/components/schemas/StateVersion"
+                  },
+                  "selection": {
+                    "$ref": "#/components/schemas/CleanupSelection"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "plan",
+                  "expected",
+                  "confirm_final_loss",
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "apply"
+                    ]
+                  },
+                  "confirm_final_loss": {
+                    "type": "boolean"
+                  },
+                  "expected": {
+                    "$ref": "#/components/schemas/StateVersion"
+                  },
+                  "plan": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "plan",
+                  "expected",
+                  "confirm_final_loss",
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "continue"
+                    ]
+                  },
+                  "confirm_final_loss": {
+                    "type": "boolean"
+                  },
+                  "expected": {
+                    "$ref": "#/components/schemas/StateVersion"
+                  },
+                  "plan": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "plan",
+                  "expected",
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "cancel"
+                    ]
+                  },
+                  "expected": {
+                    "$ref": "#/components/schemas/StateVersion"
+                  },
+                  "plan": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -5043,13 +5689,20 @@
           },
           "parameters": {
             "type": "object",
-            "required": [
-              "archive"
-            ],
             "properties": {
               "archive": {
                 "type": "string",
-                "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+                "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
+              },
+              "upload": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/StagedArchive"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "additionalProperties": false
@@ -5422,7 +6075,7 @@
             "properties": {
               "archive": {
                 "type": "string",
-                "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+                "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
               }
             },
             "additionalProperties": false
@@ -5862,6 +6515,12 @@
               "include_trashed"
             ],
             "properties": {
+              "include_contents": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
               "include_trashed": {
                 "type": "boolean"
               }
@@ -6790,6 +7449,12 @@
               "space"
             ],
             "properties": {
+              "include_column_contents": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
               "space": {
                 "type": "string"
               }
@@ -7957,7 +8622,7 @@
             "properties": {
               "archive": {
                 "type": "string",
-                "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+                "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
               },
               "expected": {
                 "$ref": "#/components/schemas/StateVersion"
@@ -8003,7 +8668,7 @@
             "properties": {
               "archive": {
                 "type": "string",
-                "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+                "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
               },
               "expected": {
                 "$ref": "#/components/schemas/StateVersion"
@@ -8339,6 +9004,100 @@
         },
         "additionalProperties": false
       },
+      "CommandRequest_SetupCommand": {
+        "type": "object",
+        "description": "Preserve this entire request, including the ID, for every delivery of an\nintention. New intentions require new client-generated cryptographic IDs.\nConcrete command types define all targets, parameters and original versions.\nThe Value specialization in OpenAPI describes only this envelope, not an\nimplemented operation or a substitute for concrete command validation.",
+        "required": [
+          "id",
+          "operation",
+          "parameters"
+        ],
+        "properties": {
+          "id": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "maxItems": 16,
+            "minItems": 16
+          },
+          "operation": {
+            "type": "string"
+          },
+          "parameters": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "inspect"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "expected",
+                  "confirmed",
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "initialize"
+                    ]
+                  },
+                  "confirmed": {
+                    "type": "boolean"
+                  },
+                  "expected": {
+                    "$ref": "#/components/schemas/StateVersion"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "expected",
+                  "initialization",
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "cancel"
+                    ]
+                  },
+                  "expected": {
+                    "$ref": "#/components/schemas/StateVersion"
+                  },
+                  "initialization": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "maximum": 255,
+                      "minimum": 0
+                    },
+                    "maxItems": 16,
+                    "minItems": 16
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "CommandRequest_TrashCard": {
         "type": "object",
         "description": "Preserve this entire request, including the ID, for every delivery of an\nintention. New intentions require new client-generated cryptographic IDs.\nConcrete command types define all targets, parameters and original versions.\nThe Value specialization in OpenAPI describes only this envelope, not an\nimplemented operation or a substitute for concrete command validation.",
@@ -8511,6 +9270,89 @@
         },
         "additionalProperties": false
       },
+      "CommandRequest_UpdateCommand": {
+        "type": "object",
+        "description": "Preserve this entire request, including the ID, for every delivery of an\nintention. New intentions require new client-generated cryptographic IDs.\nConcrete command types define all targets, parameters and original versions.\nThe Value specialization in OpenAPI describes only this envelope, not an\nimplemented operation or a substitute for concrete command validation.",
+        "required": [
+          "id",
+          "operation",
+          "parameters"
+        ],
+        "properties": {
+          "id": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "maxItems": 16,
+            "minItems": 16
+          },
+          "operation": {
+            "type": "string"
+          },
+          "parameters": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "inspect"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "automatic",
+                  "channel",
+                  "expected",
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "configure"
+                    ]
+                  },
+                  "automatic": {
+                    "type": "boolean"
+                  },
+                  "channel": {
+                    "$ref": "#/components/schemas/UpdateChannel"
+                  },
+                  "expected": {
+                    "$ref": "#/components/schemas/StateVersion"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "check"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "CommandRequest_Value": {
         "type": "object",
         "description": "Preserve this entire request, including the ID, for every delivery of an\nintention. New intentions require new client-generated cryptographic IDs.\nConcrete command types define all targets, parameters and original versions.\nThe Value specialization in OpenAPI describes only this envelope, not an\nimplemented operation or a substitute for concrete command validation.",
@@ -8537,6 +9379,69 @@
         },
         "additionalProperties": false
       },
+      "CommandRequest_WriteArchiveUpload": {
+        "type": "object",
+        "description": "Preserve this entire request, including the ID, for every delivery of an\nintention. New intentions require new client-generated cryptographic IDs.\nConcrete command types define all targets, parameters and original versions.\nThe Value specialization in OpenAPI describes only this envelope, not an\nimplemented operation or a substitute for concrete command validation.",
+        "required": [
+          "id",
+          "operation",
+          "parameters"
+        ],
+        "properties": {
+          "id": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "maxItems": 16,
+            "minItems": 16
+          },
+          "operation": {
+            "type": "string"
+          },
+          "parameters": {
+            "type": "object",
+            "required": [
+              "upload",
+              "offset",
+              "chunk",
+              "final"
+            ],
+            "properties": {
+              "chunk": {
+                "type": "string",
+                "maxLength": 2097152
+              },
+              "final": {
+                "type": "boolean"
+              },
+              "offset": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "upload": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "CommandResponse_AbortedArchiveUpload": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/CommandSuccess_AbortedArchiveUpload"
+          },
+          {
+            "$ref": "#/components/schemas/CommandFailure"
+          }
+        ],
+        "description": "Transport JSON is explicitly tagged, never Rust Result's Ok/Err encoding.\nA success confirms the original completion, not the current object state.\nConstruct success only AFTER the storage transaction commits. Cancellation,\na lost response or uncertain commit must never be converted to success."
+      },
       "CommandResponse_AccessList": {
         "oneOf": [
           {
@@ -8552,6 +9457,17 @@
         "oneOf": [
           {
             "$ref": "#/components/schemas/CommandSuccess_AccessSnapshot"
+          },
+          {
+            "$ref": "#/components/schemas/CommandFailure"
+          }
+        ],
+        "description": "Transport JSON is explicitly tagged, never Rust Result's Ok/Err encoding.\nA success confirms the original completion, not the current object state.\nConstruct success only AFTER the storage transaction commits. Cancellation,\na lost response or uncertain commit must never be converted to success."
+      },
+      "CommandResponse_ArchiveUploadStatus": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/CommandSuccess_ArchiveUploadStatus"
           },
           {
             "$ref": "#/components/schemas/CommandFailure"
@@ -8651,6 +9567,17 @@
         "oneOf": [
           {
             "$ref": "#/components/schemas/CommandSuccess_CardTags"
+          },
+          {
+            "$ref": "#/components/schemas/CommandFailure"
+          }
+        ],
+        "description": "Transport JSON is explicitly tagged, never Rust Result's Ok/Err encoding.\nA success confirms the original completion, not the current object state.\nConstruct success only AFTER the storage transaction commits. Cancellation,\na lost response or uncertain commit must never be converted to success."
+      },
+      "CommandResponse_CleanupView": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/CommandSuccess_CleanupView"
           },
           {
             "$ref": "#/components/schemas/CommandFailure"
@@ -8823,6 +9750,17 @@
         ],
         "description": "Transport JSON is explicitly tagged, never Rust Result's Ok/Err encoding.\nA success confirms the original completion, not the current object state.\nConstruct success only AFTER the storage transaction commits. Cancellation,\na lost response or uncertain commit must never be converted to success."
       },
+      "CommandResponse_SetupView": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/CommandSuccess_SetupView"
+          },
+          {
+            "$ref": "#/components/schemas/CommandFailure"
+          }
+        ],
+        "description": "Transport JSON is explicitly tagged, never Rust Result's Ok/Err encoding.\nA success confirms the original completion, not the current object state.\nConstruct success only AFTER the storage transaction commits. Cancellation,\na lost response or uncertain commit must never be converted to success."
+      },
       "CommandResponse_SpaceArchive": {
         "oneOf": [
           {
@@ -8922,6 +9860,17 @@
         ],
         "description": "Transport JSON is explicitly tagged, never Rust Result's Ok/Err encoding.\nA success confirms the original completion, not the current object state.\nConstruct success only AFTER the storage transaction commits. Cancellation,\na lost response or uncertain commit must never be converted to success."
       },
+      "CommandResponse_UpdateView": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/CommandSuccess_UpdateView"
+          },
+          {
+            "$ref": "#/components/schemas/CommandFailure"
+          }
+        ],
+        "description": "Transport JSON is explicitly tagged, never Rust Result's Ok/Err encoding.\nA success confirms the original completion, not the current object state.\nConstruct success only AFTER the storage transaction commits. Cancellation,\na lost response or uncertain commit must never be converted to success."
+      },
       "CommandResponse_Value": {
         "oneOf": [
           {
@@ -8932,6 +9881,39 @@
           }
         ],
         "description": "Transport JSON is explicitly tagged, never Rust Result's Ok/Err encoding.\nA success confirms the original completion, not the current object state.\nConstruct success only AFTER the storage transaction commits. Cancellation,\na lost response or uncertain commit must never be converted to success."
+      },
+      "CommandSuccess_AbortedArchiveUpload": {
+        "type": "object",
+        "required": [
+          "status",
+          "result",
+          "replayed"
+        ],
+        "properties": {
+          "replayed": {
+            "type": "boolean"
+          },
+          "result": {
+            "type": "object",
+            "required": [
+              "upload",
+              "deleted"
+            ],
+            "properties": {
+              "deleted": {
+                "type": "boolean"
+              },
+              "upload": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "status": {
+            "$ref": "#/components/schemas/SuccessStatus"
+          }
+        },
+        "additionalProperties": false
       },
       "CommandSuccess_AccessList": {
         "type": "object",
@@ -9012,6 +9994,51 @@
               },
               "version": {
                 "$ref": "#/components/schemas/StateVersion"
+              }
+            },
+            "additionalProperties": false
+          },
+          "status": {
+            "$ref": "#/components/schemas/SuccessStatus"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CommandSuccess_ArchiveUploadStatus": {
+        "type": "object",
+        "required": [
+          "status",
+          "result",
+          "replayed"
+        ],
+        "properties": {
+          "replayed": {
+            "type": "boolean"
+          },
+          "result": {
+            "type": "object",
+            "required": [
+              "upload",
+              "bytes",
+              "finalized"
+            ],
+            "properties": {
+              "bytes": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "finalized": {
+                "type": "boolean"
+              },
+              "sha256": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "upload": {
+                "type": "string"
               }
             },
             "additionalProperties": false
@@ -9409,6 +10436,55 @@
               },
               "card": {
                 "$ref": "#/components/schemas/CardSnapshot"
+              }
+            },
+            "additionalProperties": false
+          },
+          "status": {
+            "$ref": "#/components/schemas/SuccessStatus"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CommandSuccess_CleanupView": {
+        "type": "object",
+        "required": [
+          "status",
+          "result",
+          "replayed"
+        ],
+        "properties": {
+          "replayed": {
+            "type": "boolean"
+          },
+          "result": {
+            "type": "object",
+            "required": [
+              "version",
+              "normal_ready"
+            ],
+            "properties": {
+              "normal_ready": {
+                "type": "boolean"
+              },
+              "plan": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CleanupPlan"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reset_epoch": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "version": {
+                "$ref": "#/components/schemas/StateVersion"
               }
             },
             "additionalProperties": false
@@ -10173,6 +11249,65 @@
         },
         "additionalProperties": false
       },
+      "CommandSuccess_SetupView": {
+        "type": "object",
+        "required": [
+          "status",
+          "result",
+          "replayed"
+        ],
+        "properties": {
+          "replayed": {
+            "type": "boolean"
+          },
+          "result": {
+            "type": "object",
+            "required": [
+              "phase",
+              "version"
+            ],
+            "properties": {
+              "initialization": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SetupId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "pending_expected": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/StateVersion"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "phase": {
+                "$ref": "#/components/schemas/SetupPhase"
+              },
+              "subject": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "version": {
+                "$ref": "#/components/schemas/StateVersion"
+              }
+            },
+            "additionalProperties": false
+          },
+          "status": {
+            "$ref": "#/components/schemas/SuccessStatus"
+          }
+        },
+        "additionalProperties": false
+      },
       "CommandSuccess_SpaceArchive": {
         "type": "object",
         "required": [
@@ -10192,7 +11327,7 @@
             "properties": {
               "archive": {
                 "type": "string",
-                "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+                "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
               }
             },
             "additionalProperties": false
@@ -10616,6 +11751,105 @@
               },
               "space": {
                 "type": "string"
+              },
+              "version": {
+                "$ref": "#/components/schemas/StateVersion"
+              }
+            },
+            "additionalProperties": false
+          },
+          "status": {
+            "$ref": "#/components/schemas/SuccessStatus"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CommandSuccess_UpdateView": {
+        "type": "object",
+        "required": [
+          "status",
+          "result",
+          "replayed"
+        ],
+        "properties": {
+          "replayed": {
+            "type": "boolean"
+          },
+          "result": {
+            "type": "object",
+            "required": [
+              "version",
+              "automatic",
+              "channel",
+              "installed_version",
+              "installation_channel",
+              "status",
+              "manual_after_ms"
+            ],
+            "properties": {
+              "automatic": {
+                "type": "boolean"
+              },
+              "channel": {
+                "$ref": "#/components/schemas/UpdateChannel"
+              },
+              "failure": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/UpdateFailure"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "installation_channel": {
+                "type": "string"
+              },
+              "installed_version": {
+                "type": "string"
+              },
+              "last_attempt_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "minimum": 0
+              },
+              "last_success_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "minimum": 0
+              },
+              "manual_after_ms": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "next_automatic_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "minimum": 0
+              },
+              "release": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/UpdateRelease"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "$ref": "#/components/schemas/UpdateStatus"
               },
               "version": {
                 "$ref": "#/components/schemas/StateVersion"
@@ -11083,13 +12317,20 @@
       },
       "ImportSpace": {
         "type": "object",
-        "required": [
-          "archive"
-        ],
         "properties": {
           "archive": {
             "type": "string",
-            "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+            "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
+          },
+          "upload": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StagedArchive"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -11224,7 +12465,7 @@
         "properties": {
           "archive": {
             "type": "string",
-            "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+            "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
           }
         },
         "additionalProperties": false
@@ -11492,6 +12733,12 @@
           "include_trashed"
         ],
         "properties": {
+          "include_contents": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "include_trashed": {
             "type": "boolean"
           }
@@ -12334,6 +13581,12 @@
           "space"
         ],
         "properties": {
+          "include_column_contents": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "space": {
             "type": "string"
           }
@@ -12985,7 +14238,7 @@
         "properties": {
           "archive": {
             "type": "string",
-            "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+            "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
           },
           "expected": {
             "$ref": "#/components/schemas/StateVersion"
@@ -13006,7 +14259,7 @@
         "properties": {
           "archive": {
             "type": "string",
-            "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+            "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
           },
           "expected": {
             "$ref": "#/components/schemas/StateVersion"
@@ -13301,6 +14554,136 @@
         },
         "additionalProperties": false
       },
+      "SetupCommand": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "inspect"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "expected",
+              "confirmed",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "initialize"
+                ]
+              },
+              "confirmed": {
+                "type": "boolean"
+              },
+              "expected": {
+                "$ref": "#/components/schemas/StateVersion"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "expected",
+              "initialization",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "cancel"
+                ]
+              },
+              "expected": {
+                "$ref": "#/components/schemas/StateVersion"
+              },
+              "initialization": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "maximum": 255,
+                  "minimum": 0
+                },
+                "maxItems": 16,
+                "minItems": 16
+              }
+            }
+          }
+        ]
+      },
+      "SetupId": {
+        "type": "array",
+        "items": {
+          "type": "integer",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "maxItems": 16,
+        "minItems": 16
+      },
+      "SetupPhase": {
+        "type": "string",
+        "enum": [
+          "available",
+          "pending",
+          "initialized",
+          "blocked"
+        ]
+      },
+      "SetupView": {
+        "type": "object",
+        "required": [
+          "phase",
+          "version"
+        ],
+        "properties": {
+          "initialization": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SetupId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pending_expected": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StateVersion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "phase": {
+            "$ref": "#/components/schemas/SetupPhase"
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "$ref": "#/components/schemas/StateVersion"
+          }
+        },
+        "additionalProperties": false
+      },
       "SpaceArchive": {
         "type": "object",
         "required": [
@@ -13309,7 +14692,7 @@
         "properties": {
           "archive": {
             "type": "string",
-            "pattern": "^([0-9a-f]{2}){1,1048576}(?![\\s\\S])"
+            "pattern": "^([0-9a-f]{2}){1,134217728}(?![\\s\\S])"
           }
         },
         "additionalProperties": false
@@ -13440,6 +14823,28 @@
             "propertyNames": {
               "type": "string"
             }
+          }
+        },
+        "additionalProperties": false
+      },
+      "StagedArchive": {
+        "type": "object",
+        "required": [
+          "upload",
+          "bytes",
+          "sha256"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "upload": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -13894,6 +15299,219 @@
           }
         },
         "additionalProperties": false
+      },
+      "UpdateChannel": {
+        "type": "string",
+        "enum": [
+          "stable",
+          "nightly"
+        ]
+      },
+      "UpdateCommand": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "inspect"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "automatic",
+              "channel",
+              "expected",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "configure"
+                ]
+              },
+              "automatic": {
+                "type": "boolean"
+              },
+              "channel": {
+                "$ref": "#/components/schemas/UpdateChannel"
+              },
+              "expected": {
+                "$ref": "#/components/schemas/StateVersion"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "check"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "UpdateFailure": {
+        "type": "string",
+        "enum": [
+          "network",
+          "invalid_feed",
+          "rate_limited",
+          "interrupted"
+        ]
+      },
+      "UpdateRelease": {
+        "type": "object",
+        "required": [
+          "version",
+          "channel",
+          "url"
+        ],
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/UpdateChannel"
+          },
+          "url": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateStatus": {
+        "type": "string",
+        "enum": [
+          "never",
+          "checking",
+          "current",
+          "available",
+          "failed"
+        ]
+      },
+      "UpdateView": {
+        "type": "object",
+        "required": [
+          "version",
+          "automatic",
+          "channel",
+          "installed_version",
+          "installation_channel",
+          "status",
+          "manual_after_ms"
+        ],
+        "properties": {
+          "automatic": {
+            "type": "boolean"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/UpdateChannel"
+          },
+          "failure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "installation_channel": {
+            "type": "string"
+          },
+          "installed_version": {
+            "type": "string"
+          },
+          "last_attempt_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "last_success_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "manual_after_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "next_automatic_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "release": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateRelease"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/UpdateStatus"
+          },
+          "version": {
+            "$ref": "#/components/schemas/StateVersion"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WriteArchiveUpload": {
+        "type": "object",
+        "required": [
+          "upload",
+          "offset",
+          "chunk",
+          "final"
+        ],
+        "properties": {
+          "chunk": {
+            "type": "string",
+            "maxLength": 2097152
+          },
+          "final": {
+            "type": "boolean"
+          },
+          "offset": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "upload": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       }
     },
     "securitySchemes": {
@@ -13902,5 +15520,6 @@
         "scheme": "bearer"
       }
     }
-  }
+  },
+  "x-command-response-timeout-ms": 60000
 }

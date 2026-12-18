@@ -1,5 +1,22 @@
 # Проверка Android-окружения в Linux (P00.06)
 
+CI.20: матрица Android сокращена с 20 до 7 обязательных suites (`product-native`,
+`product-arm64`, `shell`, `shell-arm64`, `pairing-standard`, `pairing-tags`,
+`pairing-positions-agent`), итоговый gate `android` требует успеха всех семи.
+Общие Android infra/installer/compiler-failure negative controls, сохранение
+SDK-кэша и пробы всех 4 ABI перенесены в обязательный `product-native` (с
+перекрытием `--android-prepare` и загрузки эмулятора `-cores 4`). `product-arm64`
+выполняет `--android-abi` (release `aarch64` и `checkUnsafe` обоих ABI без
+`setup-java` и без дублирующего `product-x86_64`). `shell` и три парных suite
+ставят только нужные Rust targets, кэшируют Gradle по `ui/src-tauri/` и
+используют четыре однописательских кэша `zedone-rust-v2`; в парных suites
+подготовка APK и хост-бинарников перекрывается с загрузкой эмулятора.
+Устаревшие prototype Android jobs удалены из обязательного CI; детали и
+локальные проверки — в [ci-checks.md](ci-checks.md) и
+[EV-227](../agent/verification/EV-227-ci-test-optimization.md).
+
+Ниже сохранена история распределения CI.12–FIX.17 и инструкция локального воспроизведения.
+
 CI.12: проверки распределены между параллельными `product-native`,
 `product-arm64`, `prototype-native`, `prototype-ui`, `shell`, `pairing` и
 `shell-arm64` jobs с отдельными SDK и прежним лимитом 15 минут на job.
@@ -66,16 +83,19 @@ CI.14: один SDK writer prototype-native сохраняет bundle после
 Android tools выполните также Verify SDK identity and install pinned Rust
 targets из workflow. Размер/эффект caches — [EV-120](../agent/verification/EV-120-ci-tool-caches.md).
 
-Текущее распределение CI.13: двенадцать обязательных suites; product-native
+Текущее распределение с FIX.17: двадцать обязательных suites; product-native
 исполняет runtime, product-x86_64/product-arm64 — отдельные ABI release/unsafe
 builds, prototype-arm64 собирает прежние APK/instrumentation без AVD.
-Pairing разделён на pairing-fields, pairing-placements, pairing-positions-cross
-и pairing-positions-same,
-каждый со своим AVD/production bootstrap/acceptance APK/полной очисткой и
+Три теговых набора используют pairing-tags-convergence/pairing-tags-names/
+pairing-tags-deletion с существующими selectors вместо одного общего job.
+Остальные pairing slices сохраняются; каждый со своим AVD/production
+bootstrap/acceptance APK/полной очисткой и
 восстановлением исходного APK и app files. Prototype-native/prototype-ui/
 shell/shell-arm64 сохранены. `android` требует успеха всей матрицы; 15m на
 suite и 1m на aggregate прежние. Команды полных локальных запусков совместимы;
 матрица владельцев и ограничения измерений — в [проверках CI](ci-checks.md).
+Новый actual CI/время разделённых tags подтверждаются в
+[EV-186](../agent/verification/EV-186-android-tag-ci-slices.md).
 
 Workflow запускается при PR и push в `main`, затрагивающем его, скрипты Android/Tauri CI, JSON версий или `prototypes/`. Push feature-ветки отдельно не запускается. После интеграции в основную ветку доступен **Actions → Android environment and prototype → Run workflow**. Журнал запуска сохраняет версии инструментов, SDK и образ runner; результаты исходной приёмки среды — в [EV-009](../agent/verification/EV-009-android-environment-ci.md), оптимизации — в [EV-028](../agent/verification/EV-028-pr-checks.md). Состояние конкретной машины хранится только в `docs/reports/state.json`.
 

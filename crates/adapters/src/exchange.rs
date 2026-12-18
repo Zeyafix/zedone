@@ -1,5 +1,6 @@
 use crate::{device_host::DeviceHost, network, pairing::PendingSession, secrets::SecretStore};
 use serde::de::DeserializeOwned;
+use std::time::Duration;
 use zedone_core::{
     access::{Credential, RequiredAccess, SpacePermission, with_authorized},
     command::Command,
@@ -10,6 +11,9 @@ use zedone_core::{
     },
     wire::{CommandRequest, CommandResponse},
 };
+
+const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(15);
+const PAGE_START_WINDOW: Duration = Duration::from_secs(10);
 
 fn failure(code: ErrorCode) -> CommandError {
     CommandError { code }
@@ -128,7 +132,7 @@ impl<S: SecretStore + 'static> DeviceHost<S> {
                     let input: Run =
                         serde_json::from_slice(body).map_err(|_| ErrorCode::InvalidRequest)?;
                     tokio::time::timeout(
-                        std::time::Duration::from_secs(15),
+                        EXCHANGE_TIMEOUT,
                         self.exchange_space(&session, &input.space, key),
                     )
                     .await
@@ -151,6 +155,7 @@ impl<S: SecretStore + 'static> DeviceHost<S> {
         space: &str,
         key: &str,
     ) -> Result<serde_json::Value, ErrorCode> {
+        let started = tokio::time::Instant::now();
         if !zedone_core::invitations::valid_id(space) {
             return Err(ErrorCode::InvalidRequest);
         }
@@ -223,6 +228,9 @@ impl<S: SecretStore + 'static> DeviceHost<S> {
                 pulled = true;
                 break;
             }
+            if started.elapsed() >= PAGE_START_WINDOW {
+                break;
+            }
         }
         let (s, p) = (space.clone(), pairing.clone());
         let exists = self
@@ -235,7 +243,10 @@ impl<S: SecretStore + 'static> DeviceHost<S> {
             })
             .await
             .map_err(|e| CommandError::from(e).code)?;
-        if !exists || !pulled {
+        if !exists
+            || !pulled
+            || (writable && received > 0 && started.elapsed() >= PAGE_START_WINDOW)
+        {
             return Ok(
                 serde_json::json!({"space":space,"state":"in_progress","received":received,"sent":0}),
             );
@@ -284,6 +295,9 @@ impl<S: SecretStore + 'static> DeviceHost<S> {
                         serde_json::json!({"space":space,"state":"up_to_date","received":received,"sent":sent}),
                     );
                 }
+                if started.elapsed() >= PAGE_START_WINDOW {
+                    break;
+                }
             }
         } else {
             return Ok(
@@ -314,11 +328,9 @@ impl<S: SecretStore + 'static> DeviceHost<S> {
             if current.request.parameters.request != session.request.parameters.request {
                 break;
             }
-            let _ = tokio::time::timeout(
-                std::time::Duration::from_secs(15),
-                self.exchange_space(&current, &space, key),
-            )
-            .await;
+            let _ =
+                tokio::time::timeout(EXCHANGE_TIMEOUT, self.exchange_space(&current, &space, key))
+                    .await;
         }
         Ok(())
     }

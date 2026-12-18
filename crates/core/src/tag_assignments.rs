@@ -67,7 +67,7 @@ pub fn inspect(
 ) -> CommandResult<Execution<CardTags>> {
     let p = &request.parameters;
     validate(request, &p.space, &p.card)?;
-    replay::execute(
+    replay::execute_read::<InspectCardTags, _>(
         tx,
         credential,
         clock,
@@ -76,7 +76,6 @@ pub fn inspect(
             permission: SpacePermission::Read,
         }],
         request.id,
-        p,
         |tx| {
             Ok(CardTags {
                 card: tx.card_snapshot(&p.space, &p.card)?,
@@ -123,10 +122,10 @@ pub fn resolve(
                     code: ErrorCode::Conflict,
                 });
             }
-            for state in std::iter::once(tx.space_snapshot(&p.space)?.state).chain(
+            for state in std::iter::once(tx.space_state(&p.space)?).chain(
                 card.columns
                     .iter()
-                    .map(|column| tx.column_snapshot(&p.space, column).map(|c| c.state))
+                    .map(|column| tx.column_state(&p.space, column))
                     .collect::<CommandResult<Vec<_>>>()?,
             ) {
                 match state {

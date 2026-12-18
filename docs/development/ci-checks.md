@@ -9,8 +9,114 @@ trusted workflow46193663308. Автоматически отменённые с�
 suites на одном SHA, даже если сводка показывает только последние PR checks.
 При native отказе читать checks head/test-merge и сохранять исходный
 cancelled run до адресного повтора; успешная PR матрица не отменяет push отказ.
-Reversal settings/readback выполнен, merge flows
-ещё проверяются; итоговый источник приёмки — EV-170/EV-171 и журнал.
+Возврат settings/readback/reapply, ordinary/nightly promotion/hotfix/return
+и pinned release-source проверены: P08.00 принят в scope EV-170/EV-171.
+Полная поставка/критерий T11 остаются последующими шагами, без нового UI claim.
+
+## Оптимизация тестов, кэшей и матрицы CI — CI.20
+
+CI.20 сокращает полную применимую матрицу с 39 до 23 outcomes (11 host, 9 Android,
+3 Windows environment) и число активных параллельных runner jobs с 31 до 16
+(4 Linux без `max-parallel: 2`, 4 Windows, 7 Android, 1 Windows environment),
+чтобы не упираться в лимит 20 одновременных runners, без ослабления проверок,
+strict aggregates, SHA-pinning, `contents: read`, `--locked --offline` и запрета
+`unsafe_code`. Четыре обязательных gate (`check (ubuntu-24.04)`,
+`check (windows-2025)`, `android`, `environment (windows-2025)`) и пути workflow
+сохранены.
+
+- **Удалены устаревшие prototype CI jobs**: после завершения P01–P08 сняты
+  обязательные `prototype-ui`, `prototype-native` и `prototype-arm64`; активные
+  guards (`check-host-ci-suites.mjs`, `check-android-ci-suites.mjs`,
+  `check-android-webview-target.mjs`) перенесены в `scripts/check-product.mjs`
+  (`--host-tests` и полный режим). Локальные команды `prototypes/` сохранены.
+- **Сжата матрица Android (20 → 7 suites)**:
+  - `product-native`: владелец Android infra controls, negative control отказа
+    компилятора, записи SDK-кэша, всех 4 ABI probes и перекрытия
+    `--android-prepare` с загрузкой эмулятора;
+  - `product-arm64`: запускает `--android-abi` (`aarch64` release + `checkUnsafe`
+    для `aarch64-linux-android` и `x86_64-linux-android`, без дублирующего
+    `product-x86_64` и без `setup-java`);
+  - `shell` и `shell-arm64`: прежний UI/ARM64 APK; `:app:assemble*AndroidTest`
+    пропускается для `--pairing-acceptance` и `--no-android-test`;
+  - три парных suite вместо двенадцати (`pairing-standard`, `pairing-tags` через
+    `--ci-tags`, `pairing-positions-agent`) сохраняют все сценарии, тайм-ауты
+    240s/25s, TLS/права/replay/restart/reverse и SHA-restoration/cleanup;
+    `prepare-android-shell-ci.sh` перекрывает сборку production/acceptance APK,
+    хост-теста `zedone-adapters` и `zedone` CLI с загрузкой эмулятора (`-cores 4`,
+    целевые Rust targets по suite).
+- **Кэши и подготовка инструментов**:
+  - введены однописательские пространства `zedone-rust-v2` на host и 4
+    изолированных Android-пространства (`android-product-native`,
+    `android-product-arm64`, `android-shell-x86_64` с писателем `pairing-standard`,
+    `android-shell-arm64`);
+  - Gradle `cache-dependency-path` исправлен на `ui/src-tauri/`; Tauri CLI
+    оставлен только для `shell`/`pairing-*` (`shell` — единственный писатель);
+  - `setup-node` пропущен в `product`/`product-build`; на Windows Playwright
+    ставит `--only-shell chromium` без `--with-deps` (на Linux `--with-deps`
+    сохранён).
+- **Сборка и параллелизация тестов без потери assertions**:
+  - `scripts/comment-policy.json` сузил область `ui/src-tauri/gen/android/app/src`
+    до отслеживаемых путей (`main/java`, `main/res`, `main/AndroidManifest.xml`,
+    `androidTest`), чтобы сгенерированные `jniLibs/` и `assets/` не вызывали
+    повторную сборку `crates/core/build.rs` внутри Gradle `android-studio-script`;
+    `scripts/source-comments.mjs` объединяет проверку `.ps1` в один вызов `pwsh`
+    с прежней `XDG_*`-изоляцией и узким `cargo:rerun-if-changed`;
+  - `scripts/check-product.mjs` собирает release с `--lib --bins` (тестовые цели
+    остаются под `clippy --all-targets`, `cargo test` и `checkUnsafe`), а
+    `checkUnsafe()` проверяет все bin/test цели одним параллельным `cargo check
+    --workspace --bins --tests --all-features --keep-going` по имени цели и
+    каноническому пути файла;
+  - `scripts/check-ui.mjs` в `--conflicts` собирает только `--example shell-fixture`,
+    в `--main` собирает `zedone` через `ui/src-tauri/Cargo.toml` для переиспользования
+    скомпилированных крейтов и запускает `check-ui-large-import.mjs` на уже
+    собранном `debug/examples/shell-fixture` (с `opt-level = 2` у `automerge` и
+    `miniz_oxide`, без повторной `--release`-пересборки `shell-fixture`);
+  - в `crates/storage` `busy_timeout` для основных и preflight-соединений SQLite
+    согласован с `daily_backup` (`5s` вместо `1s`) для устойчивости при дисковой
+    нагрузке; защитные потолки `timeout-minutes` для холодных прогонов сохранены
+    (15m для Android и Windows `product`/`shell`, 12m для Windows `product-build`/
+    `shell-conflicts`, 10m для Linux);
+  - `[profile.dev.package.automerge]` и `[profile.dev.package.miniz_oxide]`
+    получили `opt-level = 2` (крейты workspace остаются в полном debug);
+    из `crates/storage/src/snapshot/tests.rs` убраны неиспользуемые вызовы
+    `doc.get_change_by_hash()` при сохранении всех 42 577 изменений и проверок;
+    два последовательных цикла в `crates/adapters/tests/commands/acceptance.rs`
+    разделены на 26 параллельных `#[tokio::test]`; `check-ui-browser.mjs`
+    разбивает `--main` на 5 параллельных срезов (`setup`, `workspace`, `editor`,
+    `board`, `touch`) и выполняет 12 изолированных `--conflicts` сценариев с
+    параллелизмом 3; `check-ui-installation-cleanup.mjs` переиспользует браузер
+    на каждый `executablePath` (параллелизм 3); `prototypes/scripts/check-ci-rust.mjs`
+    выполняет 30 PowerShell-кейсов в одном запуске `pwsh`.
+
+Локальные проверки и замеры компонентов зафиксированы в
+[EV-227](../agent/verification/EV-227-ci-test-optimization.md); фактическое
+wall-time `< 10` минут в GitHub Actions подтверждается удалённым прогоном CI
+после публикации ветки (с прогревом новых кэшей `zedone-rust-v2` на первом прогоне).
+
+## Android tags: отдельные бюджеты трёх fixtures — FIX.17
+
+PR161/head9fe6e6a дважды исчерпал15m общего `pairing-tags`: все три
+изолированных child suites и SHA-restorations прошли, но завершение job
+не уложилось в бюджет. Исходные failures сохранены; это не принятый CI.
+FIX.17 заменяет один matrix job тремя обязательными владельцами существующих
+selectors: `pairing-tags-convergence` → `--tags-convergence`,
+`pairing-tags-names` → `--tags-names`, `pairing-tags-deletion` → `--tags-deletion`.
+Каждый сохраняет подготовку production/acceptance APK, свой полный fixture,
+TLS/права/replay/restart/reverse/SHA-restoration/OS-key/rule/outer cleanup.
+
+Сценарии, таймауты240s/25s и15m на job не меняются. `--tags`, полный default
+и служебный dispatcher `pairing-tags` сохраняют совместимость. Guard
+проверяет точное объединение трёх CI selectors с прежним `--tags`, полный
+порядок подготовки и отказ/сигнал каждого шага. Итоговый Android gate требует
+все20 suites; при полной применимости ожидается39 outcomes (22 Android,
+14 host,3 Windows environment), четыре required gates прежние. Подготовка
+трёх jobs повторяется, поэтому уменьшение общих runner-минут не обещается.
+Фактическое время/новый полный CI и интеграция проверяются отдельно;
+[EV-186](../agent/verification/EV-186-android-tag-ci-slices.md).
+LOG-1123: FIX.17 принят PR162/head581920e → nightlyea5d5e3 после всех39
+SUCCESS/required4; три actual tags jobs со всей restoration/cleanup завершены
+в прежних15m. GAP-048 resolved в scope объединённого job; исходные отказы
+сохранены, будущая длительность и экономия runner-минут не гарантируются.
 
 ## Источник PR main — P08.00.2.1
 
@@ -30,9 +136,10 @@ gates и их матрицы сохраняются. Исходный PR сам�
 описаны в [процессе разработки и выпуска](release-workflow.md).
 Новые события не ограничиваются paths; три routing jobs выбирают прежние
 полные матрицы, четыре итоговых checks завершаются и при ожидаемом пропуске.
-При всех затронутых областях ожидается 37 jobs: прежние 32, отдельная
-Windows environment suite/gate и три routing jobs. GitHub CI этого среза
-ещё не принят. Ниже сохранена история исходных матриц и измерений.
+До FIX.17 при всех затронутых областях ожидалось 37 jobs: прежние 32,
+отдельная Windows environment suite/gate и три routing jobs. Текущий состав
+после разделения tags описан выше. Ниже сохранена история исходных матриц
+и измерений.
 
 ## Linux shell: основные UI и conflicts/pairing отдельно — FIX.08
 
@@ -48,7 +155,7 @@ Linux теперь использует прежние режимы Windows: `sh
 strict aggregate требует успеха всей матрицы. Существующий shell-conflicts
 namespace получает read-only seed от shell; cache keys/owners/writer policy
 прежние. Подготовка двух jobs повторяется, экономия runner-minutes не обещается.
-Текущая ожидаемая матрица32: пять Linux, шесть Windows, восемнадцать Android,
+Исходная матрица FIX.08 содержала32: пять Linux, шесть Windows, восемнадцать Android,
 три strict aggregates. Routing guard проверяет union режимов, ошибки/сигналы
 каждого шага, точные команды обеих ОС и aggregate. Оба раздельных Linux UI jobs
 и полный CI32 SUCCESS на671180a, PR129 интегрированa41e762; wall/runner-minutes
@@ -243,6 +350,13 @@ SHA-256 проверяется до распаковки, `source.properties` �
 версии, полная матрица, проверки и бюджеты не меняются. Отказ загрузки,
 неверный hash, отсутствие metadata и неверная revision проверяются отдельно.
 Исходный CI-отказ и новый запуск — EV-140/GAP-045.
+
+В проверке `prototype-native` на Windows тестовый ZIP создаёт и распаковывает
+модуль Python `zipfile`. Временная команда `unzip` проверяет аргументы из
+workflow и доступна только внутри теста. Это позволяет запускать проверку
+в Git Bash без установленного `unzip`. В Linux используется штатный `unzip`.
+Тест сверяет содержимое извлечённого файла и при ошибках метаданных,
+а при несовпадении SHA-256 проверяет, что распаковка не началась.
 
 P06.12 добавляет самостоятельный `pairing-agent`: прямой CLI/HTTP-доступ
 с ПК к Service открытого APK собственным ограниченным ключом, без обмена.
@@ -861,3 +975,73 @@ path-aware файловым стендом, проверяя связь writer/r
 нечитаемый лог и отсутствие тестового секрета в выводе; [EV-153](../agent/verification/EV-153-pairing-server-diagnostics.md).
 Исходный localStorage residue attempt 1 остаётся GAP-032 с неизвестной причиной;
 его строгая проверка не ослабляется и прошла в attempt 2.
+
+### Диагностика готовности парного Android fixture
+
+Диагностика сохраняет исходную ошибку Rust host и не повторяет ожидание
+готовности. Штатная cleanup/restoration выполняется прежним путём.
+Наблюдение process/marker/failed/public/namespace и `startup.stage` делит
+общий бюджет2s; каждому probe отводится до500ms и остатка общего бюджета.
+Готовность по-прежнему ожидается25s, полный Android job ограничен15m.
+
+Debug-only acceptance fixture отмечает этапы storage/bootstrap/namespace/
+host_start/listener_shutdown/load_identity/listener_start/publish. PID остаётся
+в sandbox; в вывод попадают только фиксированный этап и `process_match`
+(true/false/null) относительно наблюдаемого процесса. Это последовательные
+наблюдения, не атомарный снимок. Недоступность диагностики, старый marker или
+поздняя готовность не отменяют первоначальный failure. Stage-файл удаляется
+вместе с fixture; обычные debug/release сборки его не создают. Успешные повторы
+не доказывают исправление исходного startup failure; [EV-180](../agent/verification/EV-180-android-pairing-startup.md).
+
+
+## Регрессии большого переноса
+
+Host main (`bun run ui:check --main`) выполняет текущие IndexedDB browser
+checks и File tests, явно собирает release `shell-fixture` и запускает
+`check-ui-large-import.mjs` на архиве больше18 МиБ. Этот отдельный сценарий
+использует release для большого графа; обычные debug Rust/UI suites сохраняются.
+Runner выбирает release binary в текущем `CARGO_TARGET_DIR`, без fallback
+на старую debug fixture. CI-routing regression проверяет вызовы и порядок build.
+
+Android shell пересобирает APK/test APK, выполняет IndexedDB
+migration/отказы/restart/replay и native128 МиБ stream/hash/отказы с обязательным
+marker. Product Rust suites host/Android включают15511-change roundtrip,
+большие SAF IO requests и TLS9 МиБ positive/negative controls. Восстановленный
+cache не заменяет сборку и запуск текущих исходников. Подробности —
+[EV-200](../agent/verification/EV-200-large-transfer-ci.md).
+
+Routing action использует точные пути `./tests/...`: неявный путь Bun может
+работать как фильтр и захватить локальные ignored baseline-копии. Host
+runners используют абсолютные пути. Перед workspace-сценарием Android
+очищает отдельный namespace store-checks после последнего restart WebView;
+пустой localStorage и отсутствие завершённых intentions в IndexedDB проверяются
+отдельно. При отказе диагностика выводит категории записей без ключей/значений.
+Это не закрывает неизвестную причину прежнего GAP-032.
+
+Тест отмены update fetch использует paused clock Tokio и сигнал первого poll:
+shutdown не должен продвинуть виртуальное время. Реальная SQLite и очистка
+in-progress проверяются; скорость её записи не становится секундным лимитом
+для проверки отмены. Отрицательный контроль ожидания15s network timeout
+обязан отказать; runtime продукта и его deadlines не меняются.
+
+На PR170/88bb5ad три полных job исчерпали холодные бюджеты после добавления
+release fixture и пересборки native tests. Для `shell` теперь выделено15m
+на Linux и25m на Windows, для Android `product-native` —25m. Linux
+`product-build` получает15m для release и полного isolated unsafe контроля.
+Остальные host/Android jobs сохраняют10/20/15m, aggregates —1m, warm target —10m.
+Это переопределяет прежнее общее описание budgets выше. Порядок и состав
+проверок, runtime deadlines и критерии P09 не меняются; увеличение времени
+не принимает прежние cancelled jobs как passed. Guards исполняют выражения
+budget для каждого элемента матриц и сохраняют обязательность всех39 исходов.
+При изменении budgets сверяются все три независимых guard:
+`tests/ci-routing.test.mjs`, `prototypes/scripts/check-host-ci-suites.mjs` и
+`prototypes/scripts/check-android-ci-suites.mjs`. Каждый исполняет YAML
+expression и сверяет бюджет каждой suite.
+
+Конкурентный storage test различает безопасный отказ занятой SQLite до
+начала транзакции и stale после commit другого writer. После завершения
+обеих операций допустим один явный retry того же проигравшего запроса;
+финальный результат обязан быть StaleState. Реальный lock regression
+проверяет оба порядка winner, неизменённые JSON bytes/ID/version при retry,
+сохранность карточки/колонки и обратное восстановление. Случайный порядок
+первого конкурентного запуска и требование ровно одного winner сохраняются.

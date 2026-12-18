@@ -1,8 +1,10 @@
 import createClient from "openapi-fetch";
 import type { components, paths } from "../api/schema";
-import validateResponse, { operations, type Operation, type Parameters, type Response } from "../api/validate-response.js";
+import validateResponse, { archiveByteLimit, commandResponseTimeoutMs, operations, type Operation, type Parameters, type Response } from "../api/validate-response.js";
 export type { Operation, Response } from "../api/validate-response.js";
 type Schemas = components["schemas"];
+
+export { commandResponseTimeoutMs } from "../api/validate-response.js";
 
 export interface Intention { readonly subject: string; readonly operation: Operation; readonly body: string }
 export interface IntentionStore {
@@ -11,7 +13,7 @@ export interface IntentionStore {
   remove(id: string): Promise<void>;
   list(): Promise<string[]>;
 }
-export type Transport = (intention: Intention, signal: AbortSignal) => Promise<Response>;
+export type Transport = (intention: Intention, signal: AbortSignal) => Promise<unknown>;
 export type Delivery = { status: "completed"; response: Response } | { status: "pending"; response?: Response; reason?: "identity_changed" };
 export interface CredentialMaterial { readonly subject: string; readonly key: string }
 
@@ -49,7 +51,12 @@ export async function prepare<O extends Operation>(subject: string, operation: O
   const { bytes, id } = randomId();
   if (await store.load(id)) throw new Error("unavailable");
   const body = JSON.stringify({ id: Array.from(bytes), operation, parameters });
-  if (new TextEncoder().encode(body).byteLength > (["space.import", "space.recovery.restore", "space.recovery.inspect_missing", "space.recovery.restore_missing"].includes(operation) ? 3 * 1024 * 1024 : 65536)) throw new Error("invalid_request");
+  const limit = ["space.import", "space.recovery.restore", "space.recovery.inspect_missing", "space.recovery.restore_missing"].includes(operation)
+    ? archiveByteLimit * 2 + 65536
+    : operation === "archive.upload.write"
+      ? 2 * 1024 * 1024 + 65536
+      : 65536;
+  if (new TextEncoder().encode(body).byteLength > limit) throw new Error("invalid_request");
   await store.save(id, Object.freeze({ subject, operation, body }));
   return id;
 }
@@ -69,6 +76,8 @@ export function newCardId(): string { return randomId().id; }
 
 export function newTagId(): string { return randomId().id; }
 
+export function newUploadId(): string { return randomId().id; }
+
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 export class CommandClient {
   constructor(private readonly store: IntentionStore, private readonly transport: Transport) {}
@@ -76,6 +85,7 @@ export class CommandClient {
   async deliver(id: string): Promise<Delivery> {
     const intention = await this.store.load(id);
     if (!intention) throw new Error("missing_intention");
+    const timeoutMs = commandResponseTimeoutMs;
     let previous: Response | undefined;
     for (const [index, delay] of [0, 250, 1000].entries()) {
       if (delay) await pause(delay);
@@ -83,7 +93,7 @@ export class CommandClient {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const timeout = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => { controller.abort(); reject(new Error("outcome_unknown")); }, 10_000);
+          timer = setTimeout(() => { controller.abort(); reject(new Error("outcome_unknown")); }, timeoutMs);
         });
         const response = await Promise.race([this.transport(intention, controller.signal), timeout]);
         if (!validateResponse(response, intention.operation)) throw new Error("outcome_unknown");
@@ -125,13 +135,14 @@ export function httpTransport(baseUrl: string, credential: () => Promise<Credent
   };
 }
 
-export type Invoke = (command: string, args: Record<string, unknown>) => Promise<string>;
+export type Invoke = (command: string, args: Record<string, unknown>) => Promise<unknown>;
 export function ipcTransport(invoke: Invoke, credential: () => Promise<CredentialMaterial>): Transport {
   return async intention => {
     const { subject, key } = await credential();
     if (subject !== intention.subject) throw new IdentityChanged();
     const invocation: Schemas["IpcInvocation"] = { operation: intention.operation, request: intention.body };
-    return JSON.parse(await invoke("zedone_command", { invocation, credential: key })) as Response;
+    const response = await invoke("zedone_command", { invocation, credential: key });
+    return typeof response === "string" ? JSON.parse(response) : response;
   };
 }
 
@@ -142,15 +153,7 @@ export function webIntentionStore(storage: Pick<Storage, "getItem" | "setItem" |
     async load(id) {
       const text = storage.getItem(prefix + id);
       if (text === null) return undefined;
-      const value: unknown = JSON.parse(text);
-      if (!value || typeof value !== "object" || !("operation" in value) || !("body" in value) || !("subject" in value)
-          || Object.keys(value).sort().join(",") !== "body,operation,subject" || typeof value.subject !== "string" || !/^[a-f0-9]{32}$/.test(value.subject)
-          || typeof value.operation !== "string" || !operations.includes(value.operation as Operation) || typeof value.body !== "string") throw new Error("invalid_intention");
-      const request = JSON.parse(value.body);
-      if (!/^[a-f0-9]{32}$/.test(id) || request.operation !== value.operation || !Array.isArray(request.id)
-          || request.id.length !== 16 || request.id.some((byte: unknown) => typeof byte !== "number" || !Number.isInteger(byte) || byte < 0 || byte > 255)
-          || request.id.map((byte: number) => byte.toString(16).padStart(2, "0")).join("") !== id) throw new Error("invalid_intention");
-      return value as Intention;
+      return parseIntention(id, JSON.parse(text));
     },
     async remove(id) { storage.removeItem(prefix + id); },
     async list() {
@@ -162,4 +165,15 @@ export function webIntentionStore(storage: Pick<Storage, "getItem" | "setItem" |
       return ids.sort();
     },
   };
+}
+
+export function parseIntention(id: string, value: unknown): Intention {
+  if (!value || typeof value !== "object" || !("operation" in value) || !("body" in value) || !("subject" in value)
+      || Object.keys(value).sort().join(",") !== "body,operation,subject" || typeof value.subject !== "string" || !/^[a-f0-9]{32}$/.test(value.subject)
+      || typeof value.operation !== "string" || !operations.includes(value.operation as Operation) || typeof value.body !== "string") throw new Error("invalid_intention");
+  const request = JSON.parse(value.body);
+  if (!/^[a-f0-9]{32}$/.test(id) || !request || typeof request !== "object" || request.operation !== value.operation || !Array.isArray(request.id)
+      || request.id.length !== 16 || request.id.some((byte: unknown) => typeof byte !== "number" || !Number.isInteger(byte) || byte < 0 || byte > 255)
+      || request.id.map((byte: number) => byte.toString(16).padStart(2, "0")).join("") !== id) throw new Error("invalid_intention");
+  return value as Intention;
 }

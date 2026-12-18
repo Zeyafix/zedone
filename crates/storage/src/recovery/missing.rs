@@ -8,25 +8,18 @@ use zedone_core::{
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
 fn source(archive: &str) -> StorageResult<SpaceSnapshot> {
-    if archive.is_empty()
-        || archive.len() > MAX_ARCHIVE_BYTES * 2
-        || !archive.len().is_multiple_of(2)
-        || !archive
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return Err(invalid());
-    }
-    let bytes = (0..archive.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&archive[i..i + 2], 16).map_err(|_| invalid()))
-        .collect::<StorageResult<Vec<_>>>()?;
-    let snapshot = SpaceSnapshot::decode(&bytes, LIMITS).map_err(|_| invalid())?;
+    Ok(source_with_digest(archive)?.0)
+}
+
+fn source_with_digest(archive: &str) -> StorageResult<(SpaceSnapshot, [u8; 32])> {
+    let (snapshot, digest) =
+        SpaceSnapshot::decode_hex_changes_with_digest(archive, LIMITS).map_err(|_| invalid())?;
     if !crate::columns::valid_id(&snapshot.metadata().space) {
         return Err(invalid());
     }
-    Ok(snapshot)
+    Ok((snapshot, digest))
 }
 
 fn absent(connection: &rusqlite::Connection, space: &str) -> StorageResult<()> {
@@ -47,27 +40,27 @@ fn absent(connection: &rusqlite::Connection, space: &str) -> StorageResult<()> {
 fn state(
     connection: &rusqlite::Connection,
     snapshot: &SpaceSnapshot,
-    graph: &automerge::Automerge,
+    digest: &[u8; 32],
+    source: &graph::CompactSource,
 ) -> StorageResult<MissingRecoveryState> {
     let space = &snapshot.metadata().space;
     absent(connection, space)?;
-    let names = crate::spaces::snapshot(graph, space, true)?.names;
+    let names = crate::spaces::snapshot_summary_indexed(&source.graph, &source.index, space, true)?
+        .ok_or_else(invalid)?
+        .names;
     Ok(MissingRecoveryState {
         space: space.clone(),
         names,
-        version: state_version(
-            &("space-recovery-missing.v1", space),
-            &Sha256::digest(snapshot.encode(LIMITS).map_err(|_| invalid())?).as_slice(),
-        )?,
+        version: state_version(&("space-recovery-missing.v1", space), &digest.as_slice())?,
     })
 }
 
 impl MissingRecoveryStore for WriteContext<'_> {
     fn missing_recovery_state(&mut self, archive: &str) -> CommandResult<MissingRecoveryState> {
         let result = (|| {
-            let snapshot = source(archive)?;
-            let graph = graph::source(&snapshot)?;
-            state(self.connection(), &snapshot, &graph)
+            let (snapshot, digest) = source_with_digest(archive)?;
+            let compact = graph::build_source(&snapshot)?;
+            state(self.connection(), &snapshot, &digest, &compact)
         })();
         Ok(self.checked(result)?)
     }
@@ -78,18 +71,35 @@ impl MissingRecoveryStore for WriteContext<'_> {
         subject: &str,
     ) -> CommandResult<ImportedSpace> {
         let result = (|| {
-            let snapshot = source(&request.archive)?;
+            let (snapshot, digest) = source_with_digest(&request.archive)?;
             if snapshot.metadata().space != request.space {
                 return Err(invalid());
             }
-            let graph = graph::source(&snapshot)?;
+            let compact = graph::build_source(&snapshot)?;
             require_current(
                 request.expected,
-                state(self.connection(), &snapshot, &graph)?.version,
+                state(self.connection(), &snapshot, &digest, &compact)?.version,
             )?;
-            let changes = graph::plan(&graph, &snapshot)?;
+            let changes = graph::plan_missing(compact, &snapshot)?;
+            drop(snapshot);
             self.create_document(&request.space)?;
-            self.apply_changes(&request.space, changes)?;
+            let mut inserted_bumps = 0i64;
+            {
+                let mut insert = self.connection().prepare(
+                    "INSERT INTO changes(space, hash, bytes) VALUES (?1, ?2, ?3) ON CONFLICT(space, hash) DO NOTHING",
+                )?;
+                for change in &changes {
+                    let count = insert.execute((
+                        &request.space,
+                        change.hash().as_ref(),
+                        change.raw_bytes(),
+                    ))?;
+                    inserted_bumps = inserted_bumps
+                        .checked_add(count as i64)
+                        .ok_or(StorageError::Unavailable)?;
+                }
+            }
+            self.record_direct_space_write(&request.space, inserted_bumps)?;
             self.connection().execute(
                 "INSERT INTO access_spaces VALUES (?1, ?2, 1)",
                 (subject, &request.space),

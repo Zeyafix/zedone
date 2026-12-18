@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, markRaw, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { read, type Card, type SearchHit, type SearchResults } from "./workspace-api";
 
 const props = defineProps<{ space?: string; blocked: boolean; revision: number }>();
 const emit = defineEmits<{ open: [action: { kind: "card.read"; target: Card }, event: Event]; navigate: [] }>();
 const query = ref("");
 const scope = ref(props.space ? "space" : "all");
-const results = ref<SearchResults>();
+const results = shallowRef<SearchResults>();
 const loading = ref(false);
 const error = ref("");
 const input = ref<HTMLTextAreaElement>();
@@ -34,7 +34,7 @@ async function search() {
       query: query.value,
       scope: scope.value === "space" && props.space ? { kind: "space", space: props.space } : { kind: "all" },
     });
-    if (current === generation) results.value = result;
+    if (current === generation) results.value = markRaw(result);
   } catch (cause) {
     if (current !== generation) return;
     const code = cause instanceof Error ? cause.message : "unavailable";
@@ -78,7 +78,7 @@ defineExpose({ focus: () => input.value?.focus() });
           <p v-if="item.space.names.length !== 1" class="object-note">Варианты названия: {{ item.space.names.map(name => name || 'Без названия').join(' / ') }}</p>
           <section v-for="placement in placements(item.hits)" :key="placement.label" :aria-label="placement.label">
             <h4 v-if="placement.label === 'Конфликты' || item.hits.some(hit => hit.placement_conflict)">{{ placement.label }}</h4>
-            <ul class="search-hits">
+            <ul class="search-hits" :class="{ 'large-hits': placement.hits.length > 25 }">
               <li v-for="{ card, placement_conflict } in placement.hits" :key="card.card" :data-card="card.card">
                 <button class="card-title" :disabled="blocked" @click="emit('open', { kind: 'card.read', target: card }, $event)">{{ card.titles.length === 1 ? card.titles[0] : 'Конфликт заголовков' }}</button>
                 <p v-if="card.titles.length !== 1" class="search-text">{{ card.titles.join('\n\n') }}</p>

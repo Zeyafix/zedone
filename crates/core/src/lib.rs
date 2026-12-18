@@ -10,6 +10,8 @@ pub mod columns;
 pub mod command;
 pub mod daily_backup;
 pub mod error;
+pub mod installation_cleanup;
+pub mod installation_setup;
 pub mod invitations;
 pub mod maintenance;
 pub mod ordering;
@@ -27,7 +29,8 @@ pub mod tag_assignments;
 pub mod tag_deletion;
 pub mod tag_names;
 pub mod tags;
-mod text;
+pub mod text;
+pub mod updates;
 pub mod wire;
 
 use schema_descriptions::SchemaDescriptions;
@@ -36,12 +39,12 @@ use utoipa::OpenApi;
 #[derive(OpenApi)]
 #[openapi(
     info(title = "ZeDone API"),
-    paths(maintenance::execute_contract, backup_catalog::forget, backup_catalog::folders, backup_catalog::location, backup_catalog::catalog, backup_catalog::read, backup_catalog::delete, backup_catalog::change, backup_catalog::cleanup, backups::inspect, backups::retry, backups::delete, backups::read, access_commands::inspect, access_commands::revoke,
+    paths(installation_setup::execute_contract, installation_cleanup::execute_contract, updates::execute_contract, maintenance::execute_contract, backup_catalog::forget, backup_catalog::folders, backup_catalog::location, backup_catalog::catalog, backup_catalog::read, backup_catalog::delete, backup_catalog::change, backup_catalog::cleanup, backups::inspect, backups::retry, backups::delete, backups::read, access_commands::inspect, access_commands::revoke,
         access_commands::issue, access_commands::replace, access_commands::list,
         invitations::create, invitations::inspect, invitations::cancel, invitations::list,
         pairing::inspect, pairing::cancel, pairing::list, pairing::confirm, pairing::reject, pairing::unlink,
         sync::inspect, sync::select, sync::pause, sync::catalog, sync::pull, sync::push,
-        spaces::create, spaces::read, spaces::list, spaces::rename, snapshots::export, snapshots::import,
+        spaces::create, spaces::read, spaces::list, spaces::rename, snapshots::export, snapshots::import, snapshots::write_upload, snapshots::abort_upload,
         recovery::inspect, recovery::restore, recovery::read_backup, recovery::pause,
         recovery::missing::inspect, recovery::missing::restore,
         spaces::trash, spaces::restore, spaces::resolve_name, spaces::resolve_deletion,
@@ -57,7 +60,7 @@ use utoipa::OpenApi;
         tag_names::resolve,
         tag_deletion::resolve,
         search::search, cleanup::inspect_trash, cleanup::purge_trash, cleanup::resolve_purge, cleanup::inspect_history, cleanup::clear_history),
-    modifiers(&Security, &SchemaDescriptions),
+    modifiers(&Security, &SchemaDescriptions, &DeliveryPolicy),
     components(schemas(
         error::CommandError,
         replay::StateVersion,
@@ -69,6 +72,16 @@ use utoipa::OpenApi;
     ))
 )]
 pub struct ApiDoc;
+
+struct DeliveryPolicy;
+impl utoipa::Modify for DeliveryPolicy {
+    fn modify(&self, document: &mut utoipa::openapi::OpenApi) {
+        document.extensions.get_or_insert_default().insert(
+            "x-command-response-timeout-ms".into(),
+            serde_json::json!(wire::COMMAND_RESPONSE_TIMEOUT_MS),
+        );
+    }
+}
 
 struct Security;
 impl utoipa::Modify for Security {

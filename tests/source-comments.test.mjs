@@ -25,6 +25,8 @@ const cases = [
   ["a.ps1", '#Requires -Version 7.0\n$a = "# text"\n<# block #>\nWrite-Output $a # comment', 2],
   ["a.pro", '# comment\n-keep class app.Main # end', 2],
   ["a.pro", '-injars "libs/#data.jar"', 0],
+  ["a.iss", '[Setup]\nAppPublisherURL=https://example.org/\n; forbidden\n[Code]\nvar S: String;\nS := \'{app} and it\'\'s // data\'; { forbidden } (* forbidden *) // forbidden', 4],
+  ["a.iss", '#define Name "https://example.org" // forbidden\n[Setup]\nAppName={#Name}\n[Files]\nSource: "a"; DestDir: "{app}"', 1],
 ];
 
 for (const [file, text, count] of cases) test(`distinguishes comments and data in ${file}: ${text.slice(0, 35)}`, () => {

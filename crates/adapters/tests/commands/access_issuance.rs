@@ -435,10 +435,9 @@ async fn access_list_has_bounded_ordered_pages_and_receipts_are_not_current_stat
             "ok"
         );
     }
-    assert_eq!(
-        post(&service, "access.list", &body, &secret).await["result"],
-        initial["result"]
-    );
+    let repeated = post(&service, "access.list", &body, &secret).await;
+    assert_eq!(repeated["replayed"], false);
+    assert_eq!(repeated["result"]["entries"].as_array().unwrap().len(), 50);
     let page = post(
         &service,
         "access.list",

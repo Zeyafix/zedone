@@ -215,11 +215,14 @@ async fn search_follows_moves_completion_trash_restore_and_frozen_receipts_after
     assert_eq!(current.spaces[0].hits[1].card.completed, [true]);
     s.shutdown().await.unwrap();
     let s = Storage::open(dir.path().join("cards.db")).await.unwrap();
-    let old = find(&s, &a, 3, "Ёж", one()).await.unwrap();
-    assert!(old.replayed);
-    assert_eq!(old.result, original);
+    let repeated = find(&s, &a, 3, "Ёж", one()).await.unwrap();
+    assert!(!repeated.replayed);
+    assert_eq!(repeated.result, current);
+    assert_ne!(repeated.result, original);
     assert_eq!(find(&s, &a, 13, "Ёж", one()).await.unwrap().result, current);
-    rejected(find(&s, &a, 3, "", one()).await, ErrorCode::CommandMismatch);
+    let broadened = find(&s, &a, 3, "", one()).await.unwrap();
+    assert!(!broadened.replayed);
+    assert_eq!(ids(&broadened.result), [sid(8), sid(9)]);
 }
 
 async fn conflict(s: &Storage, target: u8, field: &'static str, values: Vec<String>) {
@@ -458,7 +461,7 @@ async fn search_orders_name_conflicts_and_equal_names_and_rechecks_narrowed_gran
     .await
     .unwrap();
     let secret = replacement.credential().0.to_vec();
-    let error = s
+    let narrowed = s
         .transact(move |ctx| {
             Ok(search::search(
                 ctx,
@@ -473,8 +476,10 @@ async fn search_orders_name_conflicts_and_equal_names_and_rechecks_narrowed_gran
                 ),
             )?)
         })
-        .await;
-    rejected(error, ErrorCode::AccessDenied);
+        .await
+        .unwrap();
+    assert!(!narrowed.replayed);
+    assert_eq!(order(&narrowed.result), [sid(1)]);
     rejected(
         find(&s, &member, 6, "", SearchScope::all()).await,
         ErrorCode::AccessDenied,
@@ -506,16 +511,15 @@ async fn search_receipt_failure_does_not_change_domain_data_and_can_be_retried()
     let (_dir, s, a) = setup().await;
     let original = run!(s, a, create, creation(1, 9)).unwrap().result;
     s.transact(|ctx|{ctx.connection().execute_batch("CREATE TRIGGER fail_search BEFORE INSERT ON command_results BEGIN SELECT RAISE(ABORT, 'injected'); END;")?;Ok(())}).await.unwrap();
-    rejected(find(&s, &a, 2, "", one()).await, ErrorCode::Unavailable);
+    let result = find(&s, &a, 2, "", one()).await.unwrap();
+    assert!(!result.replayed);
+    assert_eq!(result.result.spaces[0].hits[0].card, original);
     s.transact(|ctx| {
         ctx.connection().execute_batch("DROP TRIGGER fail_search")?;
         Ok(())
     })
     .await
     .unwrap();
-    let result = find(&s, &a, 2, "", one()).await.unwrap();
-    assert!(!result.replayed);
-    assert_eq!(result.result.spaces[0].hits[0].card, original);
     assert_eq!(fresh(&s, &a, 3, 9).await, original);
 }
 

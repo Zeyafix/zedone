@@ -7,15 +7,27 @@ use serde::{Deserialize, Serialize};
 use std::{io::Read, path::Path};
 use zedone_adapters::Service;
 
+#[cfg(not(target_os = "android"))]
+pub mod application;
 pub mod backup_folders;
+#[cfg(not(target_os = "android"))]
+pub mod desktop;
 #[cfg(target_os = "android")]
 pub mod devices;
 #[cfg(target_os = "android")]
 mod files;
+#[cfg(not(target_os = "android"))]
+mod http_address;
+#[cfg(not(target_os = "android"))]
+pub mod installation;
+#[cfg(not(target_os = "android"))]
+pub mod instance;
 #[cfg(all(target_os = "android", feature = "pairing-acceptance"))]
 mod pairing_acceptance;
 #[cfg(target_os = "android")]
 pub mod secrets;
+#[cfg(windows)]
+pub mod tray;
 pub mod web;
 
 #[derive(Deserialize, Serialize)]
@@ -44,10 +56,26 @@ pub struct Shell {
             std::sync::Arc<dyn zedone_adapters::device_control::DeviceControl>,
         )>,
     >,
-    _maintenance_listener: Option<zedone_adapters::maintenance::LocalListener>,
+    maintenance_listener: tokio::sync::Mutex<Option<zedone_adapters::maintenance::LocalListener>>,
 }
 
 impl Shell {
+    pub async fn shutdown(&self) -> Result<(), zedone_core::error::CommandError> {
+        if let Some(listener) = self.maintenance_listener.lock().await.take() {
+            listener.shutdown().await;
+        }
+        if let Some(maintenance) = &self.maintenance {
+            return maintenance.shutdown().await;
+        }
+        if let Some(devices) = &self.devices {
+            devices.shutdown().await;
+        }
+        if let Some(service) = &self.service {
+            service.storage_shutdown().await?;
+        }
+        Ok(())
+    }
+
     pub fn new(service: Option<Service>, credential_path: std::path::PathBuf) -> Self {
         #[cfg(windows)]
         let devices = service.as_ref().and_then(|service| {
@@ -75,7 +103,7 @@ impl Shell {
             devices,
             maintenance: None,
             resumed_devices: std::sync::Mutex::new(None),
-            _maintenance_listener: None,
+            maintenance_listener: tokio::sync::Mutex::new(None),
         }
     }
 
@@ -110,6 +138,7 @@ impl Shell {
             let service = self.current_service()?;
             let directory = self.credential_path.parent()?;
             let namespace = zedone_adapters::device_host::namespace(directory).ok()?;
+            register_cleanup_secrets(self.maintenance.as_ref()?, directory);
             let store = zedone_adapters::secrets::windows::WindowsSecrets::new(
                 namespace,
                 &directory.join("host-locks"),
@@ -131,14 +160,38 @@ impl Shell {
             None
         }
     }
+    pub async fn dispatch_json(&self, operation: &str, body: &[u8], key: &str) -> String {
+        if matches!(
+            operation,
+            "maintenance.execute" | "installation.cleanup" | "installation.setup"
+        ) && let Some(value) = &self.maintenance
+        {
+            return serde_json::to_string(&value.dispatch(operation, body, key).await)
+                .expect("serializable response");
+        }
+        if let Some(service) = self.current_service() {
+            return service.dispatch_json(operation, body, key).await;
+        }
+        serde_json::to_string(
+            &zedone_core::wire::CommandResponse::<serde_json::Value>::from(Err(
+                zedone_core::error::CommandError {
+                    code: zedone_core::error::ErrorCode::Unavailable,
+                },
+            )),
+        )
+        .expect("serializable error response")
+    }
+
     pub async fn dispatch(
         &self,
         operation: &str,
         body: &[u8],
         key: &str,
     ) -> zedone_core::wire::CommandResponse<serde_json::Value> {
-        if operation == "maintenance.execute"
-            && let Some(value) = &self.maintenance
+        if matches!(
+            operation,
+            "maintenance.execute" | "installation.cleanup" | "installation.setup"
+        ) && let Some(value) = &self.maintenance
         {
             return value.dispatch(operation, body, key).await;
         }
@@ -154,6 +207,13 @@ impl Shell {
     pub fn session(&self) -> Session {
         if self.current_service().is_none() {
             return Session::Unavailable;
+        }
+        if let Some(maintenance) = &self.maintenance {
+            match maintenance.setup_delivery_pending() {
+                Ok(true) => return Session::Unconfigured,
+                Ok(false) => {}
+                Err(_) => return Session::Unavailable,
+            }
         }
         let mut text = String::new();
         let mut file = match std::fs::File::open(&self.credential_path) {
@@ -183,17 +243,32 @@ impl Shell {
 }
 
 pub async fn open_shell(directory: &Path) -> Shell {
+    open_shell_with_backup_default(directory, None).await
+}
+
+pub async fn open_shell_with_backup_default(
+    directory: &Path,
+    backup_default: Option<std::path::PathBuf>,
+) -> Shell {
     let mut failure = None;
     let service = if std::fs::create_dir_all(directory).is_ok() {
-        match zedone_storage::Storage::open(directory.join("zedone.sqlite")).await {
-            Ok(storage) => match storage.recover_editing_sessions().await {
-                Ok(()) => Some(Service::new(storage).with_daily_backups()),
-                Err(error) => {
-                    failure = Some(format!("{error}"));
-                    let _ = storage.shutdown().await;
-                    None
+        match zedone_storage::Storage::open_with_backup_default(
+            directory.join("zedone.sqlite"),
+            backup_default.clone(),
+        )
+        .await
+        {
+            Ok(storage) => {
+                let _ = storage.cleanup_incomplete_uploads().await;
+                match storage.recover_editing_sessions().await {
+                    Ok(()) => Some(Service::new(storage).with_daily_backups()),
+                    Err(error) => {
+                        failure = Some(format!("{error}"));
+                        let _ = storage.shutdown().await;
+                        None
+                    }
                 }
-            },
+            }
             Err(error) => {
                 failure = Some(format!("{error}"));
                 None
@@ -203,27 +278,50 @@ pub async fn open_shell(directory: &Path) -> Shell {
         None
     };
     let mut shell = Shell::new(service.clone(), directory.join("local-session.json"));
-    match zedone_adapters::maintenance::Maintenance::open(
+    match zedone_adapters::maintenance::Maintenance::open_with_backup_default(
         directory.join("zedone.sqlite"),
         service,
         failure,
+        backup_default,
     )
     .await
     {
         Ok(controller) => {
+            #[cfg(windows)]
+            register_cleanup_secrets(&controller, directory);
             if let Some(device) = shell.devices.take() {
                 controller.register_device(device.clone());
                 *shell.resumed_devices.lock().expect("new lock") = Some((0, device));
             }
-            shell._maintenance_listener = controller.start_loopback().await.ok();
+            *shell.maintenance_listener.get_mut() = controller.start_loopback().await.ok();
             shell.maintenance = Some(controller);
         }
         Err(_) => {
-            shell.service = None;
-            shell.devices = None;
+            if let Some(devices) = shell.devices.take() {
+                devices.shutdown().await;
+            }
+            if let Some(service) = shell.service.take() {
+                let _ = service.storage_shutdown().await;
+            }
         }
     }
     shell
+}
+
+#[cfg(windows)]
+pub fn register_cleanup_secrets(
+    controller: &zedone_adapters::maintenance::Maintenance,
+    directory: &Path,
+) {
+    if let Ok(Some(namespace)) = zedone_adapters::device_host::existing_namespace(directory) {
+        let store = zedone_adapters::secrets::windows::WindowsSecrets::new(
+            namespace,
+            &directory.join("host-locks"),
+        );
+        controller.register_cleanup_secrets(std::sync::Arc::new(
+            zedone_adapters::maintenance::SecretCleaner::new(namespace, store),
+        ));
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -246,17 +344,16 @@ async fn zedone_command(
     state: tauri::State<'_, Shell>,
     invocation: zedone_core::wire::IpcInvocation,
     credential: String,
-) -> Result<String, ()> {
-    Ok(serde_json::to_string(
-        &state
-            .dispatch(
+) -> Result<tauri::ipc::Response, ()> {
+    Ok(tauri::ipc::Response::new(
+        state
+            .dispatch_json(
                 &invocation.operation,
                 invocation.request.as_bytes(),
                 &credential,
             )
             .await,
-    )
-    .expect("serializable response"))
+    ))
 }
 
 #[cfg(target_os = "android")]
@@ -275,7 +372,7 @@ mod entry_point {
                     .build(),
             )
             .setup(|app| {
-                let base = app.path().app_local_data_dir()?;
+                let base = std::fs::canonicalize(app.path().app_local_data_dir()?)?;
                 #[cfg(feature = "pairing-acceptance")]
                 tauri::async_runtime::block_on(super::pairing_acceptance::prepare_agent(&base))
                     .map_err(|_| "agent acceptance preparation failed")?;
@@ -287,6 +384,14 @@ mod entry_point {
                     super::devices::Devices::new(app.handle(), &directory, &shell)
                 }));
                 app.manage(shell);
+                let main_window = app
+                    .config()
+                    .app
+                    .windows
+                    .iter()
+                    .find(|window| window.label == "main")
+                    .ok_or("missing main WebView configuration")?;
+                tauri::WebviewWindowBuilder::from_config(app.handle(), main_window)?.build()?;
                 #[cfg(feature = "pairing-acceptance")]
                 super::pairing_acceptance::start(app.handle().clone());
                 Ok(())
@@ -297,6 +402,9 @@ mod entry_point {
                 super::zedone_command,
                 super::files::snapshot_file_open,
                 super::files::snapshot_file_save,
+                super::files::snapshot_file_read,
+                super::files::snapshot_file_write,
+                super::files::snapshot_file_close,
                 super::files::backup_folder_select,
                 super::files::maintenance_folder_select,
                 super::devices::device_host_start,

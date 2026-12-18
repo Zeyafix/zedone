@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
+import { mkdtemp, rm, readFile, open } from "node:fs/promises";
+import { archiveByteLimit } from "../api/validate-response.js";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
@@ -67,7 +68,7 @@ export async function checkSpaceTransfer(browser, executable) {
       async function choose(buffer = bytes) {
         const chooser = page.waitForEvent("filechooser");
         await button("Выбрать файл для импорта").click();
-        await (await chooser).setFiles({ name: "space.zedspace", mimeType: "application/octet-stream", buffer });
+        await (await chooser).setFiles(typeof buffer === "string" ? buffer : { name: "space.zedspace", mimeType: "application/octet-stream", buffer });
       }
       const chooser = page.waitForEvent("filechooser");
       await button("Выбрать файл для импорта").click();
@@ -76,7 +77,9 @@ export async function checkSpaceTransfer(browser, executable) {
       await choose();
       await button("Убрать выбранный файл").click();
       assert.equal((await command("space.list", { include_trashed: true })).spaces.length, 1);
-      await choose(Buffer.alloc(1024 * 1024 + 1));
+      const oversized = resolve(directory, "oversized.zedspace"), oversizedHandle = await open(oversized, "w");
+      try { await oversizedHandle.truncate(archiveByteLimit + 1); } finally { await oversizedHandle.close(); }
+      await choose(oversized);
       await panel.getByRole("alert").waitFor();
       assert.equal(await button("Импортировать выбранный файл").count(), 0);
       await choose(Buffer.from("corrupt"));

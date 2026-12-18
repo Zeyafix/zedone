@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile, open as openFile } from "node:fs/promises";
+import { archiveByteLimit } from "../api/validate-response.js";
 import { dirname, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -43,10 +44,12 @@ export async function checkReinstallation(browser, executable) {
       await open();
       async function choose(buffer = archive) {
         const chooser = page.waitForEvent("filechooser"); await button("Выбрать копию после переустановки").click();
-        await (await chooser).setFiles(buffer ? { name: "saved.zedspace", mimeType: "application/octet-stream", buffer } : []);
+        await (await chooser).setFiles(typeof buffer === "string" ? buffer : buffer ? { name: "saved.zedspace", mimeType: "application/octet-stream", buffer } : []);
       }
       await choose(null);
-      await choose(Buffer.alloc(1024 * 1024 + 1)); await panel.getByRole("alert").waitFor();
+      const oversized = resolve(directory, "oversized.zedspace"), oversizedHandle = await openFile(oversized, "w");
+      try { await oversizedHandle.truncate(archiveByteLimit + 1); } finally { await oversizedHandle.close(); }
+      await choose(oversized); await panel.getByRole("alert").waitFor();
       await choose(Buffer.from("bad")); await panel.getByRole("alert").waitFor();
       await choose(); await panel.getByRole("checkbox").waitFor();
       assert.equal(await button("Восстановить отсутствующее пространство").isEnabled(), false);

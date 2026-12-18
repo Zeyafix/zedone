@@ -7,7 +7,8 @@ assert.equal(Bun.version, versions.bun);
 const target = Bun.argv[2] || "x86_64";
 const release = Bun.argv[3] === "--release";
 const acceptance = Bun.argv[3] === "--pairing-acceptance";
-assert.ok(["x86_64", "aarch64"].includes(target) && (Bun.argv.length <= 3 || Bun.argv.length === 4 && (release || acceptance)));
+const noAndroidTest = Bun.argv[3] === "--no-android-test";
+assert.ok(["x86_64", "aarch64"].includes(target) && (Bun.argv.length <= 3 || Bun.argv.length === 4 && (release || acceptance || noAndroidTest)));
 for (const name of ["JAVA_HOME", "ANDROID_HOME", "NDK_HOME"]) assert.ok(process.env[name], `${name} required`);
 assert.ok((await Bun.file(resolve(process.env.NDK_HOME, "source.properties")).text()).includes(versions.android.ndk));
 const env = { ...process.env, RUSTUP_TOOLCHAIN: versions.rust, CARGO_NET_OFFLINE: "true", CARGO_TARGET_DIR: resolve(root, "../target") };
@@ -22,10 +23,12 @@ function run(args, cwd = root) {
   assert.equal(result.exitCode, 0, args.join(" "));
 }
 run(["cargo", `+${versions.rust}`, "metadata", "--manifest-path", "src-tauri/Cargo.toml", "--locked", "--offline", "--no-deps", "--format-version", "1"]);
-run(["cargo", `+${versions.rust}`, "tauri", "android", "build", ...(release ? [] : ["--debug"]), "--features", acceptance ? "android-shell,pairing-acceptance" : "android-shell", "--target", target, "--split-per-abi", "--apk", "--ci"]);
+const config = process.env.ZEDONE_ANDROID_TAURI_CONFIG;
+assert.ok(!config || release && process.env.ZEDONE_PACKAGE_PLATFORM === "android", "Package config requires an Android release build");
+run(["cargo", `+${versions.rust}`, "tauri", "android", "build", ...(release ? [] : ["--debug"]), ...(config ? ["--config", config] : []), "--features", acceptance ? "android-shell,pairing-acceptance" : "android-shell", "--target", target, "--split-per-abi", "--apk", "--ci"]);
 const arch = target === "aarch64" ? "arm64" : "x86_64";
 const profile = release ? "release" : "debug";
-if (!release) {
+if (!release && !acceptance && !noAndroidTest) {
   const gradleRoot = resolve(root, "src-tauri/gen/android");
   const gradle = resolve(gradleRoot, process.platform === "win32" ? "gradlew.bat" : "gradlew");
   const variant = target === "aarch64" ? "Arm64Debug" : "X86_64Debug";

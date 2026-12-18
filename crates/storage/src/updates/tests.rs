@@ -1,0 +1,366 @@
+use super::*;
+use crate::access::PendingAccess;
+use std::sync::Arc;
+use zedone_core::error::ErrorCode;
+
+fn release(version: &str, channel: UpdateChannel) -> UpdateRelease {
+    UpdateRelease {
+        version: version.into(),
+        channel,
+        url: "https://github.com/Zeyafix/zedone/releases".into(),
+    }
+}
+
+#[test]
+fn daily_manual_clock_and_inverse_settings() {
+    let mut s = State::default();
+    assert!(admit(&mut s, 10, false));
+    assert!(!admit(&mut s, DAY_MS + 10, true));
+    s.running = None;
+    assert!(!admit(&mut s, 9, true));
+    assert!(!admit(&mut s, DAY_MS + 9, false));
+    assert!(admit(&mut s, DAY_MS + 10, false));
+    s.running = None;
+    s.disabled = true;
+    assert!(!admit(&mut s, DAY_MS * 3, false));
+    assert!(admit(&mut s, DAY_MS * 3, true));
+    s.running = None;
+    s.disabled = false;
+    assert!(!admit(&mut s, DAY_MS * 3 + 59_999, true));
+    assert!(admit(&mut s, DAY_MS * 3 + 60_000, true));
+}
+
+#[test]
+fn stable_nightly_and_return_never_offer_downgrade_or_hide_failure() {
+    let build = UpdateBuild {
+        version: "0.1.0.2".into(),
+        channel: "nightly".into(),
+    };
+    let mut s = State {
+        stable: Some(release("0.1.0.1", UpdateChannel::Stable)),
+        nightly: Some(release("0.2.0.1", UpdateChannel::Nightly)),
+        success: Some(20),
+        ..State::default()
+    };
+    assert_eq!(view(&s, &build).status, UpdateStatus::Current);
+    s.channel = UpdateChannel::Nightly;
+    assert_eq!(view(&s, &build).release.unwrap().version, "0.2.0.1");
+    s.channel = UpdateChannel::Stable;
+    assert!(view(&s, &build).release.is_none());
+    s.failure = Some(UpdateFailure::Network);
+    assert_eq!(view(&s, &build).status, UpdateStatus::Failed);
+    assert_eq!(view(&s, &build).last_success_ms, Some(20));
+    for v in [
+        "1.2.3",
+        "1.2.3.4.5",
+        "01.2.3.4",
+        "1.2.-3.4",
+        "1.2.3.65536",
+        "1.2.3.4x",
+    ] {
+        assert!(parse_version(v).is_none(), "{v}");
+    }
+}
+
+async fn fixture() -> (tempfile::TempDir, Storage, Arc<PendingAccess>) {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::open(dir.path().join("zedone.sqlite"))
+        .await
+        .unwrap();
+    let access = Arc::new(PendingAccess::generate().unwrap());
+    let a = access.clone();
+    storage
+        .timed_transact(move |ctx, _| ctx.bootstrap_access(&a))
+        .await
+        .unwrap();
+    (dir, storage, access)
+}
+async fn command(
+    s: &Storage,
+    a: &PendingAccess,
+    id: u8,
+    parameters: UpdateCommand,
+) -> StorageResult<Execution<UpdateView>> {
+    s.update_command(
+        a.credential().0.to_vec(),
+        CommandRequest {
+            id: [id; 16],
+            operation: "updates.execute".into(),
+            parameters,
+        },
+        UpdateBuild::default(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn configure_replay_stale_fresh_rights_and_restart() {
+    let (dir, s, a) = fixture().await;
+    let initial = command(&s, &a, 1, UpdateCommand::Inspect {})
+        .await
+        .unwrap()
+        .result;
+    let configure = UpdateCommand::Configure {
+        automatic: false,
+        channel: UpdateChannel::Nightly,
+        expected: initial.version,
+    };
+    let first = command(&s, &a, 2, configure.clone()).await.unwrap();
+    assert!(!first.result.automatic);
+    assert_eq!(first.result.channel, UpdateChannel::Nightly);
+    assert!(
+        command(&s, &a, 2, configure.clone())
+            .await
+            .unwrap()
+            .replayed
+    );
+    assert_eq!(
+        command(&s, &a, 3, configure).await.unwrap_err(),
+        StorageError::Rejected(zedone_core::error::CommandError {
+            code: ErrorCode::StaleState
+        })
+    );
+    assert!(command(&s, &a, 2, UpdateCommand::Check {}).await.is_err());
+    s.shutdown().await.unwrap();
+    let s = Storage::open(dir.path().join("zedone.sqlite"))
+        .await
+        .unwrap();
+    let state = command(&s, &a, 4, UpdateCommand::Inspect {})
+        .await
+        .unwrap()
+        .result;
+    assert_eq!(state.version, first.result.version);
+    assert!(!state.automatic);
+    let reverse = command(
+        &s,
+        &a,
+        5,
+        UpdateCommand::Configure {
+            automatic: true,
+            channel: UpdateChannel::Stable,
+            expected: state.version,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(reverse.result.automatic);
+    assert_eq!(reverse.result.channel, UpdateChannel::Stable);
+    assert!(
+        s.update_command(
+            vec![0; 32],
+            CommandRequest {
+                id: [1; 16],
+                operation: "updates.execute".into(),
+                parameters: UpdateCommand::Inspect {}
+            },
+            UpdateBuild::default()
+        )
+        .await
+        .is_err()
+    );
+    s.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn persisted_admission_completion_error_rate_limit_and_interruption() {
+    let (_dir, s, a) = fixture().await;
+    let start = command(&s, &a, 1, UpdateCommand::Check {}).await.unwrap();
+    assert_eq!(start.result.status, UpdateStatus::Checking);
+    let attempt = s.update_tick().await.unwrap().unwrap();
+    s.update_finish(attempt, Err((UpdateFailure::RateLimited, DAY_MS * 2)))
+        .await
+        .unwrap();
+    assert!(s.update_tick().await.unwrap().is_none());
+    let failed = command(&s, &a, 2, UpdateCommand::Inspect {})
+        .await
+        .unwrap()
+        .result;
+    assert_eq!(failed.status, UpdateStatus::Failed);
+    assert_eq!(failed.failure, Some(UpdateFailure::RateLimited));
+    assert!(failed.last_success_ms.is_none());
+    assert_eq!(
+        command(&s, &a, 1, UpdateCommand::Check {})
+            .await
+            .unwrap()
+            .result
+            .status,
+        UpdateStatus::Checking
+    );
+    assert_eq!(
+        command(&s, &a, 2, UpdateCommand::Inspect {})
+            .await
+            .unwrap()
+            .result
+            .status,
+        UpdateStatus::Failed
+    );
+    s.transact(|ctx| {
+        let mut state = load(ctx)?;
+        state.running = Some(1);
+        state.claimed_at = Some(1);
+        save(ctx, &state)
+    })
+    .await
+    .unwrap();
+    s.update_tick().await.unwrap();
+    assert_eq!(
+        command(&s, &a, 3, UpdateCommand::Inspect {})
+            .await
+            .unwrap()
+            .result
+            .failure,
+        Some(UpdateFailure::Interrupted)
+    );
+    s.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn only_one_worker_claims_and_cached_success_survives_restart() {
+    let (dir, s, a) = fixture().await;
+    let attempt = s.update_tick().await.unwrap().unwrap();
+    assert!(s.update_tick().await.unwrap().is_none());
+    s.update_finish(
+        attempt,
+        Ok(UpdateFeed {
+            stable: Some(release("0.2.0.1", UpdateChannel::Stable)),
+            nightly: None,
+            etag: Some("one".into()),
+            unchanged: false,
+        }),
+    )
+    .await
+    .unwrap();
+    let success = command(&s, &a, 1, UpdateCommand::Inspect {})
+        .await
+        .unwrap()
+        .result;
+    assert_eq!(success.status, UpdateStatus::Available);
+    s.shutdown().await.unwrap();
+    let s = Storage::open(dir.path().join("zedone.sqlite"))
+        .await
+        .unwrap();
+    assert!(s.update_tick().await.unwrap().is_none());
+    let restored = command(&s, &a, 2, UpdateCommand::Inspect {})
+        .await
+        .unwrap()
+        .result;
+    assert_eq!(restored.last_success_ms, success.last_success_ms);
+    assert_eq!(restored.release, success.release);
+    let two = s.clone();
+    two.transact(|ctx| {
+        let mut state = load(ctx)?;
+        state.attempt = None;
+        save(ctx, &state)
+    })
+    .await
+    .unwrap();
+    let attempt = s.update_tick().await.unwrap().unwrap();
+    assert_eq!(attempt.etag.as_deref(), Some("one"));
+    s.update_finish(
+        attempt,
+        Ok(UpdateFeed {
+            stable: None,
+            nightly: None,
+            etag: None,
+            unchanged: true,
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        command(&s, &a, 3, UpdateCommand::Inspect {})
+            .await
+            .unwrap()
+            .result
+            .release,
+        success.release
+    );
+    s.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn space_only_expired_and_revoked_admin_cannot_read_change_or_replay() {
+    use std::{collections::BTreeMap, time::Duration};
+    use zedone_core::access::{GrantScope, SpacePermission};
+    let (_dir, s, admin) = fixture().await;
+    let member = Arc::new(PendingAccess::generate().unwrap());
+    let agent = Arc::new(PendingAccess::generate().unwrap());
+    let expired = Arc::new(PendingAccess::generate().unwrap());
+    let (a, m, g, e) = (
+        admin.clone(),
+        member.clone(),
+        agent.clone(),
+        expired.clone(),
+    );
+    s.timed_transact(move |ctx, clock| {
+        ctx.create_document("a")?;
+        ctx.issue_access(
+            &a.credential(),
+            clock,
+            &m,
+            &GrantScope::Spaces(BTreeMap::from([("a".into(), SpacePermission::ReadWrite)])),
+            None,
+        )?;
+        ctx.issue_access(
+            &a.credential(),
+            clock,
+            &g,
+            &GrantScope::Administration,
+            None,
+        )?;
+        ctx.issue_access(
+            &a.credential(),
+            clock,
+            &e,
+            &GrantScope::Administration,
+            Some(
+                std::time::UNIX_EPOCH
+                    + Duration::from_millis(
+                        clock
+                            .now()?
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap()
+                            .as_millis() as u64
+                            + 1000,
+                    ),
+            ),
+        )
+    })
+    .await
+    .unwrap();
+    assert!(
+        command(&s, &member, 1, UpdateCommand::Inspect {})
+            .await
+            .is_err()
+    );
+    let initial = command(&s, &agent, 2, UpdateCommand::Inspect {})
+        .await
+        .unwrap()
+        .result;
+    let config = UpdateCommand::Configure {
+        automatic: false,
+        channel: UpdateChannel::Nightly,
+        expected: initial.version,
+    };
+    command(&s, &agent, 3, config.clone()).await.unwrap();
+    assert!(command(&s, &member, 4, config.clone()).await.is_err());
+    let (a, g) = (admin.clone(), agent.clone());
+    s.timed_transact(move |ctx, clock| ctx.revoke_access(&a.credential(), clock, g.subject()))
+        .await
+        .unwrap();
+    assert!(command(&s, &agent, 3, config).await.is_err());
+    assert!(
+        command(&s, &agent, 5, UpdateCommand::Check {})
+            .await
+            .is_err()
+    );
+    tokio::task::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_millis(1100)))
+        .await
+        .unwrap();
+    assert!(
+        command(&s, &expired, 6, UpdateCommand::Inspect {})
+            .await
+            .is_err()
+    );
+    s.shutdown().await.unwrap();
+}

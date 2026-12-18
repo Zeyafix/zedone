@@ -125,6 +125,15 @@ test("all workflows route both branches without event path filters and retain st
       const matrix = workflow.jobs[matrices[index]], gate = workflow.jobs[gates[index]];
       expect(matrix.needs).toBe("routing");
       expect(matrix.if).toBe("needs.routing.outputs.required == 'true'");
+      if (file !== "windows-environment") {
+        const [extended, cold, normal] = file === "android-environment" ? [[], 15, 15]
+          : matrices[index] === "linux-checks" ? [[], 10, 10] : [["shell", "product"], 15, 12];
+        for (const suite of matrix.strategy.matrix.suite) {
+          const raw = matrix["timeout-minutes"];
+          const budget = typeof raw === "number" ? raw : runInNewContext(raw.replace(/^\$\{\{\s*|\s*\}\}$/g, ""), { matrix: { suite } });
+          expect(budget).toBe(extended.includes(suite) ? cold : normal);
+        }
+      }
       expect(gate.needs).toEqual(["routing", matrices[index]]);
       expect(gate.if).toBe("always()");
       expect(gate.steps.at(-1)).toMatchObject({ run: "bash scripts/ci-gate.sh", env: {
@@ -135,7 +144,7 @@ test("all workflows route both branches without event path filters and retain st
   }
   expect(gateNames).toEqual(["check (ubuntu-24.04)", "check (windows-2025)", "android", "environment (windows-2025)"]);
   const action = await load(".github/actions/route-checks/action.yml");
-  expect(action.runs.steps.at(-1).run).toContain("bun test tests/ci-routing.test.mjs");
+  expect(action.runs.steps.at(-1).run).toContain("bun test ./tests/ci-routing.test.mjs");
 });
 
 test("Rust, Gradle and Tauri writers recognize both integration branches and reject other refs", async () => {
@@ -151,11 +160,51 @@ test("Rust, Gradle and Tauri writers recognize both integration branches and rej
     expect(evaluate(gradle.with["cache-read-only"], { github: { ref } })).toBe(!trusted);
     for (const passed of [false, true]) {
       const condition = tauri.if.replaceAll("steps.tauri-cache.outputs.cache-hit", "hit").replaceAll("steps.tauri-cache.outputs.cache-primary-key", "key");
-      expect(evaluate(condition, { github: { ref }, success: () => passed, hit: "false", key: "fixture" })).toBe(passed && trusted);
+      expect(evaluate(condition, { github: { ref }, matrix: { suite: "shell" }, success: () => passed, hit: "false", key: "fixture" })).toBe(passed && trusted);
+      expect(evaluate(condition, { github: { ref }, matrix: { suite: "pairing-standard" }, success: () => passed, hit: "false", key: "fixture" })).toBe(false);
     }
   }
   for (const path of [".github/actions/prepare-host-check/action.yml", ".github/workflows/android-environment.yml"]) {
     const source = await Bun.file(join(root, path)).text();
     for (const line of source.split("\n").filter(line => line.includes("refs/heads/main"))) expect(line).toContain("refs/heads/nightly");
   }
+});
+
+test("main CI executes the current intention and large archive suites after building its fixture", async () => {
+  const versions = await Bun.file(join(root, "scripts/environment-versions.json")).json();
+  const source = (await Bun.file(join(root, "scripts/check-ui.mjs")).text())
+    .replace(/^import[^\n]+\n/gm, "")
+    .replaceAll("import.meta.dir", JSON.stringify(join(root, "scripts")));
+  for (const mode of ["--main", "--conflicts"]) {
+    const calls = [];
+    await runInNewContext(`(async () => { ${source}\n })()`, {
+      assert: (await import("node:assert/strict")).default, resolve, Buffer,
+      console: { log() {} },
+      process: { env: {}, execPath: "fixture-bun" },
+      Bun: {
+        version: versions.bun, argv: ["fixture-bun", "scripts/check-ui.mjs", mode],
+        file: () => ({ json: async () => versions }),
+        spawnSync: args => {
+          calls.push(args);
+          return { exitCode: 0, stdout: Buffer.from(`v${versions.node}\n`) };
+        },
+      },
+    });
+    const runs = script => calls.findIndex(args => args[1] === script);
+    for (const script of ["scripts/check-indexeddb-intentions.mjs", "scripts/check-ui-large-import.mjs"]) {
+      expect(runs(script) >= 0).toBe(mode === "--main");
+    }
+    if (mode === "--main") {
+      const fixture = calls.findIndex(args => args[0] === "cargo" && args.includes("build") && args.includes("shell-fixture"));
+      expect(fixture).toBeGreaterThanOrEqual(0);
+      expect(fixture).toBeLessThan(runs("scripts/check-ui-large-import.mjs"));
+    }
+  }
+  const android = await Bun.file(join(root, "scripts/check-ui-android-ci.mjs")).text();
+  expect(android).toContain('runIndexedDbChecks(page, "checkStore")');
+  expect(android).toContain('runIndexedDbChecks(page, "finishRestart", saved)');
+  expect(android).toContain('scripts/check-host-secrets-android.mjs');
+  const native = await Bun.file(join(root, "scripts/check-host-secrets-android.mjs")).text();
+  expect(native).toContain('"snapshot_streams", "true"');
+  expect(native).toContain('zedone_snapshot_streams=passed');
 });

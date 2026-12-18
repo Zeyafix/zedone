@@ -17,8 +17,10 @@ use zedone_core::{
     replay::{CommandId, Execution, StateVersion},
 };
 
+mod cleanup;
 mod files;
 mod restore;
+mod setup;
 #[cfg(test)]
 mod tests;
 use files::{RAW_LIMIT, io, read, save};
@@ -78,9 +80,14 @@ struct State {
     receipts: BTreeMap<String, Receipt>,
     #[serde(default)]
     deleting: BTreeMap<String, Deletion>,
+    #[serde(default)]
+    cleanup: cleanup::CleanupState,
+    #[serde(default)]
+    setup: Option<setup::Journal>,
 }
 pub struct Emergency {
     path: PathBuf,
+    source: PathBuf,
     directory: PathBuf,
     exclusive: Option<Ownership>,
 }
@@ -95,14 +102,19 @@ const EPOCH_KEY: &[u8] = b"\0zedone/internal/recovery-epoch/v1";
 pub(crate) fn validate_epoch(path: &Path, connection: &rusqlite::Connection) -> StorageResult<()> {
     use rusqlite::OptionalExtension;
     let directory = ownership::sibling(&ownership::database_path(path)?, ".maintenance");
-    let expected = if directory.exists() {
+    let (expected, permitted_empty) = if directory.exists() {
         let state: State = read(&directory.join("state.json"))?;
-        state.current_epoch
+        (
+            state.current_epoch,
+            state.cleanup.allows_empty_database()
+                && !state.blocked
+                && state.current_epoch.is_none(),
+        )
     } else {
-        None
+        (None, false)
     };
     if schema::empty(connection)? {
-        return if directory.exists() {
+        return if directory.exists() && !permitted_empty {
             Err(StorageError::RetryRequired)
         } else {
             Ok(())
@@ -168,7 +180,8 @@ pub(crate) fn admit(path: &Path) -> StorageResult<()> {
         return Ok(());
     }
     let state: State = read(&directory.join("state.json"))?;
-    if state.version != 1 || state.blocked || !path.is_file() {
+    let permitted_empty = state.cleanup.allows_empty_database() && !backup_io::exists(path)?;
+    if state.version != 1 || state.blocked || !path.is_file() && !permitted_empty {
         return Err(StorageError::RetryRequired);
     }
     if let Some(epoch) = state.current_epoch {
@@ -182,8 +195,25 @@ pub(crate) fn admit(path: &Path) -> StorageResult<()> {
     }
     Ok(())
 }
+
+pub(crate) fn complete_admission(path: &Path) -> StorageResult<()> {
+    let directory = ownership::sibling(&ownership::database_path(path)?, ".maintenance");
+    if !directory.exists() {
+        return Ok(());
+    }
+    let engine = Emergency::open(path.to_owned())?;
+    engine.consume_cleanup_admission()
+}
 impl Emergency {
+    pub fn close(&mut self) {
+        self.exclusive = None;
+    }
     pub fn open(path: PathBuf) -> StorageResult<Self> {
+        let source = if path.is_absolute() {
+            path.clone()
+        } else {
+            std::env::current_dir().map_err(io)?.join(&path)
+        };
         let path = ownership::database_path(&path)?;
         let directory = ownership::sibling(&path, ".maintenance");
         let parent = path.parent().ok_or(StorageError::Unavailable)?;
@@ -213,6 +243,8 @@ impl Emergency {
                 grants: Vec::new(),
                 receipts: BTreeMap::new(),
                 deleting: BTreeMap::new(),
+                setup: Some(setup::Journal::Available),
+                cleanup: cleanup::CleanupState::bootstrap(!path.exists()),
             };
             save(&temporary.path().join("owner.json"), &owner)?;
             save(&temporary.path().join("state.json"), &state)?;
@@ -229,6 +261,7 @@ impl Emergency {
         backup_io::directory(&directory)?;
         let value = Self {
             path,
+            source,
             directory,
             exclusive: None,
         };
@@ -339,6 +372,9 @@ impl Emergency {
         id: CommandId,
         command: &MaintenanceCommand,
     ) -> StorageResult<Option<Execution<MaintenanceView>>> {
+        if state.cleanup.busy() && !matches!(command, MaintenanceCommand::Inspect {}) {
+            return Err(error(ErrorCode::Conflict));
+        }
         if id == [0; 16] {
             return Err(error(ErrorCode::InvalidRequest));
         }

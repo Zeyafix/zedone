@@ -9,7 +9,9 @@ import { checkColumnPositionExchange } from "./check-column-position-exchange.mj
 import { checkCardDeletionExchange, checkCardRestoreExchange } from "./check-card-deletion-exchange.mjs";
 import { checkContainerDeletionExchange } from "./check-container-deletion-exchange.mjs";
 import { checkHistoryExchange } from "./check-history-exchange.mjs";
+import { observePairingReadiness, withPairingReadinessDiagnostics } from "./pairing-readiness-diagnostics.mjs";
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
 import { randomBytes, createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { mkdir } from 'node:fs/promises';
@@ -20,7 +22,9 @@ assert.ok(process.platform === 'win32' || process.env.CI === 'true', 'Non-Window
 if (process.env.CI !== 'true')
     assert.ok(process.env.AGENT_DEVICE_COMMAND, 'Device-open command required for local app lifecycle');
 const suite = Bun.argv[2];
-assert.ok(Bun.argv.length <= 3 && [undefined, '--agent', '--standard', '--fields', '--fields-card', '--fields-space', '--fields-column', '--history', '--placements', '--positions', '--positions-cross', '--positions-same', '--tags', '--tags-convergence', '--tags-names', '--tags-deletion', '--card-deletion', '--card-restore', '--container-deletion'].includes(suite), 'Unknown pairing acceptance suite');
+const desktopLifecycle = process.env.P08_DESKTOP_LIFECYCLE === '1';
+assert.ok(!desktopLifecycle || process.platform === 'win32' && ['--standard','--lifecycle'].includes(suite), 'Desktop lifecycle requires Windows lifecycle or standard suite');
+assert.ok(Bun.argv.length <= 3 && [undefined, '--agent', '--standard', '--lifecycle', '--fields', '--fields-card', '--fields-space', '--fields-column', '--history', '--placements', '--positions', '--positions-cross', '--positions-same', '--tags', '--tags-convergence', '--tags-names', '--tags-deletion', '--ci-tags', '--card-deletion', '--card-restore', '--container-deletion'].includes(suite), 'Unknown pairing acceptance suite');
 const fields = suite?.startsWith('--fields');
 const fieldScope = ['--fields-card', '--fields-space', '--fields-column'].includes(suite) ? suite.slice('--fields-'.length) : undefined;
 const positions = suite?.startsWith('--positions');
@@ -42,6 +46,7 @@ if (!suite || suite === '--tags') {
     process.exit(0);
 }
 const serial = process.env.ANDROID_SERIAL;
+assert.ok(suite !== '--lifecycle' || desktopLifecycle, 'Lifecycle suite requires the real desktop host');
 assert.match(serial || '', /^emulator-\d+$/);
 const suffix = process.platform === 'win32' ? '.exe' : '';
 const adb = resolve(process.env.ANDROID_HOME, `platform-tools/adb${suffix}`);
@@ -52,6 +57,11 @@ await mkdir(report, { recursive: true });
 console.log('Pairing acceptance started; isolated fixtures and original APK/data are retained in ignored reports.');
 function invoke(args, { input, allowFailure = false, timeout = 30000 } = {}) {
     const result = Bun.spawnSync(args, { cwd: root, stdin: input === undefined ? 'ignore' : input, stdout: 'pipe', stderr: 'pipe', timeout });
+    if (!allowFailure && result.exitCode !== 0 && desktopLifecycle && args[0] === 'cargo') {
+        writeFileSync(resolve(report,'cargo-failure.stderr.log'),result.stderr);
+        writeFileSync(resolve(report,'cargo-failure.stdout.log'),result.stdout);
+        writeFileSync(resolve(report,'cargo-failure.json'),JSON.stringify({command:args,exitCode:result.exitCode,signalCode:result.signalCode}));
+    }
     if (!allowFailure)
         assert.equal(result.exitCode, 0, `Acceptance command failed: ${args[0]}`);
     return result;
@@ -111,7 +121,13 @@ const serverDirectory = resolve(report, 'server');
 await mkdir(serverDirectory);
 const serverErrorLog = resolve(report, 'server-errors.log');
 const serverStarted = Date.now();
-const server = Bun.spawn([testBinary, '--ignored', '--exact', 'device_host::tests::acceptance_server', '--nocapture'], {
+const shellBinary = resolve(root, `target/debug/serve-shell${suffix}`);
+const shellFixture = resolve(root, `target/debug/examples/shell-fixture${suffix}`);
+if (desktopLifecycle) {
+    invoke(['cargo', `+${versions.rust}`, 'build', '--manifest-path', 'ui/src-tauri/Cargo.toml', '--bin', 'serve-shell', '--example', 'shell-fixture', '--locked', '--offline'], { timeout: 240000 });
+    invoke([shellFixture, '--prepare', serverDirectory]);
+}
+const server = Bun.spawn(desktopLifecycle ? [shellBinary, '--data-directory', serverDirectory] : [testBinary, '--ignored', '--exact', 'device_host::tests::acceptance_server', '--nocapture'], {
     cwd: root, env: { ...process.env, ZEDONE_PAIRING_FIXTURE: serverDirectory }, stdin: 'ignore', stdout: Bun.file(resolve(report, 'server.log')), stderr: Bun.file(serverErrorLog),
 });
 let installed = false, reverse, forward, android, passedChecks, uiFixture;
@@ -126,7 +142,8 @@ async function cleanupUiFixture() {
 const marker = 'pairing-acceptance-run';
 const fixture = `pairing-acceptance-${run}`;
 async function fixtureReady() {
-    return until(() => {
+    const started = Date.now();
+    return withPairingReadinessDiagnostics(() => until(() => {
         if (read(`${fixture}/failed`).exitCode === 0)
             throw new Error('APK fixture unavailable');
         const response = read(`${fixture}/public.json`);
@@ -138,7 +155,20 @@ async function fixtureReady() {
         catch {
             return;
         }
-    }, 'Android Rust host');
+    }, 'Android Rust host'), () => {
+        const probe = (path, timeout) => invoke([adb, '-s', serial, 'shell', '-T', 'run-as', app, 'cat', path], { allowFailure: true, timeout });
+        return {
+            phase: android ? 'restart' : 'initial', elapsedMs: Date.now() - started, expectedRun: run,
+            ...observePairingReadiness({
+                marker: timeout => probe(marker, timeout),
+                failed: timeout => probe(`${fixture}/failed`, timeout),
+                metadata: timeout => probe(`${fixture}/public.json`, timeout),
+                process: timeout => invoke([adb, '-s', serial, 'shell', 'pidof', app], { allowFailure: true, timeout }),
+                namespace: timeout => probe(`${fixture}/host-namespace-v1`, timeout),
+                startup: timeout => probe(`${fixture}/startup.stage`, timeout),
+            }),
+        };
+    });
 }
 async function forwardAndroid() {
     const metadata = await fixtureReady();
@@ -193,6 +223,26 @@ function deliver(operation, parameters, intention = request(operation, parameter
 }
 async function prepare(label) { const offered = await invitation(); lastOffer = offered.offer; ok(call(android, 'session.prepare', { address: offered.address, offer: offered.offer, label })); return ok(call(android, 'session.submit', {})); }
 try {
+    if (desktopLifecycle) {
+        const url = await until(async () => {
+            const text = await Bun.file(resolve(report, 'server.log')).text().catch(() => '');
+            return text.match(/^http:\/\/127\.0\.0\.1:\d+/m)?.[0];
+        }, 'desktop HTTP host');
+        const local = await Bun.file(resolve(serverDirectory, 'local-session.json')).json();
+        await Bun.write(resolve(serverDirectory, 'admin.key'), local.key);
+        const started = await fetch(`${url}/host/devices/host.start`, {method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${local.key}`},body:JSON.stringify({address:'127.0.0.1:0'})}).then(r=>r.json());
+        assert.equal(started.status,'ok');
+        await Bun.write(resolve(serverDirectory,'public.json'),JSON.stringify(started.result));
+        const { chromium } = await import('playwright');
+        const browser = await chromium.launch({headless:true});
+        try {
+            const page = await browser.newPage(); await page.goto(url); await page.getByRole('heading',{name:'Доступ подтверждён',exact:true}).waitFor();
+            await page.close();
+        } finally {await browser.close();}
+        const afterClose=await fetch(`${url}/v1/commands/space.list`,{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${local.key}`},body:JSON.stringify(request('space.list',{include_trashed:false}))}).then(r=>r.json());
+        assert.equal(afterClose.status,'ok','Agent HTTP stopped after closing browser');
+        console.log('Real desktop host: browser closed; agent HTTP remains available; native Android exchange follows.');
+    }
     const metadata = await until(async () => {
         if (server.exitCode !== null)
             throw new Error('Windows fixture stopped before readiness');
@@ -257,8 +307,8 @@ try {
     assert.deepEqual(ok(call(android, 'session.status', {})), statusBefore, 'Protected session did not survive restart');
     assert.equal(ok(call(android, 'session.refresh', {})).status, 'confirmed');
     const replay = deliver('space.read', { space }, readIntention);
-    ok(replay);
-    assert.equal(replay.replayed, true);
+    assert.deepEqual(ok(replay), saved);
+    assert.equal(replay.replayed, false);
     error(call(android, 'session.unlink', { id: [...randomBytes(16)], expected: pending.version }), 'stale_state');
     const unlink = { id: [...randomBytes(16)], expected: linked.version };
     ok(call(android, 'session.unlink', unlink));
@@ -271,7 +321,7 @@ try {
     const second = await prepare('Reconnected phone');
     assert.notEqual(second.request, pending.request);
     const writableSpaces = { [space]: 'read_write' };
-    const containerSpace = suite === '--container-deletion' ? randomBytes(16).toString('hex') : undefined;
+    const containerSpace = ['--container-deletion', '--ci-tags'].includes(suite) ? randomBytes(16).toString('hex') : undefined;
     if (containerSpace) {
         ok(command(host, 'space.create', { space: containerSpace, name: 'Container deletion acceptance' }));
         writableSpaces[containerSpace] = 'read_write';
@@ -305,11 +355,14 @@ try {
     if (positions) {
         checkPositionConflictsExchange({host,android,space,pairing:second.request,call,command,ok,error,sameColumn:positionScope});
     }
-    if (suite === '--tags-convergence') {
+    if (suite === '--tags-convergence' || suite === '--ci-tags') {
         checkTagConflictsExchange({host,android,space,pairing:second.request,call,command,ok,error});
     }
-    if (suite === '--tags-names' || suite === '--tags-deletion') {
-        checkTagCollisionsExchange({host,android,space,pairing:second.request,call,command,ok,error,scope:suite === '--tags-names' ? 'names' : 'deletion'});
+    if (suite === '--tags-names' || suite === '--ci-tags') {
+        checkTagCollisionsExchange({host,android,space,pairing:second.request,call,command,ok,error,scope:'names'});
+    }
+    if (suite === '--tags-deletion' || suite === '--ci-tags') {
+        checkTagCollisionsExchange({host,android,space,pairing:second.request,call,command,ok,error,scope:'deletion'});
     }
     if (suite === '--card-deletion') {
         checkCardDeletionExchange({host,android,space,pairing:second.request,call,command,ok,error});
@@ -317,7 +370,7 @@ try {
     if (suite === '--card-restore') {
         checkCardRestoreExchange({host,android,space,call,command,ok,error});
     }
-    if (suite === '--container-deletion') {
+    if (suite === '--container-deletion' || suite === '--ci-tags') {
         checkCardDeletionExchange({host,android,space,pairing:second.request,call,command,ok,error});
         checkCardRestoreExchange({host,android,space,call,command,ok,error});
         checkContainerDeletionExchange({host,android,space:containerSpace,pairing:second.request,call,command,ok,error});
@@ -427,7 +480,7 @@ try {
         await cleanupUiFixture();
         assert.equal(outcome,'passed','Device UI exchange verification did not pass');
     }
-    passedChecks = [tags ? suite === '--tags-convergence' ? 'tag convergence/aliases/spelling/S05/independent decisions/late bridge/whole names/preservation/reverse' : suite === '--tags-names' ? 'tag name collisions/A52/A53/IDs/Unicode/independent decisions/preservation/reverse' : 'tag deletion/A40/both choices/all decision pairs/old and new assignments/preservation/reverse'
+    passedChecks = [suite === '--lifecycle' ? 'desktop lifecycle/real host/browser closure/owner stop/space exchange/rights/restart/reverse' : suite === '--ci-tags' ? 'tag convergence/name collisions/deletion/card deletion and restore/column and space deletion/late changes after purge/minimal recovery' : tags ? suite === '--tags-convergence' ? 'tag convergence/aliases/spelling/S05/independent decisions/late bridge/whole names/preservation/reverse' : suite === '--tags-names' ? 'tag name collisions/A52/A53/IDs/Unicode/independent decisions/preservation/reverse' : 'tag deletion/A40/both choices/all decision pairs/old and new assignments/preservation/reverse'
         : fields ? `field conflicts/${fieldScope || 'all'}/preservation/reverse`
         : suite === '--history' ? 'history cleanup/both scopes and directions/independent versions and cards/old delivery/restore/conflicts'
         : suite === '--placements' ? 'card-placement and column-position conflicts/neighbors/preservation/reverse'
@@ -446,7 +499,9 @@ catch (error) {
     throw error;
 }
 finally {
-    await Bun.write(resolve(serverDirectory, 'stop'), 'stop');
+    let desktopStopError;
+    if (desktopLifecycle) {const stopping=invoke([shellBinary, '--data-directory', serverDirectory, '--control', 'stop'],{allowFailure:true});if(stopping.exitCode!==0){server.kill();desktopStopError=new Error('Desktop graceful stop failed');}}
+    else await Bun.write(resolve(serverDirectory, 'stop'), 'stop');
     if (reverse)
         device('reverse', '--remove', reverse);
     if (forward)
@@ -489,11 +544,13 @@ finally {
         const reason = stderr.includes('fixture timeout') ? 'fixture_timeout' : 'unclassified';
         console.error(`Host fixture failure: exit=${serverCode} reason=${reason} elapsed_ms=${Date.now() - serverStarted}`);
     }
+    if (desktopLifecycle) {invoke([shellFixture,'--cleanup-devices',serverDirectory]);if(!desktopStopError)assert.equal(await Bun.file(resolve(serverDirectory,'zedone.instance.json')).exists(),false,'Discovery survived graceful stop');}
+    if(desktopStopError)throw desktopStopError;
     assert.equal(serverCode, 0, 'Windows fixture or secret cleanup failed');
     if (cleanupError)
         throw cleanupError;
     if (passedChecks) {
-        await Bun.write(resolve(report, 'result.json'), JSON.stringify({ status: 'passed', checks: passedChecks, restored: true, cleanup: true }));
+        await Bun.write(resolve(report, 'result.json'), JSON.stringify({ status: 'passed', checks: desktopLifecycle ? [...passedChecks,'real desktop host/browser closed/agent HTTP/native exchange/graceful owner CLI stop'] : passedChecks, restored: true, cleanup: true }));
         console.log('Fixture OS keys and transport rules cleaned; final acceptance passed.');
     }
 }

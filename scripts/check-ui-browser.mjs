@@ -8,6 +8,9 @@ import { checkSpaceTransfer } from "./check-ui-space-transfer.mjs";
 import { checkRecovery } from "./check-ui-recovery.mjs";
 import { checkReinstallation } from "./check-ui-reinstallation.mjs";
 import { checkDailyBackups } from "./check-ui-backups.mjs";
+import { checkUpdates } from "./check-ui-updates.mjs";
+import { checkInitialSetup } from "./check-ui-setup.mjs";
+import { checkLicenses } from "./check-ui-licenses.mjs";
 import { checkBackupCatalog } from "./check-ui-backup-catalog.mjs";
 import { checkCards } from "./check-ui-cards.mjs";
 import { checkEditor } from "./check-ui-editor.mjs";
@@ -40,47 +43,65 @@ const root = resolve(import.meta.dir, "..");
 const mode = Bun.argv[2];
 assert.ok(Bun.argv.length <= 3 && [undefined, "--main", "--conflicts"].includes(mode));
 async function checkBrowserSlice(slice) {
-  const lifecycle = slice === undefined || slice === "lifecycle";
+  const setup = slice === undefined || slice === "setup";
+  const workspace = slice === undefined || slice === "workspace";
+  const editor = slice === undefined || slice === "editor";
   const board = slice === undefined || slice === "board";
   const touch = slice === undefined || slice === "touch";
-  const directory = await mkdtemp(resolve(tmpdir(), "zedone-ui-"));
+  const needsSharedFixture = mode !== "--conflicts" && slice !== "setup";
+  const directory = needsSharedFixture ? await mkdtemp(resolve(tmpdir(), "zedone-ui-")) : undefined;
   const suffix = process.platform === "win32" ? ".exe" : "";
   const target = resolve(process.env.CARGO_TARGET_DIR || resolve(root, "target"));
   async function checkConflicts(browser) {
     const binary = resolve(target, `debug/examples/shell-fixture${suffix}`);
-    await checkWorkspaceTouchHost(browser, binary);
-    await checkNameConflicts(browser, binary);
-    await checkSearchConflicts(browser, binary);
-    await checkTextConflicts(browser, binary);
-    await checkFieldConflicts(browser, binary);
-    await checkCardDeletion(browser, binary);
-    await checkContainerDeletion(browser, binary);
-    await checkTagConflicts(browser, binary);
-    await checkTagCollisions(browser, binary);
-    await checkPlacementConflicts(browser, binary);
-    await checkColumnPositions(browser, binary);
-    await checkPositionConflicts(browser, binary);
+    const tasks = [
+      () => checkWorkspaceTouchHost(browser, binary),
+      () => checkNameConflicts(browser, binary),
+      () => checkSearchConflicts(browser, binary),
+      () => checkTextConflicts(browser, binary),
+      () => checkFieldConflicts(browser, binary),
+      () => checkCardDeletion(browser, binary),
+      () => checkContainerDeletion(browser, binary),
+      () => checkTagConflicts(browser, binary),
+      () => checkTagCollisions(browser, binary),
+      () => checkPlacementConflicts(browser, binary),
+      () => checkColumnPositions(browser, binary),
+      () => checkPositionConflicts(browser, binary),
+    ];
+    const failures = [];
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(3, tasks.length) }, async () => {
+      while (next < tasks.length) {
+        const task = tasks[next++];
+        try { await task(); }
+        catch (error) { failures.push(error); }
+      }
+    }));
+    if (failures.length) throw new AggregateError(failures, "Conflict browser scenarios failed");
   }
-  const fixture = Bun.spawn([resolve(target, `debug/examples/shell-fixture${suffix}`), "--serve", directory], {
+  const fixture = needsSharedFixture ? Bun.spawn([resolve(target, `debug/examples/shell-fixture${suffix}`), "--serve", directory], {
     stdout: "pipe", stderr: "inherit", env: { ...process.env, ZEDONE_CLOCK_DIAGNOSTICS: "1" },
-  });
+  }) : undefined;
   let browser;
   let diagnosticPage;
   let diagnosticReads;
   let failureReported = false;
   try {
-    const reader = fixture.stdout.getReader();
-    let address = "";
-    while (!address.includes("\n")) {
-      const { value, done } = await reader.read();
-      assert.ok(!done, "fixture exited before readiness");
-      address += new TextDecoder().decode(value);
+    let url, sessionPath, originalSession;
+    if (needsSharedFixture) {
+      const reader = fixture.stdout.getReader();
+      let address = "";
+      while (!address.includes("\n")) {
+        const { value, done } = await reader.read();
+        assert.ok(!done, "fixture exited before readiness");
+        address += new TextDecoder().decode(value);
+      }
+      reader.releaseLock();
+      url = address.trim();
+      assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
+      sessionPath = resolve(directory, "local-session.json");
+      originalSession = await readFile(sessionPath);
     }
-    reader.releaseLock();
-    const url = address.trim();
-    assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
-    const sessionPath = resolve(directory, "local-session.json");
-    const originalSession = await readFile(sessionPath);
     const paths = process.env.UI_BROWSER_PATHS ? JSON.parse(process.env.UI_BROWSER_PATHS) : [undefined];
     for (const executablePath of paths) {
       const launchOptions = { executablePath, headless: true, args: ["--disable-frame-rate-limit"] };
@@ -93,15 +114,27 @@ async function checkBrowserSlice(slice) {
         console.log('UI workspace/conflicts/positions passed.');
         continue;
       }
-      if (lifecycle) {
+      if (setup) {
+        await checkInitialSetup(browser, resolve(target, `debug/serve-shell${suffix}`));
+        await checkUpdates(browser, resolve(target, `debug/examples/update-fixture${suffix}`));
         await checkSpaceTransfer(browser, resolve(target, `debug/examples/shell-fixture${suffix}`));
         await checkRecovery(browser, resolve(target, `debug/examples/shell-fixture${suffix}`));
         await checkReinstallation(browser, resolve(target, `debug/examples/shell-fixture${suffix}`));
         await checkDailyBackups(browser, resolve(target, `debug/examples/shell-fixture${suffix}`));
         await checkBackupCatalog(browser, resolve(target, `debug/examples/shell-fixture${suffix}`));
+      }
+      if (!needsSharedFixture) {
+        await browser.close();
+        browser = undefined;
+        console.log(`UI main slice ${slice} passed.`);
+        continue;
+      }
+      if (workspace) {
         await checkNativeControls(browser);
         await checkSearchTrace(browser);
         await checkShellFailureDiagnostics(browser, url, JSON.parse(originalSession.toString()).key);
+      }
+      if (setup || workspace) {
         await browser.close();
         browser = await chromium.launch(launchOptions);
       }
@@ -129,9 +162,12 @@ async function checkBrowserSlice(slice) {
       assert.ok(!JSON.stringify(configuredDiagnostic).includes(JSON.parse(originalSession.toString()).key), "diagnostics must not expose credentials");
       if (board && process.env.UI_SCREENSHOT_DIRECTORY) await page.screenshot({ path: resolve(process.env.UI_SCREENSHOT_DIRECTORY, "shell-desktop.png"), fullPage: true });
       assert.equal(await page.evaluate(() => localStorage.length), 0, "no cached notes, rights, keys or lists");
-      if (lifecycle) {
+      if (workspace) {
+        await checkLicenses(page);
         await checkWorkspace(page, url, JSON.parse(originalSession.toString()));
         await checkCards(page, url, JSON.parse(originalSession.toString()));
+      }
+      if (editor) {
         await checkEditor(page, url, JSON.parse(originalSession.toString()));
       }
       if (board) {
@@ -190,8 +226,16 @@ async function checkBrowserSlice(slice) {
         await page.getByRole("link", { name: "Пространства", exact: true }).click();
         await page.goBack();
         await page.getByRole("heading", { name: "Настройки", level: 1 }).waitFor();
-        await page.keyboard.press("Tab");
-        assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("type")), "radio");
+        assert.equal(await page.getByRole("heading", { name: "Настройки", level: 1 }).evaluate(el => el === document.activeElement), true);
+        let cleanupReached = false, themeReached = false;
+        for (let tab = 0; tab < 50 && !themeReached; tab++) {
+          await page.keyboard.press("Tab");
+          const focused = await page.evaluate(() => ({ text: document.activeElement?.textContent?.trim(), type: document.activeElement?.getAttribute("type") }));
+          cleanupReached ||= focused.text === "Обновить состав очистки";
+          themeReached = focused.type === "radio";
+        }
+        assert.equal(cleanupReached, true, "Keyboard navigation reaches installation cleanup");
+        assert.equal(themeReached, true, "Keyboard navigation leaves cleanup and reaches the theme choices");
 
         await page.setViewportSize({ width: 360, height: 760 });
         await page.getByRole("button", { name: "Меню", exact: true }).click();
@@ -260,15 +304,19 @@ async function checkBrowserSlice(slice) {
     throw error;
   } finally {
     await browser?.close();
-    fixture.kill();
-    await fixture.exited;
-    assert.ok(directory.startsWith(resolve(tmpdir(), "zedone-ui-")));
-    await rm(directory, { recursive: true });
+    if (fixture) {
+      fixture.kill();
+      await fixture.exited;
+    }
+    if (directory) {
+      assert.ok(directory.startsWith(resolve(tmpdir(), "zedone-ui-")));
+      await rm(directory, { recursive: true });
+    }
   }
 }
 
 async function checkMainSlices(check) {
-  const results = await Promise.allSettled(["lifecycle", "board", "touch"].map(async slice => check(slice)));
+  const results = await Promise.allSettled(["setup", "workspace", "editor", "board", "touch"].map(async slice => check(slice)));
   const errors = results.filter(result => result.status === "rejected").map(result => result.reason);
   if (errors.length) throw new AggregateError(errors, "Main browser slices failed");
 }

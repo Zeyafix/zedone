@@ -167,13 +167,18 @@ pub fn restore(
     {
         return Err(invalid());
     }
-    replay::execute(
+    let fingerprint = (
+        &p.space,
+        p.expected,
+        replay::hex_digest(tx.digest_bytes(p.archive.as_bytes())),
+    );
+    replay::execute_with_fingerprint(
         tx,
         credential,
         clock,
         &scope(&p.space, SpacePermission::ReadWrite),
         request.id,
-        p,
+        (p, &fingerprint),
         |tx| {
             require_current(p.expected, tx.recovery_state(&p.space)?.version)?;
             let date = clock

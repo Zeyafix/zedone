@@ -14,6 +14,10 @@ use std::sync::Arc;
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' http: https:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 pub fn router(shell: Shell, address: std::net::SocketAddr) -> Router {
+    shared_router(Arc::new(shell), address)
+}
+
+pub fn shared_router(shell: Arc<Shell>, address: std::net::SocketAddr) -> Router {
     let origin = format!("http://{address}");
     let authority = address.to_string();
     let service = shell.service.clone();
@@ -46,13 +50,38 @@ pub fn router(shell: Shell, address: std::net::SocketAddr) -> Router {
                 )
             }),
         )
+        .route(
+            "/legal/{name}",
+            get(|Path(name): Path<String>| async move {
+                let data: Option<&'static [u8]> = match name.as_str() {
+                    "LICENSE.txt" => Some(include_bytes!("../../dist/legal/LICENSE.txt")),
+                    "CC-BY-NC-SA-4.0.txt" => {
+                        Some(include_bytes!("../../dist/legal/CC-BY-NC-SA-4.0.txt"))
+                    }
+                    "THIRD_PARTY_NOTICES.txt" => {
+                        Some(include_bytes!("../../dist/legal/THIRD_PARTY_NOTICES.txt"))
+                    }
+                    "ANDROID-SERVICES.txt" => {
+                        Some(include_bytes!("../../dist/legal/ANDROID-SERVICES.txt"))
+                    }
+                    _ => None,
+                };
+                data.map(|data| asset("text/plain; charset=utf-8", data))
+                    .unwrap_or_else(|| {
+                        Response::builder()
+                            .status(StatusCode::NOT_FOUND)
+                            .body(Body::empty())
+                            .expect("fixed response")
+                    })
+            }),
+        )
         .route("/host/session", get(session))
         .route("/host/maintenance-session", get(maintenance_session))
         .route("/host/maintenance-folder", post(maintenance_folder))
         .route("/host/devices/{operation}", post(devices))
         .route("/host/backup-folder", post(backup_folder))
         .layer(DefaultBodyLimit::max(zedone_adapters::MAX_REQUEST_BYTES))
-        .with_state(Arc::new(shell));
+        .with_state(shell);
     let app = if let Some(maintenance) = maintenance {
         assets.merge(zedone_adapters::http::maintenance_router(
             maintenance,

@@ -89,15 +89,17 @@ peer `^5.x`; более новый major не подставляется авт�
 Драйвер создаёт отдельный временный профиль; пользовательский профиль не используется.
 
 Workflow [Prototype foundation](../../.github/workflows/prototype-foundation.yml)
-вызывает полный `bun run check` на Linux. Windows выполняет два независимых
-среза из `prototypes/`: `bun run check --host-native` (fmt/Clippy/tests,
-debug restart-пробник и контракты) и `bun run check --host-ui` (прежняя полная
-release-сборка workspace, Node/Vue/Vite/HTTP и проверки Android-драйверов).
-Их объединение сохраняет все команды полного запуска ровно по одному разу;
-это проверяет штатный `bun scripts/check-host-ci-suites.mjs`, который входит
-в full/native. Режимы генерации/проверки артефактов сохраняют прежний смысл.
-Наличие workflow не означает успешный
-запуск Actions и не проверяет APK или Android WebView.
+ранее запускал прототипные проверки на Linux и Windows; начиная с CI.20
+устаревшие P01/P02 prototype jobs удалены из обязательных workflow после
+завершения P01–P08 (см. [ci-checks.md](ci-checks.md) и
+[EV-227](../agent/verification/EV-227-ci-test-optimization.md)). Локальные
+команды `bun run check` (`--host-native`, `--host-ui`) в `prototypes/` и общие
+артефакты/скрипты, используемые продуктом (`vue-draggable-plus` patch,
+`android-webview-target.mjs`, `tauri-lifecycle.gradle.kts`, CI-guards),
+сохранены; активные CI-guards (`check-host-ci-suites.mjs`,
+`check-android-ci-suites.mjs`, `check-android-webview-target.mjs`) теперь
+выполняются в `scripts/check-product.mjs --host-tests`. Наличие локальной
+проверки прототипов не заменяет продуктовые CI gates.
 Автозапуск — PR и push в `main` с подходящими paths; ручной запуск доступен
 для выбранной ветки. Раздельные кэши Rust host/Android и подготовка инструментов
 описаны в [проверках CI](ci-checks.md); все части `bun run check` сохраняются.

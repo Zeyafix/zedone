@@ -25,15 +25,13 @@ async fn search_has_one_strict_contract_and_receipts_on_http_ipc_cli_and_restart
             result["result"]["spaces"][0]["hits"],
             json!([{"card":card,"placement_conflict":false}])
         );
-        let mut replay = result.clone();
-        replay["replayed"] = json!(true);
-        assert_eq!(cli(&dir, &secret, "card.search", &body), replay);
+        assert_eq!(cli(&dir, &secret, "card.search", &body), result);
         assert_eq!(
             serde_json::from_str::<Value>(
                 &ipc::invoke(&service, "card.search", &body, &secret).await
             )
             .unwrap(),
-            replay
+            result
         );
     }
     for params in [
@@ -67,9 +65,12 @@ async fn search_has_one_strict_contract_and_receipts_on_http_ipc_cli_and_restart
         "card.search",
         json!({"query":"\u{a0}ЁЖ\u{2003}","scope":{"kind":"all"}}),
     );
+    let after_restart = post(&service, "card.search", &body, &secret).await;
+    assert_eq!(after_restart["status"], "ok");
+    assert_eq!(after_restart["replayed"], false);
     assert_eq!(
-        post(&service, "card.search", &body, &secret).await["replayed"],
-        true
+        after_restart["result"]["spaces"][0]["hits"],
+        json!([{"card":card,"placement_conflict":false}])
     );
     storage.shutdown().await.unwrap();
 }

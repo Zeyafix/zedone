@@ -11,14 +11,14 @@
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
+        android:label="${zedoneName}"
         android:theme="@style/Theme.zedone_shell"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:launchMode="singleTask"
-            android:label="@string/main_activity_title"
-            android:name=".MainActivity"
+            android:label="${zedoneName}"
+            android:name="${zedoneActivity}"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

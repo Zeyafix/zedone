@@ -122,6 +122,14 @@ impl Command for RestoreColumn {
     type Output = ColumnSnapshot;
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnSummary {
+    pub column: String,
+    pub state: SpaceState,
+    pub deletion_groups: Vec<String>,
+    pub positions: Vec<crate::ordering::Rank>,
+}
+
 pub trait ColumnStore: SpaceStore {
     fn create_column(
         &mut self,
@@ -130,7 +138,22 @@ pub trait ColumnStore: SpaceStore {
         name: &str,
     ) -> CommandResult<ColumnSnapshot>;
     fn column_snapshot(&mut self, space: &str, column: &str) -> CommandResult<ColumnSnapshot>;
+    fn column_state(&mut self, space: &str, column: &str) -> CommandResult<SpaceState> {
+        Ok(self.column_snapshot(space, column)?.state)
+    }
     fn columns(&mut self, space: &str) -> CommandResult<Vec<ColumnSnapshot>>;
+    fn columns_summary(&mut self, space: &str) -> CommandResult<Vec<ColumnSummary>> {
+        Ok(self
+            .columns(space)?
+            .into_iter()
+            .map(|c| ColumnSummary {
+                column: c.column,
+                state: c.state,
+                deletion_groups: c.deletion_groups,
+                positions: c.positions,
+            })
+            .collect())
+    }
     fn rename_column(&mut self, space: &str, column: &str, name: &str) -> CommandResult<()>;
     fn set_column_lifecycle(
         &mut self,
@@ -154,7 +177,7 @@ fn validate<C: Command>(
     Ok(())
 }
 fn active(tx: &mut impl ColumnStore, space: &str) -> CommandResult<()> {
-    match tx.space_snapshot(space)?.state {
+    match tx.space_state(space)? {
         SpaceState::Active => Ok(()),
         SpaceState::Conflicted => Err(error(ErrorCode::Conflict)),
         SpaceState::Trashed => Err(error(ErrorCode::InvalidRequest)),
@@ -199,15 +222,24 @@ pub fn read(
 ) -> CommandResult<Execution<ColumnSnapshot>> {
     let p = &request.parameters;
     validate(request, &p.space, Some(&p.column))?;
-    replay::execute(
+    replay::execute_read::<ReadColumn, _>(
         tx,
         credential,
         clock,
         &required(&p.space, SpacePermission::Read),
         request.id,
-        p,
         |tx| tx.column_snapshot(&p.space, &p.column),
     )
+}
+
+pub(crate) fn sort_columns(columns: &mut [ColumnSnapshot]) {
+    columns.sort_by(|a, b| {
+        a.positions
+            .iter()
+            .map(|r| r.key(&a.column))
+            .cmp(b.positions.iter().map(|r| r.key(&b.column)))
+            .then(a.column.cmp(&b.column))
+    });
 }
 
 #[utoipa::path(post, path = "/v1/commands/column.list", operation_id = "column_list", request_body = CommandRequest<ListColumns>, responses((status = 200, body = CommandResponse<ColumnList>)), security(("access_key" = [])))]
@@ -219,23 +251,16 @@ pub fn list(
 ) -> CommandResult<Execution<ColumnList>> {
     let p = &request.parameters;
     validate(request, &p.space, None)?;
-    replay::execute(
+    replay::execute_read::<ListColumns, _>(
         tx,
         credential,
         clock,
         &required(&p.space, SpacePermission::Read),
         request.id,
-        p,
         |tx| {
             let mut columns = tx.columns(&p.space)?;
             columns.retain(|c| p.include_trashed || c.state != SpaceState::Trashed);
-            columns.sort_by(|a, b| {
-                a.positions
-                    .iter()
-                    .map(|r| r.key(&a.column))
-                    .cmp(b.positions.iter().map(|r| r.key(&b.column)))
-                    .then(a.column.cmp(&b.column))
-            });
+            sort_columns(&mut columns);
             Ok(ColumnList { columns })
         },
     )
@@ -288,20 +313,22 @@ fn change<C: Command<Output = ColumnSnapshot>>(
                     let cards = group_members(&before, None)?;
                     let id: String = request.id.iter().map(|b| format!("{b:02x}")).collect();
                     let group = format!("trash:{subject}:{id}");
-                    for card in cards {
-                        tx.set_card_lifecycle(space, &card.card, &group)?;
-                    }
-                    tx.set_column_lifecycle(space, column, &group)?;
+                    let card_updates: Vec<(&str, &str)> = cards
+                        .iter()
+                        .map(|card| (card.card.as_str(), group.as_str()))
+                        .collect();
+                    tx.apply_lifecycles(space, &card_updates, &[(column, group.as_str())], None)?;
                 }
                 Change::Restore if before.state == SpaceState::Trashed => {
                     let [group] = before.deletion_groups.as_slice() else {
                         return Err(error(ErrorCode::Conflict));
                     };
                     let cards = group_members(&before, Some(group))?;
-                    for card in cards {
-                        tx.set_card_lifecycle(space, &card.card, "active")?;
-                    }
-                    tx.set_column_lifecycle(space, column, "active")?
+                    let card_updates: Vec<(&str, &str)> = cards
+                        .iter()
+                        .map(|card| (card.card.as_str(), "active"))
+                        .collect();
+                    tx.apply_lifecycles(space, &card_updates, &[(column, "active")], None)?;
                 }
                 Change::ResolveDeletion(keep) => {
                     if before.state != SpaceState::Conflicted {
@@ -312,6 +339,7 @@ fn change<C: Command<Output = ColumnSnapshot>>(
                         .contents
                         .as_ref()
                         .ok_or_else(|| error(ErrorCode::InvalidRequest))?;
+                    let mut card_updates = Vec::new();
                     for card in contents {
                         let destination = if card.columns.iter().any(|id| id == column) {
                             group
@@ -323,10 +351,10 @@ fn change<C: Command<Output = ColumnSnapshot>>(
                             &card.deletion_groups,
                             destination,
                         )? {
-                            tx.set_card_lifecycle(space, &card.card, lifecycle)?;
+                            card_updates.push((card.card.as_str(), lifecycle));
                         }
                     }
-                    tx.set_column_lifecycle(space, column, group)?;
+                    tx.apply_lifecycles(space, &card_updates, &[(column, group)], None)?;
                 }
                 _ => return Err(error(ErrorCode::InvalidRequest)),
             }

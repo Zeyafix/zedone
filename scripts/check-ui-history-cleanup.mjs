@@ -1,3 +1,4 @@
+import { denyPendingWrites, allowPendingWrites, readPending } from "./ui-pending.mjs";
 import assert from "node:assert/strict";
 
 export async function checkHistoryCleanup(page, { tap, back = () => page.keyboard.press("Escape") } = {}) {
@@ -8,8 +9,9 @@ export async function checkHistoryCleanup(page, { tap, back = () => page.keyboar
     const session = native ? await native.invoke("shell_session") : await (await fetch("/host/session")).json();
     const requestId = id ? Array.from(id.matchAll(/../g), m => parseInt(m[0], 16)) : Array.from(crypto.getRandomValues(new Uint8Array(16)));
     const request = JSON.stringify({ id: requestId, operation, parameters });
-    const response = native ? JSON.parse(await native.invoke("zedone_command", { invocation: { operation, request }, credential: session.credential.key }))
+    const raw = native ? await native.invoke("zedone_command", { invocation: { operation, request }, credential: session.credential.key })
       : await (await fetch(`/v1/commands/${operation}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.credential.key}` }, body: request })).json();
+    const response = typeof raw === "string" ? JSON.parse(raw) : raw;
     if (response.status !== "ok") throw new Error(`${operation}: ${response.error?.code}`);
     return response.result;
   }, { operation, parameters, id });
@@ -154,10 +156,10 @@ export async function checkHistoryCleanup(page, { tap, back = () => page.keyboar
     let sent = 0;
     await page.route("**/v1/commands/history.clear", route => { sent++; return route.continue(); });
     await openSpace(); await click(".history-confirmation input");
-    await page.evaluate(() => { window.cleanupSetItem = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new DOMException("quota", "QuotaExceededError"); }; });
+    await denyPendingWrites(page);
     await click(submit);
     assert.ok((await text('[role="dialog"] [role="alert"]')).includes("Запрос не отправлен")); assert.equal(sent, 0);
-    await page.evaluate(() => { Storage.prototype.setItem = window.cleanupSetItem; delete window.cleanupSetItem; });
+    await allowPendingWrites(page);
     await back(); await closed(); await page.unroute("**/v1/commands/history.clear");
     const preserved = await history(null), fields = await all();
     const denied = [];
@@ -173,9 +175,9 @@ export async function checkHistoryCleanup(page, { tap, back = () => page.keyboar
     assert.equal(bodies.length, 3); assert.equal(new Set(bodies).size, 1);
     await edit("После потерянного ответа", "Новая история должна сохраниться");
     const newer = await history(null), newerFields = await all();
-    const pending = await page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.includes("pending"))));
+    const pending = await readPending(page, "shell");
     await page.reload(); await page.waitForFunction(() => !!document.querySelector(".pending-list li"));
-    assert.deepEqual(await page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.includes("pending")))), pending);
+    assert.deepEqual(await readPending(page, "shell"), pending);
     await page.unroute("**/v1/commands/history.clear");
     let replay;
     await page.route("**/v1/commands/history.clear", route => { replay = route.request().postData(); return route.continue(); });

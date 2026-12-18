@@ -1,6 +1,6 @@
 use super::*;
 use crate::backup_io as io;
-use crate::{restore_backup, snapshot::SpaceSnapshot};
+use crate::restore_backup;
 use std::path::Path;
 const COMMIT: &str = "commit.json";
 pub(super) fn folder(c: &Connection) -> StorageResult<PathBuf> {
@@ -38,6 +38,22 @@ pub(super) fn capture(
     space: &str,
     date: u64,
 ) -> StorageResult<Reference> {
+    capture_checked(c, g, space, date)?.ok_or_else(invalid)
+}
+
+pub(super) fn capture_checked(
+    c: &Connection,
+    g: &mut Global,
+    space: &str,
+    date: u64,
+) -> StorageResult<Option<Reference>> {
+    let prepared = crate::snapshot::export::prepare_export(c, space.into(), date, LIMITS)?;
+    if matches!(
+        prepared,
+        crate::snapshot::export::PreparedExport::Unsupported
+    ) {
+        return Ok(None);
+    }
     let root = folder(c)?;
     if !g.folder_initialized && !io::exists(&root)? {
         io::mkdir(&root)?;
@@ -45,23 +61,65 @@ pub(super) fn capture(
     directory(&root)?;
     g.folder_initialized = true;
     crate::backup_catalog::writable(c)?;
-    let snapshot = crate::snapshot::export::capture_export(c, space.into(), date, LIMITS)?;
-    let bytes = snapshot.encode(LIMITS).map_err(|_| invalid())?;
     let id = format!("{}{}", prefix(g, space), &io::random_id()?[..16]);
     let path = root.join(&id);
     io::mkdir(&path)?;
-    io::write(&path.join(restore_backup::ARCHIVE), &bytes, true)?;
+    let mut prepared = Some(prepared);
+    let (bytes_len, digest) =
+        io::write_stream(&path.join(restore_backup::ARCHIVE), true, |writer| {
+            prepared.take().ok_or_else(unavailable)?.write(c, writer)
+        })?;
     let reference = Reference {
         id,
         space: space.into(),
         created_at_unix_ms: date,
-        bytes: bytes.len(),
-        digest: Sha256::digest(&bytes).into(),
+        bytes: bytes_len,
+        digest,
     };
-    read(c, &reference)?;
-    Ok(reference)
+    verify(c, &reference)?;
+    Ok(Some(reference))
 }
 
+pub(super) fn verify(c: &Connection, r: &Reference) -> StorageResult<()> {
+    let file = path(c, r)?.join(restore_backup::ARCHIVE);
+    if r.bytes == 0 || r.bytes > MAX_ARCHIVE_BYTES {
+        return Err(invalid());
+    }
+    let mut reader = io::open_reader(&file, r.bytes)?;
+    crate::snapshot::verify_stream(
+        &mut reader,
+        r.bytes as u64,
+        &r.digest,
+        &r.space,
+        r.created_at_unix_ms,
+        LIMITS,
+    )
+    .map_err(|_| invalid())?;
+    let mut trailing = [0u8; 1];
+    if matches!(std::io::Read::read(&mut reader, &mut trailing), Ok(n) if n > 0) {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+pub(super) fn read_hex(c: &Connection, r: &Reference) -> StorageResult<String> {
+    let file = path(c, r)?.join(restore_backup::ARCHIVE);
+    if r.bytes > MAX_ARCHIVE_BYTES {
+        return Err(invalid());
+    }
+    let mut reader = io::open_reader(&file, r.bytes)?;
+    crate::snapshot::read_verified_hex(
+        &mut reader,
+        r.bytes as u64,
+        &r.digest,
+        &r.space,
+        r.created_at_unix_ms,
+        LIMITS,
+    )
+    .map_err(|_| invalid())
+}
+
+#[cfg(test)]
 pub(super) fn read(c: &Connection, r: &Reference) -> StorageResult<Vec<u8>> {
     let file = path(c, r)?.join(restore_backup::ARCHIVE);
     if r.bytes > MAX_ARCHIVE_BYTES {
@@ -71,7 +129,7 @@ pub(super) fn read(c: &Connection, r: &Reference) -> StorageResult<Vec<u8>> {
     if bytes.len() != r.bytes || Sha256::digest(&bytes).as_slice() != r.digest {
         return Err(invalid());
     }
-    let snapshot = SpaceSnapshot::decode(&bytes, LIMITS).map_err(|_| invalid())?;
+    let snapshot = crate::snapshot::SpaceSnapshot::decode(&bytes, LIMITS).map_err(|_| invalid())?;
     if snapshot.metadata().space != r.space
         || snapshot.metadata().created_at_unix_ms != r.created_at_unix_ms
     {
@@ -86,7 +144,7 @@ fn commit(c: &Connection, r: &Reference) -> StorageResult<()> {
     if io::exists(&marker)? && io::read(&marker, 4096)? == bytes {
         return Ok(());
     }
-    read(c, r)?;
+    verify(c, r)?;
     io::write(&marker, &bytes, false)
 }
 
@@ -135,7 +193,7 @@ pub(super) fn cleanup(c: &Connection) -> StorageResult<()> {
         if !s.obsolete.is_empty()
             && let Some(last) = s.files.last()
         {
-            read(c, last)?;
+            verify(c, last)?;
         }
         for r in &s.obsolete {
             let path = root.join(&r.id);

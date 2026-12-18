@@ -79,6 +79,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/commands/archive.upload.abort": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["archive_upload_abort"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/commands/archive.upload.write": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["archive_upload_write"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/commands/backups.catalog": {
         parameters: {
             query?: never;
@@ -745,6 +777,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["history_inspect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/commands/installation.cleanup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["installation_cleanup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/commands/installation.setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["installation_setup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1503,10 +1567,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/commands/updates.execute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["updates_execute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AbortArchiveUpload: {
+            upload: string;
+        };
+        AbortedArchiveUpload: {
+            deleted: boolean;
+            upload: string;
+        };
         AccessList: {
             entries: components["schemas"]["AccessSnapshot"][];
             next?: string | null;
@@ -1530,6 +1617,12 @@ export interface components {
         AdministrationKind: "administration";
         AdministrationScope: {
             kind: components["schemas"]["AdministrationKind"];
+        };
+        ArchiveUploadStatus: {
+            bytes: number;
+            finalized: boolean;
+            sha256?: string | null;
+            upload: string;
         };
         AutosaveCard: {
             card: string;
@@ -1647,6 +1740,53 @@ export interface components {
         CleanupBackupLocation: {
             expected: components["schemas"]["StateVersion"];
         };
+        CleanupCommand: {
+            action: "inspect";
+        } | {
+            action: "prepare";
+            expected: components["schemas"]["StateVersion"];
+            selection: components["schemas"]["CleanupSelection"];
+        } | {
+            action: "apply";
+            confirm_final_loss: boolean;
+            expected: components["schemas"]["StateVersion"];
+            plan: string;
+        } | {
+            action: "continue";
+            confirm_final_loss: boolean;
+            expected: components["schemas"]["StateVersion"];
+            plan: string;
+        } | {
+            action: "cancel";
+            expected: components["schemas"]["StateVersion"];
+            plan: string;
+        };
+        CleanupItem: {
+            bytes: number;
+            files: string[];
+            kind: string;
+            location: string;
+        };
+        CleanupPhase: "preparing" | "prepared" | "applying" | "completed" | "cancelled";
+        CleanupPlan: {
+            id: string;
+            items: components["schemas"]["CleanupItem"][];
+            phase: components["schemas"]["CleanupPhase"];
+            preserved_unknown_files: number;
+            removed_files: number;
+            selection: components["schemas"]["CleanupSelection"];
+            total_bytes: number;
+        };
+        CleanupSelection: {
+            automatic_copies: boolean;
+            working_data: boolean;
+        };
+        CleanupView: {
+            normal_ready: boolean;
+            plan?: components["schemas"]["CleanupPlan"] | null;
+            reset_epoch?: string | null;
+            version: components["schemas"]["StateVersion"];
+        };
         ClearHistory: {
             card?: string | null;
             expected: components["schemas"]["StateVersion"];
@@ -1680,6 +1820,30 @@ export interface components {
         CommandFailure: {
             error: components["schemas"]["CommandError"];
             status: components["schemas"]["ErrorStatus"];
+        };
+        CommandRequest_AbortArchiveUpload: {
+            id: [
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number
+            ];
+            operation: string;
+            parameters: {
+                upload: string;
+            };
         };
         CommandRequest_AutosaveCard: {
             id: [
@@ -1931,6 +2095,48 @@ export interface components {
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
+            };
+        };
+        CommandRequest_CleanupCommand: {
+            id: [
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number
+            ];
+            operation: string;
+            parameters: {
+                action: "inspect";
+            } | {
+                action: "prepare";
+                expected: components["schemas"]["StateVersion"];
+                selection: components["schemas"]["CleanupSelection"];
+            } | {
+                action: "apply";
+                confirm_final_loss: boolean;
+                expected: components["schemas"]["StateVersion"];
+                plan: string;
+            } | {
+                action: "continue";
+                confirm_final_loss: boolean;
+                expected: components["schemas"]["StateVersion"];
+                plan: string;
+            } | {
+                action: "cancel";
+                expected: components["schemas"]["StateVersion"];
+                plan: string;
             };
         };
         CommandRequest_ClearHistory: {
@@ -2291,7 +2497,8 @@ export interface components {
             ];
             operation: string;
             parameters: {
-                archive: string;
+                archive?: string;
+                upload?: components["schemas"]["StagedArchive"] | null;
             };
         };
         CommandRequest_InspectAccess: {
@@ -2802,6 +3009,7 @@ export interface components {
             ];
             operation: string;
             parameters: {
+                include_contents?: boolean | null;
                 include_trashed: boolean;
             };
         };
@@ -3209,6 +3417,7 @@ export interface components {
             ];
             operation: string;
             parameters: {
+                include_column_contents?: boolean | null;
                 space: string;
             };
         };
@@ -4063,6 +4272,55 @@ export interface components {
                 tag: string;
             };
         };
+        CommandRequest_SetupCommand: {
+            id: [
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number
+            ];
+            operation: string;
+            parameters: {
+                action: "inspect";
+            } | {
+                action: "initialize";
+                confirmed: boolean;
+                expected: components["schemas"]["StateVersion"];
+            } | {
+                action: "cancel";
+                expected: components["schemas"]["StateVersion"];
+                initialization: [
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number,
+                    number
+                ];
+            };
+        };
         CommandRequest_TrashCard: {
             id: [
                 number,
@@ -4165,6 +4423,37 @@ export interface components {
                 request: string;
             };
         };
+        CommandRequest_UpdateCommand: {
+            id: [
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number
+            ];
+            operation: string;
+            parameters: {
+                action: "inspect";
+            } | {
+                action: "configure";
+                automatic: boolean;
+                channel: components["schemas"]["UpdateChannel"];
+                expected: components["schemas"]["StateVersion"];
+            } | {
+                action: "check";
+            };
+        };
         CommandRequest_Value: {
             id: [
                 number,
@@ -4187,8 +4476,37 @@ export interface components {
             operation: string;
             parameters: unknown;
         };
+        CommandRequest_WriteArchiveUpload: {
+            id: [
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number
+            ];
+            operation: string;
+            parameters: {
+                chunk: string;
+                final: boolean;
+                offset: number;
+                upload: string;
+            };
+        };
+        CommandResponse_AbortedArchiveUpload: components["schemas"]["CommandSuccess_AbortedArchiveUpload"] | components["schemas"]["CommandFailure"];
         CommandResponse_AccessList: components["schemas"]["CommandSuccess_AccessList"] | components["schemas"]["CommandFailure"];
         CommandResponse_AccessSnapshot: components["schemas"]["CommandSuccess_AccessSnapshot"] | components["schemas"]["CommandFailure"];
+        CommandResponse_ArchiveUploadStatus: components["schemas"]["CommandSuccess_ArchiveUploadStatus"] | components["schemas"]["CommandFailure"];
         CommandResponse_BackupCatalog: components["schemas"]["CommandSuccess_BackupCatalog"] | components["schemas"]["CommandFailure"];
         CommandResponse_BackupDeleted: components["schemas"]["CommandSuccess_BackupDeleted"] | components["schemas"]["CommandFailure"];
         CommandResponse_BackupFolders: components["schemas"]["CommandSuccess_BackupFolders"] | components["schemas"]["CommandFailure"];
@@ -4198,6 +4516,7 @@ export interface components {
         CommandResponse_CardPlacements: components["schemas"]["CommandSuccess_CardPlacements"] | components["schemas"]["CommandFailure"];
         CommandResponse_CardSnapshot: components["schemas"]["CommandSuccess_CardSnapshot"] | components["schemas"]["CommandFailure"];
         CommandResponse_CardTags: components["schemas"]["CommandSuccess_CardTags"] | components["schemas"]["CommandFailure"];
+        CommandResponse_CleanupView: components["schemas"]["CommandSuccess_CleanupView"] | components["schemas"]["CommandFailure"];
         CommandResponse_ColumnList: components["schemas"]["CommandSuccess_ColumnList"] | components["schemas"]["CommandFailure"];
         CommandResponse_ColumnPositions: components["schemas"]["CommandSuccess_ColumnPositions"] | components["schemas"]["CommandFailure"];
         CommandResponse_ColumnSnapshot: components["schemas"]["CommandSuccess_ColumnSnapshot"] | components["schemas"]["CommandFailure"];
@@ -4213,6 +4532,7 @@ export interface components {
         CommandResponse_RecoveryState: components["schemas"]["CommandSuccess_RecoveryState"] | components["schemas"]["CommandFailure"];
         CommandResponse_RestoredSnapshot: components["schemas"]["CommandSuccess_RestoredSnapshot"] | components["schemas"]["CommandFailure"];
         CommandResponse_SearchResults: components["schemas"]["CommandSuccess_SearchResults"] | components["schemas"]["CommandFailure"];
+        CommandResponse_SetupView: components["schemas"]["CommandSuccess_SetupView"] | components["schemas"]["CommandFailure"];
         CommandResponse_SpaceArchive: components["schemas"]["CommandSuccess_SpaceArchive"] | components["schemas"]["CommandFailure"];
         CommandResponse_SpaceList: components["schemas"]["CommandSuccess_SpaceList"] | components["schemas"]["CommandFailure"];
         CommandResponse_SpaceSnapshot: components["schemas"]["CommandSuccess_SpaceSnapshot"] | components["schemas"]["CommandFailure"];
@@ -4222,7 +4542,16 @@ export interface components {
         CommandResponse_TagList: components["schemas"]["CommandSuccess_TagList"] | components["schemas"]["CommandFailure"];
         CommandResponse_TagSnapshot: components["schemas"]["CommandSuccess_TagSnapshot"] | components["schemas"]["CommandFailure"];
         CommandResponse_TrashPreview: components["schemas"]["CommandSuccess_TrashPreview"] | components["schemas"]["CommandFailure"];
+        CommandResponse_UpdateView: components["schemas"]["CommandSuccess_UpdateView"] | components["schemas"]["CommandFailure"];
         CommandResponse_Value: components["schemas"]["CommandSuccess_Value"] | components["schemas"]["CommandFailure"];
+        CommandSuccess_AbortedArchiveUpload: {
+            replayed: boolean;
+            result: {
+                deleted: boolean;
+                upload: string;
+            };
+            status: components["schemas"]["SuccessStatus"];
+        };
         CommandSuccess_AccessList: {
             replayed: boolean;
             result: {
@@ -4239,6 +4568,16 @@ export interface components {
                 scope: components["schemas"]["AccessScope"];
                 subject: string;
                 version: components["schemas"]["StateVersion"];
+            };
+            status: components["schemas"]["SuccessStatus"];
+        };
+        CommandSuccess_ArchiveUploadStatus: {
+            replayed: boolean;
+            result: {
+                bytes: number;
+                finalized: boolean;
+                sha256?: string | null;
+                upload: string;
             };
             status: components["schemas"]["SuccessStatus"];
         };
@@ -4325,6 +4664,16 @@ export interface components {
             result: {
                 assignments: components["schemas"]["TagAssignment"][];
                 card: components["schemas"]["CardSnapshot"];
+            };
+            status: components["schemas"]["SuccessStatus"];
+        };
+        CommandSuccess_CleanupView: {
+            replayed: boolean;
+            result: {
+                normal_ready: boolean;
+                plan?: components["schemas"]["CleanupPlan"] | null;
+                reset_epoch?: string | null;
+                version: components["schemas"]["StateVersion"];
             };
             status: components["schemas"]["SuccessStatus"];
         };
@@ -4485,6 +4834,17 @@ export interface components {
             };
             status: components["schemas"]["SuccessStatus"];
         };
+        CommandSuccess_SetupView: {
+            replayed: boolean;
+            result: {
+                initialization?: components["schemas"]["SetupId"] | null;
+                pending_expected?: components["schemas"]["StateVersion"] | null;
+                phase: components["schemas"]["SetupPhase"];
+                subject?: string | null;
+                version: components["schemas"]["StateVersion"];
+            };
+            status: components["schemas"]["SuccessStatus"];
+        };
         CommandSuccess_SpaceArchive: {
             replayed: boolean;
             result: {
@@ -4575,6 +4935,24 @@ export interface components {
                 includes_space: boolean;
                 selection: components["schemas"]["TrashSelection"];
                 space: string;
+                version: components["schemas"]["StateVersion"];
+            };
+            status: components["schemas"]["SuccessStatus"];
+        };
+        CommandSuccess_UpdateView: {
+            replayed: boolean;
+            result: {
+                automatic: boolean;
+                channel: components["schemas"]["UpdateChannel"];
+                failure?: components["schemas"]["UpdateFailure"] | null;
+                installation_channel: string;
+                installed_version: string;
+                last_attempt_ms?: number | null;
+                last_success_ms?: number | null;
+                manual_after_ms: number;
+                next_automatic_ms?: number | null;
+                release?: components["schemas"]["UpdateRelease"] | null;
+                status: components["schemas"]["UpdateStatus"];
                 version: components["schemas"]["StateVersion"];
             };
             status: components["schemas"]["SuccessStatus"];
@@ -4678,7 +5056,8 @@ export interface components {
             version: components["schemas"]["StateVersion"];
         };
         ImportSpace: {
-            archive: string;
+            archive?: string;
+            upload?: components["schemas"]["StagedArchive"] | null;
         };
         ImportedSpace: {
             space: string;
@@ -4769,6 +5148,7 @@ export interface components {
             after?: string | null;
         };
         ListSpaces: {
+            include_contents?: boolean | null;
             include_trashed: boolean;
         };
         ListTags: {
@@ -4932,6 +5312,7 @@ export interface components {
             space: string;
         };
         ReadSpace: {
+            include_column_contents?: boolean | null;
             space: string;
         };
         ReadTag: {
@@ -5159,6 +5540,60 @@ export interface components {
             space: string;
             tag: string;
         };
+        SetupCommand: {
+            action: "inspect";
+        } | {
+            action: "initialize";
+            confirmed: boolean;
+            expected: components["schemas"]["StateVersion"];
+        } | {
+            action: "cancel";
+            expected: components["schemas"]["StateVersion"];
+            initialization: [
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number
+            ];
+        };
+        SetupId: [
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number,
+            number
+        ];
+        SetupPhase: "available" | "pending" | "initialized" | "blocked";
+        SetupView: {
+            initialization?: components["schemas"]["SetupId"] | null;
+            pending_expected?: components["schemas"]["StateVersion"] | null;
+            phase: components["schemas"]["SetupPhase"];
+            subject?: string | null;
+            version: components["schemas"]["StateVersion"];
+        };
         SpaceArchive: {
             archive: string;
         };
@@ -5186,6 +5621,11 @@ export interface components {
             spaces: {
                 [key: string]: components["schemas"]["AccessMode"];
             };
+        };
+        StagedArchive: {
+            bytes: number;
+            sha256: string;
+            upload: string;
         };
         StateVersion: number[];
         SuccessStatus: "ok";
@@ -5275,6 +5715,44 @@ export interface components {
         UnlinkPairing: {
             expected: components["schemas"]["StateVersion"];
             request: string;
+        };
+        UpdateChannel: "stable" | "nightly";
+        UpdateCommand: {
+            action: "inspect";
+        } | {
+            action: "configure";
+            automatic: boolean;
+            channel: components["schemas"]["UpdateChannel"];
+            expected: components["schemas"]["StateVersion"];
+        } | {
+            action: "check";
+        };
+        UpdateFailure: "network" | "invalid_feed" | "rate_limited" | "interrupted";
+        UpdateRelease: {
+            channel: components["schemas"]["UpdateChannel"];
+            url: string;
+            version: string;
+        };
+        UpdateStatus: "never" | "checking" | "current" | "available" | "failed";
+        UpdateView: {
+            automatic: boolean;
+            channel: components["schemas"]["UpdateChannel"];
+            failure?: components["schemas"]["UpdateFailure"] | null;
+            installation_channel: string;
+            installed_version: string;
+            last_attempt_ms?: number | null;
+            last_success_ms?: number | null;
+            manual_after_ms: number;
+            next_automatic_ms?: number | null;
+            release?: components["schemas"]["UpdateRelease"] | null;
+            status: components["schemas"]["UpdateStatus"];
+            version: components["schemas"]["StateVersion"];
+        };
+        WriteArchiveUpload: {
+            chunk: string;
+            final: boolean;
+            offset: number;
+            upload: string;
         };
     };
     responses: never;
@@ -5396,6 +5874,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommandResponse_AccessSnapshot"];
+                };
+            };
+        };
+    };
+    archive_upload_abort: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_AbortArchiveUpload"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_AbortedArchiveUpload"];
+                };
+            };
+        };
+    };
+    archive_upload_write: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_WriteArchiveUpload"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_ArchiveUploadStatus"];
                 };
             };
         };
@@ -6362,6 +6886,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommandResponse_HistoryPreview"];
+                };
+            };
+        };
+    };
+    installation_cleanup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_CleanupCommand"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_CleanupView"];
+                };
+            };
+        };
+    };
+    installation_setup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_SetupCommand"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_SetupView"];
                 };
             };
         };
@@ -7443,6 +8013,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommandResponse_TrashPreview"];
+                };
+            };
+        };
+    };
+    updates_execute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_UpdateCommand"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_UpdateView"];
                 };
             };
         };

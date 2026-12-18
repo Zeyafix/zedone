@@ -36,7 +36,7 @@ async function refresh() {
   if (busy.value || !props.ready) return;
   busy.value = true; error.value = "";
   try {
-    const results = await Promise.allSettled([read("access.list", { after: null }), read("invitation.list", { after: null }), read("pairing.list", { after: null }), read("space.list", { include_trashed: false })]);
+    const results = await Promise.allSettled([read("access.list", { after: null }), read("invitation.list", { after: null }), read("pairing.list", { after: null }), read("space.list", { include_trashed: false, include_contents: false })]);
     if (!alive) return;
     const [a,i,p,s] = results;
     if (a.status === "fulfilled") { accesses.value = a.value.entries; accessNext.value = a.value.next; } else { accesses.value=[]; accessNext.value=null; }

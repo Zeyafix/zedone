@@ -14,6 +14,7 @@ import { checkHistoryCleanup } from "./check-ui-history-cleanup.mjs";
 import { checkAccessibility } from "./check-ui-accessibility.mjs";
 import { shellDiagnosticState } from "./check-ui-diagnostics.mjs";
 import { waitForWebViewTarget } from "../prototypes/scripts/android-webview-target.mjs";
+import { runIndexedDbChecks } from "./indexeddb-browser-suite.mjs";
 
 assert.equal(process.env.CI, "true", "Local checks must use Device/agent-device");
 const root = resolve(import.meta.dir, "..");
@@ -98,6 +99,16 @@ try {
   await checkShell(page, () => device("shell", "input", "keyevent", "4"));
   assert.deepEqual(errors, [], "Shell must not raise page errors");
   console.log("Android shell: unconfigured session IPC, menu/Back, theme light/dark/reset/reload and layout passed.");
+  stage = "indexeddb-intentions";
+  console.log(await runIndexedDbChecks(page, "checkStore"));
+  for (const operation of ["space.import", "space.recovery.restore_missing"]) {
+    const saved = await runIndexedDbChecks(page, "prepareRestart", 8 * 1024 * 1024, operation);
+    await disconnect();
+    device("shell", "am", "force-stop", app);
+    page = await openWebView();
+    page.on("pageerror", error => errors.push(error.message));
+    console.log(`Android ${operation}: ${await runIndexedDbChecks(page, "finishRestart", saved)}`);
+  }
   await disconnect();
   stage = "prepare-fixture";
   device("shell", "am", "force-stop", app);
@@ -108,6 +119,8 @@ try {
   device("shell", "run-as", app, "cp", "-r", remote, "product");
   page = await openWebView();
   page.on("pageerror", error => errors.push(error.message));
+  await runIndexedDbChecks(page, "dispose");
+  assert.equal(await page.evaluate(() => localStorage.length), 0, "Store checks must leave no legacy data in the workspace session");
   stage = "workspace";
   await checkWorkspaceTouch(page, () => device("shell", "input", "keyevent", "4"), dismissKeyboard);
   const { tap, fill, visible } = await nativeControls(page);

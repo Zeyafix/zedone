@@ -213,13 +213,12 @@ pub fn inspect(
 ) -> CommandResult<Execution<InvitationSnapshot>> {
     let p = &request.parameters;
     validate(&p.invitation, request)?;
-    replay::execute(
+    replay::execute_read::<InspectInvitation, _>(
         tx,
         credential,
         clock,
         &[RequiredAccess::ManageDevices],
         request.id,
-        p,
         |tx| Ok(load(tx, &p.invitation)?.snapshot(now_ms(clock)?)),
     )
 }
@@ -262,13 +261,12 @@ pub fn list(
     {
         return Err(error(ErrorCode::InvalidRequest));
     }
-    replay::execute(
+    replay::execute_read::<ListInvitations, _>(
         tx,
         credential,
         clock,
         &[RequiredAccess::ManageDevices],
         request.id,
-        p,
         |tx| {
             let now = now_ms(clock)?;
             let mut records = tx.invitations(p.after.as_deref())?;

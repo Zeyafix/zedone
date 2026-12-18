@@ -1,3 +1,4 @@
+import { denyPendingWrites, allowPendingWrites, readPending } from "./ui-pending.mjs";
 import assert from "node:assert/strict";
 
 export async function checkTags(page, { tap, fill, back: platformBack = () => page.keyboard.press("Escape"), dismissKeyboard = async () => {} } = {}) {
@@ -8,9 +9,10 @@ export async function checkTags(page, { tap, fill, back: platformBack = () => pa
     const request = JSON.stringify({ id: Array.from(crypto.getRandomValues(new Uint8Array(16))), operation, parameters });
     const native = window.__TAURI_INTERNALS__;
     const session = native ? await native.invoke("shell_session") : await (await fetch("/host/session")).json();
-    const response = native
-      ? JSON.parse(await native.invoke("zedone_command", { invocation: { operation, request }, credential: session.credential.key }))
+    const raw = native
+      ? await native.invoke("zedone_command", { invocation: { operation, request }, credential: session.credential.key })
       : await (await fetch(`/v1/commands/${operation}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.credential.key}` }, body: request })).json();
+    const response = typeof raw === "string" ? JSON.parse(raw) : raw;
     if (response.status !== "ok") throw new Error(`${operation}: ${response.error?.code}`);
     return response.result;
   }, { operation, parameters });
@@ -110,10 +112,10 @@ export async function checkTags(page, { tap, fill, back: platformBack = () => pa
     assert.deepEqual((await tagRead(other)).names, ["Правка агента"]);
     await back(); await closed(); await forget();
     await click(`${row(other)} .rename-tag`);
-    await page.evaluate(() => { window.__tagSet = Storage.prototype.setItem; Storage.prototype.setItem = function(key, value) { if (key.startsWith("zedone.pending.")) throw new DOMException("quota", "QuotaExceededError"); return window.__tagSet.call(this, key, value); }; });
+    await denyPendingWrites(page);
     await input(`${dialog} input[name=name]`, "Не отправлять"); await submit();
     await page.locator(`${dialog} [role=alert]`).filter({ hasText: "Запрос не отправлен" }).waitFor();
-    await page.evaluate(() => { Storage.prototype.setItem = window.__tagSet; delete window.__tagSet; });
+    await allowPendingWrites(page);
     await back(); await closed(); assert.deepEqual((await tagRead(other)).names, ["Правка агента"]);
     await page.route("**/v1/commands/tag.rename", route => route.fulfill({ json: { status: "error", error: { code: "access_denied" } } }));
     await click(`${row(other)} .rename-tag`); await input(`${dialog} input[name=name]`, "Запрещено"); await submit();
@@ -132,9 +134,9 @@ export async function checkTags(page, { tap, fill, back: platformBack = () => pa
     await openCard(); await click(assigned(unicode));
     await page.locator(".card-editor [role=alert]").filter({ hasText: "Результат неизвестен" }).waitFor();
     assert.equal(bodies.length, 3); assert.ok(bodies.every(body => body === bodies[0]));
-    const saved = await page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.startsWith("zedone.pending."))));
+    const saved = await readPending(page, "shell");
     await back(); await closed(); await page.reload();
-    assert.deepEqual(await page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.startsWith("zedone.pending.")))), saved);
+    assert.deepEqual(await readPending(page, "shell"), saved);
     await page.unroute("**/v1/commands/card.set_tag");
     const fresh = await current(card); tag = await tagRead(unicode);
     await command("card.set_tag", { space, card, tag: unicode, present: false, expected: fresh.version, expected_tag: tag.version });

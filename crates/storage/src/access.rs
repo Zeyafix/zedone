@@ -53,6 +53,16 @@ pub struct PendingAccess {
 }
 
 impl PendingAccess {
+    pub(crate) fn restore(subject: String, key: [u8; 32]) -> StorageResult<Self> {
+        if !crate::columns::valid_id(&subject) {
+            return Err(error(ErrorCode::InvalidRequest));
+        }
+        Ok(Self {
+            subject,
+            key: AccessKey(key),
+        })
+    }
+
     pub fn generate() -> StorageResult<Self> {
         let mut id = [0; 16];
         getrandom::fill(&mut id).map_err(|_| StorageError::Unavailable)?;
@@ -380,6 +390,11 @@ impl ReplayTransaction for WriteContext<'_> {
 
     fn record(&mut self, key: &[u8], command: &RecordedCommand) -> CommandResult<()> {
         Ok(WriteContext::record(self, key, command)?)
+    }
+
+    fn digest_bytes(&self, bytes: &[u8]) -> [u8; 32] {
+        use sha2::Digest;
+        sha2::Sha256::digest(bytes).into()
     }
 }
 

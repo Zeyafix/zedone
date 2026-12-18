@@ -1186,7 +1186,7 @@ async fn history_pages_have_causal_versions_and_do_not_inflate_mutation_receipts
         ),
         ErrorCode::StaleState,
     );
-    assert!(
+    rejected(
         run!(
             storage,
             admin,
@@ -1201,10 +1201,27 @@ async fn history_pages_have_causal_versions_and_do_not_inflate_mutation_receipts
                     expected: Some(expected)
                 }
             )
-        )
-        .unwrap()
-        .replayed
+        ),
+        ErrorCode::StaleState,
     );
+    let fresh_history = run!(
+        storage,
+        admin,
+        history,
+        req(
+            11,
+            ReadCardHistory {
+                space: sid(1),
+                card: sid(9),
+                after: None,
+                limit: 10,
+                expected: None
+            }
+        )
+    )
+    .unwrap();
+    assert!(!fresh_history.replayed);
+    assert_eq!(fresh_history.result.versions.len(), 4);
     for (id, limit) in [(20, 0), (21, 101)] {
         rejected(
             run!(

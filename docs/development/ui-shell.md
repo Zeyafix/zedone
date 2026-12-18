@@ -1,5 +1,69 @@
 # Разработка общей UI-оболочки
 
+## Производительность и ОЗУ больших досок — FIX.41
+
+Для больших досок (`CardsList.vue`, `BoardView.vue`, `SpacesView.vue`, `SearchPanel.vue`, `style.css`, [EV-222](../agent/verification/EV-222-p09-blockers-runtime-memory.md)):
+- Большие колонки (`> 60` карточек) рендерятся оконно (`WINDOW_SIZE = 24`, `OVERSCAN = 8`) с компенсацией высоты через CSS-переменные `--window-top`/`--window-bottom` на псевдоэлементах `::before`/`::after` списка `ul.large-cards` (`contain: strict; height: min(55vh, 540px); pointer-events: auto`, сохраняя точную высоту контейнера при `box-sizing: border-box`) и расчётом позиции перетаскивания по `data-window-start` + `event.newDraggableIndex` в `BoardView.vue` (так как `vue-draggable-plus` возвращает DOM-узел до события `end`). Малые колонки (`<= 60` карточек) рендерятся полностью обычным DOM без `content-visibility: auto`, что исключает асинхронный сдвиг высоты в Android WebView (`checkTrash`).
+- Краткое превью на карточке доски (`.card-excerpt`) показывает буквальный исходный текст, ограниченный до 6 строк / 360 UTF-16 единиц без разрыва суррогатной пары; полное несокращённое описание всегда открывается в диалоге карточки, редакторе, поиске и API.
+- Для оконных колонок блокировка при открытии диалога передаётся классом `.cards-blocked` и `aria-busy` без массового переключения `fieldset[disabled]` по десяткам тысяч кнопок; для малых колонок сохраняется `<fieldset :disabled="blocked">`. Карточки используют `v-memo`, делегированный `@click` и условный рендер `<TagNames v-if="card.tags.length">`; `.large-hits > li` в поиске использует `content-visibility: auto`.
+- Снимки доски и поиска хранятся в `shallowRef` с `markRaw`; `SpacesView` запрашивает `space.read` с `include_column_contents: false` для доски, `trash.purge`/`trash.resolve_purge` и `card.restore` (сохраняя полный `space.read` для диалогов `TrashScope` корзины/восстановления контейнера) и кэширует `placementConflictCards`.
+
+## Жизненный цикл desktop — P08.01
+
+`zedone-desktop --data-directory PATH` запускает встроенный HTTP и Windows
+трей, открывает браузер и при повторном запуске вызывает `open` существующего
+экземпляра. `serve-shell --data-directory PATH` — тот же host без трея и
+автоматического браузера для разработчика/проверок; второй диагностический
+host отказывается до базы. Оба держат один OS lock каталога.
+
+`zedone-desktop --data-directory PATH --control status|open|stop` использует
+отдельный TLS control listener и pin из `zedone.instance.json`. Без
+`--key-file PATH` берётся owner session этой установки; с флагом можно
+проверить явно выданный ключ. Никогда не передавайте ключ аргументом.
+Прикладной administration/space access не управляет процессом. Трей вызывает
+тот же `Application::execute`, не дублируя правила авторизации.
+
+`zedone.http.json` закрепляет UI-порт с первого запуска, сохраняя origin
+локальной очереди и черновиков браузера. Ошибка/busy сохранённого порта —
+отказ без новой базы или другого адреса; файл не удаляется при stop.
+Не путать его с временным `zedone.instance.json` для TLS control.
+Переход со старого прототипа со случайными origins не переносит их browser
+storage автоматически: сначала проверить действия в прежней вкладке. Если
+нужно сохранить origin старого диагностического экземпляра, до первого запуска
+нового host и при отсутствии `zedone.http.json` можно закрепить его прежний
+порт файлом `{"port":54321}` (подставить порт из прежнего URL `127.0.0.1`).
+Прежний процесс сначала остановить; существующий файл не перезаписывать.
+Это сохраняет origin, а не переносит/перепривязывает чужие субъекту записи.
+
+Shutdown дренирует HTTP/control/maintenance, останавливает и ожидает обмен
+и копии, закрывает текущую storage generation и exclusive ownership,
+затем снимает instance lock. Discovery удаляется при удерживаемом lock;
+после crash может остаться, но следующий владелец заменяет его новым pin.
+Сам lock-файл не удаляется. Ошибка browser opener сохраняет работающий host.
+
+`cargo +1.99.1 test --manifest-path ui/src-tauri/Cargo.toml --locked --offline`
+включает process/application/shutdown проверки. В `tests/instance.rs`
+тестовая блокировка снимается явным `File::unlock` перед следующим стартом:
+закрытие одного handle недостаточно при живом дубликате. Регрессия удерживает
+клон до успешного readiness, проверяя отказ без БД/HTTP до unlock и один запуск
+после него с прежним бюджетом 15 секунд. При раннем отказе helper выводит
+только класс stderr и признаки завершения, без сырых строк или путей.
+Основание и ограничения расследования Linux CI — EV-189.
+`scripts/check-ui.mjs`
+включает `scripts/check-desktop-lifecycle.mjs`: настоящие браузеры,
+закрытие вкладок, агентский HTTP, отказ прикладному ключу, CLI stop/restart
+и сохранённые данные. При необходимости задайте прежний `UI_BROWSER_PATHS`.
+Для парной native Android матрицы задайте `P08_DESKTOP_LIFECYCLE=1` штатному
+`check-pairing-app.mjs --lifecycle`: он использует настоящий serve-shell,
+закрывает браузер до агентских/парных сценариев и завершает host через CLI.
+`--standard` с тем же флагом дополнительно выполняет прежнюю полную
+конфликтную регрессию. Остальные режимы runner сохраняют прежний fixture/бюджеты. Локальный Android
+по-прежнему управляется только возвращённым Device-open CLI; оригинальные
+APK/files/OS slots восстанавливаются штатной проверкой runner.
+
+Результаты и границы — EV-172/173, архитектура — ADR-0086/0087.
+
+
 P06.12: `check-pairing-app.mjs --agent` проверяет собственный ключ агента
 с ПК против обычных `/v1/commands/*` открытого APK. Debug-only
 `pairing-agent-run` выбирает изолированную установку; её один `Shell.service`
@@ -192,7 +256,8 @@ Rust-derived validator. HTTP и IPC выбираются общим `connection.
 Открытие формы существующего объекта читает свежий snapshot и фиксирует его
 исходную версию. Обновление списка её не подменяет. Успех доставки вызывает
 новое чтение, а не установку snapshot из старого receipt. Поколение чтения
-отбрасывает поздние ответы старого маршрута/сеанса, чтение ограничено 10 секундами.
+отбрасывает поздние ответы старого маршрута/сеанса. Чтение использует общий
+срок ответа 60 секунд из Rust/OpenAPI ([ADR-0100](../architecture/decisions/0100-command-response-deadline.md)).
 Изменения сохраняют исходное намерение в `zedone.pending.v1.shell.*` до отправки;
 это очередь доставки с введёнными параметрами, без ключа/прав/копии списка.
 Успешное подтверждение удаляет намерение. После перезапуска нет автоматической
@@ -259,7 +324,7 @@ PowerShell, Rust/MSVC с Windows SDK и Bun. Android SDK для Windows-обол
 bun install --frozen-lockfile --ignore-scripts
 bun run ui:build
 $versions = Get-Content -Raw scripts/environment-versions.json | ConvertFrom-Json
-cargo "+$($versions.rust)" build --locked --manifest-path ui/src-tauri/Cargo.toml --target-dir target --bin serve-shell --example shell-fixture
+cargo "+$($versions.rust)" build --locked --manifest-path ui/src-tauri/Cargo.toml --target-dir target --bin serve-shell --bin zedone-desktop --example shell-fixture
 ```
 
 Сначала собирается UI, затем Rust-host, который встраивает эти ресурсы.
@@ -441,6 +506,34 @@ element.checkVisibility. Проверки стилей/размера и native 
 CDP touch на движущейся кнопке с задержкой доставки в один кадр и при pending
 refresh. Старый драйвер теряет касание в этом примере; новый активирует кнопку
 после стабилизации. Этот host regression не заменяет native Android CI.
+Каждый `nativeControls.fill` собирает временную диагностику через
+`check-ui-input-diagnostics.mjs`: фокус, наличие/замену элемента, длину,
+диапазон выделения, события ввода/композиции и время от начала наблюдения.
+При отказе выводится `Native input failure state` с последними 40 событиями,
+числом отброшенных событий и не более 12 снимками фаз. Значения полей,
+selectors, имена/ID, `event.data`, URL и ключи не записываются; типы ввода
+и названия фаз ограничены списком. Наблюдатели удаляются при успехе и ошибке;
+сбой сбора/печати не подменяет исходную ошибку ввода.
+Установка наблюдателя и чтения фаз имеют общий бюджет 1s протокольной
+работы, без учёта промежуточных ожиданий самого теста; итоговый снимок
+и cleanup ограничены ещё по 1s. Поздно установленный наблюдатель удаляется
+после завершения его установки. Исходный бюджет ожидания ввода не увеличен.
+`composition` описывает только наблюдавшиеся события, а не состояние ОС:
+до первого такого события она `unknown`, даже при полном выделении.
+`compositionTrusted`/`trusted` сохраняют происхождение событий, включая
+`compositionend` с `isTrusted=false`, который Chromium может отправлять
+после CDP-коммита. Отсутствующее в старом WebView свойство `isComposing`
+передаётся как `null`. Эти данные не используются для управления вводом.
+Снимки добавляют протокольные чтения и могут влиять на timing; отсутствие
+повтора с диагностикой не доказывает исправление исходного отказа.
+Host `check-ui-native-input.mjs` воспроизводит настоящую CDP IME-композицию:
+полное выделение не предотвращает сохранение старого хвоста при единственной
+вставке. Точная проверка значения обязана отказать с прежним общим бюджетом
+10s; тест проверяет исходную ошибку и метаданные этого отказа. Это проверка
+диагностики известного механизма, а не исправление GAP-059 или доказательство
+IME-состояния первоначального Android CI. Точный сценарий/refusal/reverse
+без композиции, отсутствие секретов, ограничение истории, изоляция полей
+и cleanup также проверяются штатным host `ui:check`.
 Доказательства и ограничения: [EV-080](../agent/verification/EV-080-card-markdown.md).
 Host `check-ui-browser.mjs` запускает все Chromium-браузеры с
 `--disable-frame-rate-limit`: в headless Opera 155 compositor ограничивал
@@ -543,6 +636,18 @@ checkVisibility, отсутствующий в целевом AOSP WebView. Ре
 isolated execution realms перед проверкой moves/tags; продуктовый DOM и
 нативный WebView не получают polyfill. Локальный red→green и native границы — EV-083.
 
+`nativeControls.fill` после касания проверяет фокус и доступность поля,
+посылает `Ctrl+A` один раз и ждёт фактического выделения от начала до конца
+текущего значения. Подтверждение CDP-команды не заменяет проверку выделения:
+иначе вставка может сохранить хвост прежнего текста. Только после полного
+выделения выполняется единственная `Input.insertText`; затем проверяется
+точное значение. Фокус/выделение/значение используют общий прежний бюджет
+10000ms после касания. Нет повторной вставки, прямого присваивания DOM value
+или увеличения лимитов CI. Незавершённое выделение даёт исходный TimeoutError
+до изменения текста. Host guard проверяет задержанное и незавершённое
+выделение, Unicode/многострочный текст, очистку и обратную замену.
+Результаты и граница native CI — [EV-181](../agent/verification/EV-181-android-text-input.md).
+
 ### Объём и ручная очистка истории P05.11
 
 `HistoryScope` — одноразовая проекция `HistoryPreview` из общего Service.
@@ -590,9 +695,11 @@ strict stale, неизменность текущих полей и чужой p
 
 `check-pairing-app.mjs --tags` выполняет настоящие Windows↔APK/TLS/Keystore
 создания, aliases, написание, S05 с одинаковыми/разными решениями, поздний
-мост и сохранность. CI-срез `pairing-tags` обязателен вместе с прежними
-fields/placements/positions; лимиты не увеличены. Полный запуск без аргумента
-выполняет standard/positions/tags в отдельных стендах. Для локальной UI-паузы
+мост и сохранность. Три CI-среза `pairing-tags-convergence`, `pairing-tags-names`
+и `pairing-tags-deletion` обязательны вместе с прежними fields/placements/
+positions; selectors и лимиты сохранены, [EV-186](../agent/verification/EV-186-android-tag-ci-slices.md).
+Полный запуск без аргумента выполняет standard/positions/tags/container-deletion/
+agent в отдельных стендах. Для локальной UI-паузы
 добавьте `P06_EXCHANGE_UI=1`, `P06_TAG_CONFLICTS_UI=1` и полученную от
 Device `AGENT_DEVICE_COMMAND`; ввод/снимки выполняются через Device.
 Матрица и ограничения — [EV-131](../agent/verification/EV-131-tag-conflicts-acceptance.md).

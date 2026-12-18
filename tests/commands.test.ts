@@ -1,5 +1,5 @@
-import { test, expect } from "bun:test";
-import { CommandClient, prepare, newSpaceId, newColumnId, newCardId, newTagId, newAccessCredential, newInvitation, httpTransport, ipcTransport, webIntentionStore, type Response, type IntentionStore } from "../client/commands";
+import { test, expect, spyOn } from "bun:test";
+import { CommandClient, prepare, newSpaceId, newColumnId, newCardId, newTagId, newUploadId, newAccessCredential, newInvitation, httpTransport, ipcTransport, webIntentionStore, type Response, type IntentionStore } from "../client/commands";
 import { createHash } from "node:crypto";
 import validateResponse from "../api/validate-response.js";
 
@@ -18,7 +18,7 @@ const parameters = { subject: "1".repeat(32) };
 
 test("space transfer retains large import intentions and validates operation-specific replies", async () => {
   const {store,storage}=fixture();
-  const archive="00".repeat(40_000), subject="2".repeat(32), space=newSpaceId();
+  const archive="00".repeat(2*1024*1024), subject="2".repeat(32), space=newSpaceId();
   const id=await prepare(subject,"space.import",{archive},store);
   const original=(await store.load(id))!.body;
   expect(original.length).toBeGreaterThan(65536);
@@ -31,13 +31,72 @@ test("space transfer retains large import intentions and validates operation-spe
   expect((await new CommandClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
   expect(sent).toEqual([original,original]);
   expect(validateResponse({status:"ok",replayed:false,result:{archive}},"space.export")).toBe(true);
-  for(const invalid of ["", "a", "abc", "GG", "00\n", "00".repeat(1024*1024+1)]) {
+  for(const invalid of ["", "a", "abc", "GG", "00\n", archive+"0", archive+"gg", archive+"\n"]) {
     expect(validateResponse({status:"ok",replayed:false,result:{archive:invalid}},"space.export")).toBe(false);
   }
   expect(validateResponse({status:"ok",replayed:false,result:{archive}},"space.import")).toBe(false);
   expect(validateResponse({status:"ok",replayed:false,result:{space}},"space.export")).toBe(false);
-  await expect(prepare(subject,"space.import",{archive:"00".repeat(2*1024*1024)},store)).rejects.toThrow("invalid_request");
   await expect(prepare(subject,"space.create",{space,name:archive},store)).rejects.toThrow("invalid_request");
+});
+
+test("a slow staged import can confirm on its first attempt", async () => {
+  const { store } = fixture();
+  const space = newSpaceId();
+  const id = await prepare("2".repeat(32), "space.import", {
+    upload: { upload: newUploadId(), bytes: 101_261_932, sha256: "3".repeat(64) },
+  }, store);
+  const response: Response = { status: "ok", replayed: false, result: { space } };
+  let attempts = 0;
+  const client = new CommandClient(store, async () => {
+    attempts++;
+    return response;
+  });
+
+  const timeout = spyOn(globalThis, "setTimeout");
+  try {
+    expect(await client.deliver(id)).toEqual({ status: "completed", response });
+    expect(attempts).toBe(1);
+    expect(timeout.mock.calls.map(([, delay]) => delay)).toEqual([60_000]);
+    expect(await store.load(id)).toBeUndefined();
+  } finally {
+    timeout.mockRestore();
+  }
+});
+
+test.each([
+  ["space.trash", "trashed"],
+  ["space.restore", "active"],
+] as const)("%s waits for the extended reply before retrying", async (operation, state) => {
+  const { store } = fixture();
+  const space = newSpaceId();
+  const id = await prepare("2".repeat(32), operation, { space, expected: Array(32).fill(1) }, store);
+  const response: Response = {
+    status: "ok", replayed: false,
+    result: { space, names: ["Board"], state, deletion_groups: [], empty: true, version: Array(32).fill(2) },
+  };
+  const timeout = spyOn(globalThis, "setTimeout");
+  try {
+    expect(await new CommandClient(store, async () => response).deliver(id)).toEqual({ status: "completed", response });
+    expect(timeout.mock.calls.map(([, delay]) => delay)).toEqual([60_000]);
+    expect(await store.load(id)).toBeUndefined();
+  } finally {
+    timeout.mockRestore();
+  }
+});
+
+test("card history waits for a cold document before retrying", async () => {
+  const { store } = fixture();
+  const space = newSpaceId(), card = newCardId();
+  const id = await prepare("2".repeat(32), "card.history", { space, card, after: null, limit: 100, expected: null }, store);
+  const response: Response = { status: "ok", replayed: false, result: { space, card, versions: [], next: null, version: Array(32).fill(2) } };
+  const timeout = spyOn(globalThis, "setTimeout");
+  try {
+    expect(await new CommandClient(store, async () => response).deliver(id)).toEqual({ status: "completed", response });
+    expect(timeout.mock.calls.map(([, delay]) => delay)).toEqual([60_000]);
+    expect(await store.load(id)).toBeUndefined();
+  } finally {
+    timeout.mockRestore();
+  }
 });
 
 test("invitation codes stay outside intentions and snapshots with operation-specific validation", async () => {
@@ -409,14 +468,28 @@ test("IPC timeout does not cancel admitted work or lose its original ID", async 
   const { store } = fixture();
   const id = await prepare("2".repeat(32), "access.inspect", parameters, store);
   const sent: string[] = [];
+  const started = Promise.withResolvers<void>();
   const client = new CommandClient(store, async intention => {
     sent.push(intention.body);
-    if (sent.length === 1) return new Promise<Response>(() => {});
+    if (sent.length === 1) {
+      started.resolve();
+      return new Promise<Response>(() => {});
+    }
     return success;
   });
-  expect((await client.deliver(id)).status).toBe("completed");
-  expect(sent).toHaveLength(2); expect(sent[0]).toBe(sent[1]);
-}, 15_000);
+  const timeout = spyOn(globalThis, "setTimeout");
+  try {
+    const delivery = client.deliver(id);
+    await started.promise;
+    const [expire, delay] = timeout.mock.calls[0];
+    expect(delay).toBe(60_000);
+    (expire as () => void)();
+    expect((await delivery).status).toBe("completed");
+    expect(sent).toHaveLength(2); expect(sent[0]).toBe(sent[1]);
+  } finally {
+    timeout.mockRestore();
+  }
+});
 
 test("HTTP key cannot follow redirects or be embedded in endpoint URLs", () => {
   for (const endpoint of ["http://example.com", "https://user:pass@example.com", "https://example.com/?key=secret", "https://example.com/#key"]) {
@@ -568,4 +641,18 @@ test("pairing decisions retain explicit authority and original intention across 
   expect((await client.deliver(id)).status).toBe("completed");
   expect(sent).toEqual([original,original]);
   expect([...values.values()].join("")).not.toContain("approved");
+});
+
+test("ipcTransport accepts parsed JSON objects from streaming IPC responses as well as JSON strings", async () => {
+  const { store } = fixture();
+  const space = newSpaceId();
+  const id = await prepare("2".repeat(32), "space.create", { space, name: "Board" }, store);
+  const response: Response = {
+    status: "ok",
+    replayed: false,
+    result: { space, names: ["Board"], state: "active", deletion_groups: [], empty: true, version: Array(32).fill(5) },
+  };
+  const transport = ipcTransport(async () => response, async () => ({ subject: "2".repeat(32), key: "approved" }));
+  const delivered = await new CommandClient(store, transport).deliver(id);
+  expect(delivered.status).toBe("completed");
 });

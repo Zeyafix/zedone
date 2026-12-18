@@ -9,6 +9,26 @@ const LIMITS: SnapshotLimits = SnapshotLimits {
 };
 const SPACE: &str = "пространство/ё🙂";
 
+#[test]
+fn hex_reader_decodes_all_bytes_after_seeks_and_rejects_noncanonical_digits() {
+    let bytes: Vec<_> = (0u8..=255).collect();
+    let encoded: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let mut reader = HexReader::new(&encoded);
+    let mut pair = [0; 2];
+    reader.seek(SeekFrom::End(-2)).unwrap();
+    reader.read_exact(&mut pair).unwrap();
+    assert_eq!(pair, [254, 255]);
+    assert_eq!(reader.read(&mut pair).unwrap(), 0);
+    reader.rewind().unwrap();
+    let mut decoded = Vec::new();
+    reader.read_to_end(&mut decoded).unwrap();
+    assert_eq!(decoded, bytes);
+    for invalid in ["0A", "A0", "0g", "/0", "0:", "0 ", "ё"] {
+        let error = HexReader::new(invalid).read(&mut pair).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    }
+}
+
 fn commit(doc: &mut Automerge, field: &str, value: &str) -> Change {
     let mut tx = doc.transaction();
     tx.put(ROOT, field, value).unwrap();
@@ -33,6 +53,47 @@ fn fixture() -> SpaceSnapshot {
         },
         changes: vec![change],
     }
+}
+
+#[test]
+fn product_archive_roundtrips_legacy_space_trash_and_restore_history() {
+    const CREATION_AND_EDITS: usize = 15_511;
+    const ACTIVE_OBJECTS: usize = 4_500 + 10 + 1;
+    const CHANGES: usize = CREATION_AND_EDITS + 3 * 2 * ACTIVE_OBJECTS;
+    let limits = SnapshotLimits {
+        max_bytes: zedone_core::snapshots::MAX_ARCHIVE_BYTES,
+        max_changes: zedone_core::snapshots::MAX_ARCHIVE_CHANGES,
+    };
+    let mut doc = Automerge::new().with_actor(ActorId::from(vec![1]));
+    for index in 0..CHANGES {
+        let mut tx = doc.transaction();
+        tx.put(ROOT, "title", index.to_string()).unwrap();
+        let (hash, _) = tx.commit();
+        assert!(hash.is_some());
+    }
+    let mut changes = doc.get_changes(&[]);
+    changes.sort_by_key(|change| change.hash());
+    let snapshot = SpaceSnapshot {
+        metadata: SnapshotMetadata {
+            space: SPACE.into(),
+            created_at_unix_ms: 42,
+        },
+        changes,
+    };
+    let archive = snapshot.encode(limits).unwrap();
+    let decoded = SpaceSnapshot::decode(&archive, limits).unwrap();
+    assert_eq!(decoded.changes().len(), CHANGES);
+    assert_eq!(graph(&decoded).get_heads(), doc.get_heads());
+    assert_eq!(decoded.encode(limits).unwrap(), archive);
+    let previous = SnapshotLimits {
+        max_changes: 32_768,
+        ..limits
+    };
+    assert_eq!(snapshot.encode(previous), Err(SnapshotError::LimitExceeded));
+    assert_eq!(
+        SpaceSnapshot::decode(&archive, previous).unwrap_err(),
+        SnapshotError::LimitExceeded
+    );
 }
 
 fn envelope(metadata: &[u8], records: &[&[u8]]) -> Vec<u8> {

@@ -178,7 +178,7 @@ fn validate<C: Command>(
     Ok(())
 }
 fn active_space(tx: &mut impl TagStore, space: &str) -> CommandResult<()> {
-    match tx.space_snapshot(space)?.state {
+    match tx.space_state(space)? {
         SpaceState::Active => Ok(()),
         SpaceState::Conflicted => Err(error(ErrorCode::Conflict)),
         SpaceState::Trashed => Err(error(ErrorCode::InvalidRequest)),
@@ -245,16 +245,25 @@ pub fn read(
 ) -> CommandResult<Execution<TagSnapshot>> {
     let p = &request.parameters;
     validate(request, &p.space, Some(&p.tag))?;
-    replay::execute(
+    replay::execute_read::<ReadTag, _>(
         tx,
         credential,
         clock,
         &required(&p.space, SpacePermission::Read),
         request.id,
-        p,
         |tx| tx.tag_snapshot(&p.space, &p.tag),
     )
 }
+pub(crate) fn sort_tags(tags: &mut [TagSnapshot]) {
+    tags.sort_by(|a, b| {
+        a.names
+            .iter()
+            .map(|n| name_key(n))
+            .cmp(b.names.iter().map(|n| name_key(n)))
+            .then(a.tag.cmp(&b.tag))
+    });
+}
+
 #[utoipa::path(post, path = "/v1/commands/tag.list", operation_id = "tag_list", request_body = CommandRequest<ListTags>, responses((status = 200, body = CommandResponse<TagList>)), security(("access_key" = [])))]
 pub fn list(
     tx: &mut impl TagStore,
@@ -264,23 +273,16 @@ pub fn list(
 ) -> CommandResult<Execution<TagList>> {
     let p = &request.parameters;
     validate(request, &p.space, None)?;
-    replay::execute(
+    replay::execute_read::<ListTags, _>(
         tx,
         credential,
         clock,
         &required(&p.space, SpacePermission::Read),
         request.id,
-        p,
         |tx| {
             let mut tags = tx.tags(&p.space)?;
             tags.retain(|t| p.include_deleted || t.state != TagState::Deleted);
-            tags.sort_by(|a, b| {
-                a.names
-                    .iter()
-                    .map(|n| name_key(n))
-                    .cmp(b.names.iter().map(|n| name_key(n)))
-                    .then(a.tag.cmp(&b.tag))
-            });
+            sort_tags(&mut tags);
             Ok(TagList { tags })
         },
     )
@@ -347,7 +349,7 @@ pub fn delete(
                     return Err(error(ErrorCode::Conflict));
                 }
                 for column in &card.columns {
-                    if tx.column_snapshot(&p.space, column)?.state == SpaceState::Conflicted {
+                    if tx.column_state(&p.space, column)? == SpaceState::Conflicted {
                         return Err(error(ErrorCode::Conflict));
                     }
                 }

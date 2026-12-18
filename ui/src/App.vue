@@ -1,14 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle, DialogTrigger } from "reka-ui";
-import { checkConnection, type Connection } from "./connection";
+import { commandResponseTimeoutMs } from "../../client/commands";
+import { checkConnection, type Connection, type ConnectionCheck } from "./connection";
 import { readTheme, saveTheme, type Theme } from "./appearance";
 import BackupCatalog from "./BackupCatalog.vue";
 import SpacesView from "./SpacesView.vue";
 import DevicesPanel from "./DevicesPanel.vue";
 import ExchangePanel from "./ExchangePanel.vue";
 import AccessPanel from "./AccessPanel.vue";
+import InstallationSetup from "./InstallationSetup.vue";
 import MaintenancePanel from "./MaintenancePanel.vue";
+import UpdatesPanel from "./UpdatesPanel.vue";
+import InstallationCleanup from "./InstallationCleanup.vue";
+import LegalNotices from "./LegalNotices.vue";
 
 const spacesView = ref<InstanceType<typeof SpacesView>>();
 async function selectBackup(space: string, archive: string, missing: boolean) {
@@ -29,6 +34,7 @@ const dark = ref(systemDark.matches);
 const effectiveTheme = computed(() => theme.value === "system" ? dark.value ? "dark" : "light" : theme.value);
 const connection = ref<Connection>("checking");
 const managementOpened = ref(false);
+const cleanupActive = ref(false);
 watch(connection, value => { if (value === "ready") managementOpened.value = true; });
 const managementReady = computed(() => connection.value === "ready" || connection.value === "checking");
 let controller: AbortController | undefined;
@@ -71,16 +77,17 @@ async function probe() {
   if (timeout) clearTimeout(timeout);
   controller = new AbortController();
   connection.value = "checking";
-  const expired = new Promise<Connection>(resolve => {
-    timeout = setTimeout(() => { controller?.abort(); resolve("unavailable"); }, 10_000);
+  const expired = new Promise<ConnectionCheck>(resolve => {
+    timeout = setTimeout(() => { controller?.abort(); resolve({ status: "unavailable" }); }, commandResponseTimeoutMs);
   });
   const result = await Promise.race([checkConnection(controller.signal), expired]);
   if (current !== generation) return;
   if (timeout) clearTimeout(timeout);
-  connection.value = result;
+  if (result.status === "ready" && result.spaces) spacesView.value?.seedSpaces(result.spaces);
+  connection.value = result.status;
 }
 function maintenanceMode(ready: boolean) {
-  if (ready) { if (connection.value !== "ready") void probe(); }
+  if (ready) { if (connection.value !== "ready" && connection.value !== "checking") void probe(); }
   else { controller?.abort(); generation++; if (timeout) clearTimeout(timeout); connection.value = "unavailable"; managementOpened.value = false; }
 }
 function resume() { if (document.visibilityState === "visible") void probe(); }
@@ -137,7 +144,9 @@ onUnmounted(() => {
           <p>{{ page === 'spaces' ? 'Мысли и дела, собранные по темам.' : 'Удобный вид на этом устройстве.' }}</p>
         </div>
 
-        <MaintenancePanel :settings="page === 'settings'" @mode="maintenanceMode" />
+        <UpdatesPanel v-if="connection === 'ready'" :settings="page === 'settings'" />
+        <InstallationCleanup :settings="page === 'settings'" :ready="connection === 'ready'" @mode="maintenanceMode" @active="cleanupActive = $event" />
+        <MaintenancePanel v-if="!cleanupActive" :settings="page === 'settings'" @mode="maintenanceMode" />
         <div v-show="page === 'spaces'">
           <section class="connection-panel" :class="{ 'connection-panel-ready': connection === 'ready' }" aria-labelledby="connection-title" :aria-busy="connection === 'checking'">
             <span class="connection-indicator" :data-state="connection" aria-hidden="true"></span>
@@ -147,17 +156,18 @@ onUnmounted(() => {
               <button v-if="connection !== 'checking'" class="text-button" @click="probe">Проверить снова</button>
             </div>
           </section>
-          <section v-if="connection !== 'ready'" class="shell-note" aria-labelledby="shell-title">
+          <InstallationSetup v-if="connection === 'unconfigured'" @initialized="probe" />
+          <section v-else-if="connection !== 'ready'" class="shell-note" aria-labelledby="shell-title">
             <div class="space-symbol" aria-hidden="true"><span></span><span></span><span></span></div>
             <h2 id="shell-title">Ваши пространства на этом устройстве</h2>
             <p>Для просмотра и изменения пространств нужен действующий локальный доступ. Оформление доступно сейчас.</p>
             <a class="primary-link" href="#/settings" @click.prevent="navigate('settings')">Выбрать оформление</a>
           </section>
-          <SpacesView ref="spacesView" :ready="connection === 'ready'" />
+          <SpacesView ref="spacesView" :ready="connection === 'ready'" :checking="connection === 'checking'" />
         </div>
 
         <template v-if="page === 'settings'">
-          <BackupCatalog :ready="connection === 'ready'" @selected="selectBackup" />
+          <BackupCatalog :ready="connection === 'ready'" :checking="connection === 'checking'" @selected="selectBackup" />
           <DevicesPanel v-if="managementOpened" :ready="managementReady" />
           <AccessPanel v-if="managementOpened" :ready="managementReady" />
           <ExchangePanel v-if="managementOpened" :ready="managementReady" />
@@ -181,6 +191,7 @@ onUnmounted(() => {
             <p>{{ connectionLabels[connection] }}. {{ connectionDescriptions[connection] }}</p>
             <button :disabled="connection === 'checking'" @click="probe">{{ connection === 'checking' ? 'Проверяем…' : 'Проверить снова' }}</button>
           </section>
+          <LegalNotices />
         </template>
         <p class="sr-only" role="status" aria-live="polite">{{ connectionLabels[connection] }}</p>
       </main>

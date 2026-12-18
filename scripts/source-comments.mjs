@@ -11,8 +11,9 @@ import postcss from "postcss";
 export const repository = resolve(import.meta.dirname, "..");
 export const policy = JSON.parse(readFileSync(resolve(import.meta.dirname, "comment-policy.json"), "utf8"));
 
-export function sources(root = repository) {
-  const found = new Set();
+export function watched(root = repository) {
+  const files = new Set();
+  const directories = new Set();
   function visit(file) {
     const name = relative(root, file).replaceAll("\\", "/");
     if (policy.thirdPartyFiles.includes(name) || policy.thirdPartyDirectories.some(dir => name === dir || name.startsWith(dir + "/"))) return;
@@ -20,11 +21,16 @@ export function sources(root = repository) {
     if (!stat) return;
     if (stat.isDirectory()) {
       if (policy.ignoredDirectories.includes(basename(file))) return;
+      directories.add(name);
       for (const child of readdirSync(file)) visit(resolve(file, child));
-    } else if (stat.isFile() && policy.extensions.includes(extname(file))) found.add(name);
+    } else if (stat.isFile() && policy.extensions.includes(extname(file))) files.add(name);
   }
   for (const entry of policy.paths) visit(resolve(root, entry));
-  return [...found].sort();
+  return { files: [...files].sort(), directories: [...directories].sort() };
+}
+
+export function sources(root = repository) {
+  return watched(root).files;
 }
 
 function cComments(text, rust, kotlin = false) {
@@ -220,6 +226,62 @@ function sqlComments(text) {
   return spans;
 }
 
+function innoComments(text) {
+  const spans = [];
+  let code = false, offset = 0;
+  for (const line of text.split(/(?<=\n)/)) {
+    if (/^\s*\[Code\]\s*$/i.test(line)) code = true;
+    if (!code) {
+      const leading = line.match(/^\s*;/);
+      if (leading) spans.push([offset + leading[0].length - 1, offset + line.trimEnd().length]);
+      if (/^\s*#/.test(line)) for (const [start,end] of cComments(line,false)) spans.push([offset+start,offset+end]);
+      offset += line.length;
+      continue;
+    }
+    break;
+  }
+  for (let i=offset; i<text.length;) {
+    if (text[i] === "'") {
+      i++;
+      while (i<text.length) {
+        if (text[i] !== "'") i++;
+        else if (text[i+1] === "'") i+=2;
+        else { i++; break; }
+      }
+    } else if (text.startsWith("//",i)) {
+      const end = text.indexOf("\n",i);
+      spans.push([i,end<0?text.length:end]); i=end<0?text.length:end;
+    } else if (text.startsWith("(*",i) || text[i] === "{") {
+      const delimiter=text[i] === "{" ? "}" : "*)";
+      const end=text.indexOf(delimiter,i+1);
+      if(end<0)throw new Error("Unclosed Pascal comment");
+      spans.push([i,end+delimiter.length]); i=end+delimiter.length;
+    } else i++;
+  }
+  return spans;
+}
+
+function powershellCommentsBatch(entries) {
+  const command = String.raw`$items = @(Get-Content -Raw $env:ZEDONE_COMMENT_LIST | ConvertFrom-Json); $result = @{}; foreach ($item in $items) { $tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile($item.path, [ref]$tokens, [ref]$errors) | Out-Null; if ($errors.Count) { $result[$item.file] = @{ error = ($errors | Out-String) } } else { $spans = @($tokens | Where-Object { $_.Kind -eq 'Comment' -and $_.Text -notmatch '^#Requires\b' } | ForEach-Object { ,@($_.Extent.StartOffset, $_.Extent.EndOffset) }); $result[$item.file] = @{ spans = $spans } } }; ConvertTo-Json -Depth 5 -Compress -InputObject $result`;
+  const directory = mkdtempSync(resolve(tmpdir(), "zedone-comment-source-"));
+  try {
+    const list = resolve(directory, "sources.json");
+    writeFileSync(list, JSON.stringify(entries));
+    return JSON.parse(execFileSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", command], {
+      env: {
+        ...process.env,
+        ZEDONE_COMMENT_LIST: list,
+        XDG_CACHE_HOME: directory,
+        XDG_CONFIG_HOME: directory,
+        XDG_DATA_HOME: directory,
+        POWERSHELL_UPDATECHECK: "Off",
+        POWERSHELL_TELEMETRY_OPTOUT: "1",
+      },
+      encoding: "utf8",
+    }));
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+}
+
 export function comments(text, file) {
   switch (extname(file)) {
     case ".rs": return cComments(text, true);
@@ -233,13 +295,15 @@ export function comments(text, file) {
     case ".sql": return sqlComments(text);
     case ".sh": return shellComments(text);
     case ".pro": return shellComments(text);
+    case ".iss": return innoComments(text);
     case ".ps1": {
-      const command = String.raw`$tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile($env:ZEDONE_COMMENT_SOURCE, [ref]$tokens, [ref]$errors) | Out-Null; if ($errors.Count) { throw ($errors | Out-String) }; $spans = @($tokens | Where-Object { $_.Kind -eq 'Comment' -and $_.Text -notmatch '^#Requires\b' } | ForEach-Object { ,@($_.Extent.StartOffset, $_.Extent.EndOffset) }); ConvertTo-Json -Compress -InputObject $spans`;
       const directory = mkdtempSync(resolve(tmpdir(), "zedone-comment-source-"));
       try {
         const source = resolve(directory, "source.ps1");
         writeFileSync(source, text);
-        return JSON.parse(execFileSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", command], { env: { ...process.env, ZEDONE_COMMENT_SOURCE: source }, encoding: "utf8" }));
+        const entry = powershellCommentsBatch([{ file, path: source }])[file];
+        if (entry.error) throw new Error(entry.error);
+        return entry.spans;
       } finally { rmSync(directory, { recursive: true, force: true }); }
     }
     default: throw new Error(`Unsupported source type: ${file}`);
@@ -256,10 +320,26 @@ export function withoutComments(text, file) {
 export function checkSources(root = repository) {
   const errors = [];
   const files = sources(root);
+  const psFiles = files.filter(file => extname(file) === ".ps1");
+  let psResults = {};
+  if (psFiles.length) {
+    try {
+      psResults = powershellCommentsBatch(psFiles.map(file => ({ file, path: resolve(root, file) })));
+    } catch (error) {
+      for (const file of psFiles) errors.push(`${file}: cannot check source: ${error.message}`);
+    }
+  }
   for (const file of files) {
     try {
       const text = readFileSync(resolve(root, file), "utf8");
-      for (const [start] of comments(text, file)) errors.push(`${file}:${text.slice(0, start).split("\n").length}: comments are forbidden in project sources`);
+      let spans;
+      if (extname(file) === ".ps1") {
+        const entry = psResults[file];
+        if (!entry) continue;
+        if (entry.error) throw new Error(entry.error);
+        spans = entry.spans;
+      } else spans = comments(text, file);
+      for (const [start] of spans) errors.push(`${file}:${text.slice(0, start).split("\n").length}: comments are forbidden in project sources`);
     } catch (error) { errors.push(`${file}: cannot check source: ${error.message}`); }
   }
   if (errors.length) throw new Error(errors.join("\n"));
@@ -273,7 +353,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     if (process.argv[2] === "--cargo") {
       const manifest = process.env.CARGO_MANIFEST_DIR;
       if (!manifest) throw new Error("--cargo requires CARGO_MANIFEST_DIR");
-      for (const path of [...policy.paths, "scripts/comment-policy.json"]) console.log(`cargo:rerun-if-changed=${relative(manifest, resolve(repository, path))}`);
+      const { directories } = watched();
+      for (const path of [...directories, ...files, "scripts/comment-policy.json"]) console.log(`cargo:rerun-if-changed=${relative(manifest, resolve(repository, path))}`);
     } else console.log(`Comment policy passed (${files.length} source files).`);
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

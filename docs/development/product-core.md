@@ -1,5 +1,13 @@
 # Разработка продуктового Rust-ядра
 
+Оптимизации производительности и памяти (FIX.40/FIX.42/FIX.46, [EV-222](../agent/verification/EV-222-p09-blockers-runtime-memory.md), [EV-230](../agent/verification/EV-230-gap-066-startup.md), [ADR-0101](../architecture/decisions/0101-fast-startup-admission-and-board-loading.md)):
+- Стартовый допуск текущей схемы без миграции и `commit_witness` выполняется через `Registry::admit_current` (заголовок/границы файла, точный DDL, `access_clock`, `PRAGMA quick_check`/`foreign_key_check` на малых управляющих таблицах, O(число пространств/пар) skip-scan проверка внешних ключей и граничные пробы `changes`/`sync_incoming`/`command_results`); миграции и `commit_witness` сохраняют полный `PRAGMA integrity_check` + `PRAGMA foreign_key_check`.
+- Поток `zedone-storage` обслуживает приоритетную очередь (`foreground` > `background`), `daily_backup::revision()` перенесён в `spawn_blocking` на read-only WAL, а автоматические циклы копий и обмена уступают 2 с при старте.
+- Крупные пространства (>4 МиБ без orphan changes) кэшируются в slim-режиме `DocumentCache` и загружаются за один последовательный проход `changes` с параллельным декодированием и предвычислением `precompute_op_entries` до обнуления `"description"`, двухфазной индексацией `SpaceIndex` без `decoded.clone()`, конвейерным `Automerge::apply_changes` и однопроходными `map_range`-снимками карточек/тегов. При записи `edit`/`apply_changes` транслируют зависимости и возвращают подлинные байты Automerge; `ReadContext::document()` при прямом вызове материализует полный граф.
+- `SpaceIndex` использует аддитивный 256-битный дайджест `RootOps` и ленивые `vector_clocks`; `space.list` использует коммутативный `summary_cache` `v3` только по `SELECT hash FROM changes` с предзаполнением при крупных импортах, инкрементальным обновлением в `flush_document` и переводом `v2 -> v3` на месте. `space.read` поддерживает необязательный `include_column_contents` (по умолчанию `true`) для исключения дублирования карточек в `columns[*].contents` при сохранении точных `version`/`state`/`empty`.
+- `OrderStore` читает ранги колонок/карточек по индексу без сборки всех `CardSnapshot`; `CardStore::apply_lifecycles` выполняет массовые `space`/`column` переходы одной Automerge-транзакцией; `card.search` использует `space_summary`, `ColumnSummary` и быстрый без-аллокационный Unicode-матчер с доказанной эквивалентностью `NFD→casefold→NFC`.
+- `space.recovery.restore`/`restore_missing` планируют изменения на компактных графах с общим причинным префиксом `common` (одно построение базового графа, сверка общих записей SQLite по `memcmp`, in-place компактизация без `decoded.clone()`, предварительная валидация текущего графа для страховочной копии), пакетными коммитами, быстрой проверкой неизменённой `"history"` (`history_maps_equal`) и компактным отпечатком запроса в `command_results` (`[2, op, space, expected, sha256(archive)]` с обратной совместимостью `[1, ...]`). `Service::dispatch_json_owned` освобождает сырое тело до транзакции; `space.export` переиспользует кэшированный `(graph, index)` при отсутствии pending-правок; потоковые `HexReader`/`HexWriter`/`TeeHexReader`, `verify_raw_change_hash`, `verify_header_and_digest` и in-place обёртка `ToJson::encode_archive` исключают повторные проходы по 102 МБ и двойную проверку страховочной копии.
+
 P07.03: общий `space.recovery.*` восстанавливает существующее пространство
 новыми причинными операциями в прежнем графе, сохраняя ID объектов,
 авторство, пары истории, права, peers и receipts. Версии возвращаемой истории
@@ -46,8 +54,42 @@ storage permissions и постоянные URI grants не нужны. При �
 пытается удалить только вновь созданный документ; гарантии атомарности
 произвольного провайдера или power-loss нет. Основание —
 [Android SAF](https://developer.android.com/training/data-storage/shared/documents-files).
-UI fileLimit — защитная ранняя проверка; тест сверяет её с производной схемой
-ImportSpace. Авторитетные бюджеты и валидация содержимого остаются в Rust.
+UI fileLimit и предел импортного намерения берутся из archiveByteLimit,
+генерируемого из границы pattern схемы ImportSpace; авторитетный бюджет 128 МиБ и
+валидация содержимого остаются в Rust. Hex кодируется небольшими блоками,
+декодируется без массива строк на каждый байт. Android File/SAF передаёт
+bytes порциями до 64 КиБ с проверкой offset и закрытием потоков; полный
+архив не сериализуется Kotlin/JSONObject. Договор — [ADR-0097](../architecture/decisions/0097-snapshot-file-streams.md).
+Это не потоковая передача продуктовых команд:
+полный архив, JSON, receipts и граф по-прежнему требуют памяти.
+Большие read/write резервных копий через SAF используют ограниченные потоки
+`open_read`/`stream_read`/`open_write`/`stream_write`/`close_stream` по 512 КиБ
+в Base64 с единственным `fd.sync()` при закрытии записи, однопроходным нативным
+подсчётом `(size, sha256)` через `measure` и закрытием дескрипторов при ошибке
+или `onDestroy` (legacy `read_chunk`/`append` по 64 КиБ сохранены для
+совместимости, причём `read_chunk` использует `FileChannel.position`). Тяжёлый
+файловый перенос и очистка `backups.location.change`/`backups.location.cleanup`
+вынесены за пределы однопоточного воркера `zedone-storage` (preflight +
+`spawn_blocking` + короткий атомарный коммит SQLite с повторной проверкой
+состава исходной папки и сериализацией фоновых захватов `daily_tick`), чтобы
+переднеплановые команды не блокировались во время переноса. Общий лимит чтения
+применяется в Rust, поэтому Java не отклоняет маленький файл лишь из-за
+разрешённых 128 МиБ и не получает полный byte-array JSON. Проверки —
+[EV-198](../agent/verification/EV-198-saf-backup-streams.md),
+[EV-233](../agent/verification/EV-233-fix-47-saf-backup-transfer.md).
+OpenAPI сохраняет bounded pattern архива. Генератор проверяет точную форму
+этого pattern и выводит эквивалентный Ajv keyword только в рабочей копии схемы:
+длина, чётность и поиск недопустимого hex. Регулярное выражение с повторением
+пар давало ложный отказ Bun уже на 2 МиБ и переполнение стека V8 на больших
+строках. Сгенерированная проверка не использует такое повторение; граница
+и archiveByteLimit берутся из авторитетного Rust/OpenAPI.
+FIX.22 переводит все UI pending namespaces в IndexedDB, сохраняя старые
+ID/subject/operation/body из localStorage и ожидая commit до отправки.
+BUG-023 воспроизводился в Chrome на8 МиБ; квота localStorage не расширялась.
+Сбой переноса/записи не разрешает fallback без сохранённого намерения.
+Миграция, общий Web Lock, reset_epoch и ограничения —
+[UI-намерения](ui-intentions.md), [ADR-0096](../architecture/decisions/0096-indexeddb-intentions.md),
+[EV-195](../agent/verification/EV-195-indexeddb-intentions.md).
 При visibilitychange перепроверка доступа временно скрывает перенос через
 v-show: компонент, выбранный файл, подготовленный архив и ожидающий SAF-вызов
 сохраняются. Удаление компонента в этот момент теряет ответ выбора и busy-сигнал.
@@ -71,11 +113,24 @@ SQL-журнал: при внутренней композиции не теря
 Сам публичный экспорт не создаёт правок исходника или сессий.
 
 Публичные бюджеты берутся из core::snapshots; request_limit задаёт общий
-адаптерный предел JSON для Service/CLI/network. HTTP имеет прежний общий потолок,
-Service проверяет лимит конкретной операции до JSON decode. Общий TS-клиент
+адаптерный предел JSON для Service/CLI/network: 256 МиБ + 64 КиБ для архивных
+импортов/восстановления; такие же ответы у export/read_backup/daily/catalog read.
+HTTP ограничивает чтение тела по конкретной операции, Service повторяет проверку
+до JSON decode. Sync сохраняет 3 МиБ, обычные запросы 64 КиБ. Общий TS-клиент
 сохраняет большие import-намерения перед отправкой, прежние ID/bytes и retry
 не меняются. Архив — lowercase hex, не серверный путь. Лимиты и права —
 [ADR-0076](../architecture/decisions/0076-authorized-space-transfer.md).
+
+На TLS-сервере 15 секунд отводятся на соединение и получение полного тела
+запроса. Затем все продуктовые команды получают до 60 секунд на выполнение
+и отправку ответа. Rust-клиент и общий TypeScript-клиент используют тот же
+бюджет ответа для любой команды; прямые чтения UI также берут его из
+генерируемого контракта. Источник — `core::wire::COMMAND_RESPONSE_TIMEOUT_MS`,
+экспортируемый через `x-command-response-timeout-ms` OpenAPI. Частичное тело
+не продлевает срок соединения. Истечение ожидания не отменяет принятое
+задание. Изменяющая команда повторяется с прежним ID и параметрами; чтение
+повторно проверяет доступ и актуальное состояние. Договор и ограничения —
+[ADR-0100](../architecture/decisions/0100-command-response-deadline.md).
 
 Проверки `snapshot::commands::tests` входят в обычный workspace/native Android:
 границы commit/unknown+replay, SQL-отказ прав/receipt с caught-error poisoning,
@@ -86,13 +141,36 @@ Service проверяет лимит конкретной операции до
 проверяет сохранение большого намерения, потерю ответа и runtime validation.
 Результаты и ограничения — [EV-149](../agent/verification/EV-149-authorized-space-transfer.md).
 
+`space.list` с `include_contents: false` хранит производные метаданные
+пространств в SQLite (`summary_cache` v3). При чтении в той же транзакции
+сверяется коммутативный отпечаток хешей `changes` без чтения `bytes`; крупные
+импорты предзаполняют кэш, а `flush_document` обновляет существующие записи
+инкрементально. Валидные записи `v2` прежних установок переводятся в `v3` на
+месте без пересборки графа; на промахе метаданные строятся заново. Доступ и
+фильтр корзины проверяются общим API. Клиент и TLS сохраняют срок ответа до
+60 секунд. [EV-212](../agent/verification/EV-212-large-space-list.md),
+[EV-230](../agent/verification/EV-230-gap-066-startup.md),
+[ADR-0101](../architecture/decisions/0101-fast-startup-admission-and-board-loading.md).
+
 P07.02.2 реализует доверенный `WriteContext::import_snapshot`: строгая схема
 всех исторических операций, новые согласованные ID/actors, сохранение порядка
 позиций/групп и пересчёт причинного графа до атомарной записи в обычной транзакции.
-Тексты и исторические авторы не заменяются ID-подстановкой. `Schema::visit`
-используется и для проверки/сбора ссылок, и для преобразования; новое поле модели
-нужно явно поддержать здесь, иначе архив безопасно отклоняется. Числа проверяются
+Тексты и исторические авторы не заменяются ID-подстановкой. `Schema::collect`
+(а также `Schema::validate_change` для recovery) и `Schema::rewrite` отвечают за
+проверку/сбор ссылок и неизменяемое параллельное преобразование; итоговый граф
+проверяется через `validate_imported` поверх `Automerge::map_range` с откатом к
+`SpaceIndex` при наличии retired-тегов. Новое поле модели нужно явно поддержать
+в `snapshot/import/model.rs`, иначе архив безопасно отклоняется. Числа проверяются
 по типу без допуска float/counter/timestamp через приведение `as_u64`.
+Для крупных импортов (`execute_import_command` / `execute_import_predecoded`)
+CPU-подготовка выполняется вне потока `zedone-storage` после read-only WAL
+preflight (с повторной атомарной проверкой доступа, часов и replay при фиксации),
+записи `changes` вставляются в порядке отсортированных хешей с временным снятием
+и гарантированным восстановлением триггера `_zedone_dg_ci` и отложенным фоновым
+`PRAGMA wal_checkpoint(PASSIVE)` (при сохранении `PRAGMA synchronous = FULL`), а
+HTTP/TLS-транспорт для `space.import` потоково извлекает и декодирует поле
+`"archive"` с вычислением SHA-256 hex без буферизации 210 МиБ в `serde_json`
+(`adapters::http::import_stream`, `max_buf_size = 256 KiB`).
 Шесть тестов `cards::tests::history::import` входят в штатные Windows/native
 Android прогоны: два независимых импорта, полный граф/история/конфликты/aliases/
 purge boundary, продолжение через прежние операции/перезапуск, отсутствие
@@ -1121,3 +1199,18 @@ desktop/touch, поля/имена и оба вида перемещения, о
 Служебный режим и аварийная замена всей базы имеют отдельные полномочия,
 внешний журнал и общий API. Проверки описаны в
 [инструкции восстановления базы](emergency-recovery.md).
+
+
+## Первоначальная выдача локального доступа
+
+Команда `installation.setup` проходит через контроллер `Maintenance` и общую блокировку операций. Журнал хранится внутри атомарно заменяемого файла состояния владельца установки. До транзакции журнал содержит исходное намерение и ключ. В конечных состояниях остаётся привязка к операции без ключа. Отсутствие поля журнала в прежних установках блокирует первоначальную выдачу.
+
+SQLite хранит авторитетные прикладные права и подтверждение транзакции. При повторе контроллер проверяет их по исходному намерению. Публикация локальной сессии выполняется под транзакционной проверкой действующего ключа. Состояние прав описано в [ADR-0095](../architecture/decisions/0095-initial-local-access.md).
+
+Просмотр `installation.setup/inspect` в форме — ограниченный по времени несохраняемый запрос через тот же owner transport и Rust-derived response validator. Он не создаёт намерений в localStorage и отменяется при размонтировании формы. Только initialize/cancel и исходный повтор используют durable intention store; отказ сохранения запрещает отправку изменяющей команды.
+
+FIX.26: Rust network client допускает большие ответы пространства, колонок,
+карточек, тегов, корзины и истории в том же JSON budget, что и архивы.
+Это устраняет отдельные 8 МиБ для согласованного профиля и сохраняет
+паритет UI/агента; metadata и sync budgets прежние. Проверки —
+[EV-199](../agent/verification/EV-199-large-data-responses.md).

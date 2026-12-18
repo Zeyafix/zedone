@@ -1,8 +1,8 @@
 use axum::{
     Json, Router,
-    body::Bytes,
-    extract::{DefaultBodyLimit, Path, State},
-    http::{HeaderMap, StatusCode},
+    body::to_bytes,
+    extract::{Path, Request, State},
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::post,
 };
@@ -10,6 +10,8 @@ use zedone_core::{
     error::{CommandError, ErrorCode},
     wire::CommandResponse,
 };
+
+mod import_stream;
 
 use crate::Service;
 
@@ -29,7 +31,6 @@ pub fn router_with_origin(service: Service, browser_origin: Option<String>) -> R
         .route("/v1/commands/{operation}", post(dispatch))
         .fallback(|| async { failure(ErrorCode::InvalidRequest) })
         .method_not_allowed_fallback(|| async { failure(ErrorCode::InvalidRequest) })
-        .layer(DefaultBodyLimit::max(crate::MAX_EXCHANGE_BYTES))
         .with_state(HttpState {
             service: Some(service),
             maintenance: None,
@@ -45,7 +46,6 @@ pub fn maintenance_router(
         .route("/v1/commands/{operation}", post(dispatch))
         .fallback(|| async { failure(ErrorCode::InvalidRequest) })
         .method_not_allowed_fallback(|| async { failure(ErrorCode::InvalidRequest) })
-        .layer(DefaultBodyLimit::max(crate::MAX_EXCHANGE_BYTES))
         .with_state(HttpState {
             service: None,
             maintenance: Some(maintenance),
@@ -56,21 +56,17 @@ pub fn maintenance_router(
 async fn dispatch(
     operation: Result<Path<String>, axum::extract::rejection::PathRejection>,
     State(service): State<HttpState>,
-    headers: HeaderMap,
-    body: Result<Bytes, axum::extract::rejection::BytesRejection>,
+    request: Request,
 ) -> Response {
     let Ok(Path(operation)) = operation else {
         return failure(ErrorCode::InvalidRequest);
     };
-    command(service, headers, body, &operation).await
+    command(service, request, &operation).await
 }
 
-async fn command(
-    state: HttpState,
-    headers: HeaderMap,
-    body: Result<Bytes, axum::extract::rejection::BytesRejection>,
-    operation: &str,
-) -> Response {
+async fn command(state: HttpState, request: Request, operation: &str) -> Response {
+    let (parts, body) = request.into_parts();
+    let headers = parts.headers;
     let origins = headers.get_all("origin").iter().collect::<Vec<_>>();
     if (!origins.is_empty()
         && (origins.len() != 1 || origins[0].to_str().ok() != state.browser_origin.as_deref()))
@@ -95,20 +91,70 @@ async fn command(
     {
         return failure(ErrorCode::InvalidRequest);
     }
-    let Ok(body) = body else {
+    if operation == "space.import" {
+        let Ok(streamed) =
+            import_stream::read_import_body(body, crate::request_limit(operation)).await
+        else {
+            return failure(ErrorCode::InvalidRequest);
+        };
+        if let Some(received) = parts
+            .extensions
+            .get::<crate::network::CommandBodyReceived>()
+        {
+            received.notify();
+        }
+        let service = if let Some(maintenance) = state.maintenance {
+            let Some(service) = maintenance.service() else {
+                return failure(ErrorCode::Unavailable);
+            };
+            service
+        } else {
+            let Some(service) = state.service else {
+                return failure(ErrorCode::Unavailable);
+            };
+            service
+        };
+        return match streamed {
+            import_stream::StreamedImportBody::Extracted {
+                id,
+                raw,
+                hex_digest,
+            } => respond_json(
+                service
+                    .dispatch_import_predecoded(id, raw, hex_digest, key)
+                    .await,
+            ),
+            import_stream::StreamedImportBody::RawBody(body) => {
+                respond_json(service.dispatch_json_owned(operation, body, key).await)
+            }
+            import_stream::StreamedImportBody::InvalidPayload => {
+                respond_json(service.dispatch_invalid_payload(key))
+            }
+        };
+    }
+    let Ok(body) = to_bytes(body, crate::request_limit(operation)).await else {
         return failure(ErrorCode::InvalidRequest);
     };
+    if let Some(received) = parts
+        .extensions
+        .get::<crate::network::CommandBodyReceived>()
+    {
+        received.notify();
+    }
     if let Some(maintenance) = state.maintenance {
-        if operation == "maintenance.execute" {
+        if matches!(
+            operation,
+            "maintenance.execute" | "installation.cleanup" | "installation.setup"
+        ) {
             return respond(maintenance.dispatch(operation, &body, key).await);
         }
         if let Some(service) = maintenance.service() {
-            return respond(service.dispatch(operation, &body, key).await);
+            return respond_json(service.dispatch_json_owned(operation, body, key).await);
         }
         return failure(ErrorCode::Unavailable);
     }
     match state.service {
-        Some(service) => respond(service.dispatch(operation, &body, key).await),
+        Some(service) => respond_json(service.dispatch_json_owned(operation, body, key).await),
         None => failure(ErrorCode::Unavailable),
     }
 }
@@ -124,6 +170,18 @@ fn respond(response: CommandResponse<serde_json::Value>) -> Response {
             ("x-content-type-options", "nosniff"),
         ],
         Json(response),
+    )
+        .into_response()
+}
+fn respond_json(body: String) -> Response {
+    (
+        StatusCode::OK,
+        [
+            ("content-type", "application/json"),
+            ("cache-control", "no-store"),
+            ("x-content-type-options", "nosniff"),
+        ],
+        body,
     )
         .into_response()
 }

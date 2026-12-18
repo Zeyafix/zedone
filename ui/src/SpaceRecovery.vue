@@ -2,7 +2,7 @@
 import { ref, watch } from "vue";
 import type { components } from "../../api/schema";
 import { createMutation, deliverMutation, errorMessage, read } from "./workspace-api";
-import { nativeFiles, openNativeArchive, readArchive, saveArchive } from "./snapshot-files";
+import { fileLimitLabel, nativeFiles, openNativeArchive, readArchive, saveArchive } from "./snapshot-files";
 const props = defineProps<{ blocked: boolean; space?: string }>();
 const emit = defineEmits<{ busy: [value: boolean]; changed: [] }>();
 const input = ref<HTMLInputElement>(), state = ref<components["schemas"]["RecoveryState"]>();
@@ -17,7 +17,7 @@ watch(() => props.space, () => { generation++; state.value = undefined; incoming
 async function work(action: (space: string) => Promise<void>) {
   if (working.value || props.blocked || !props.space) return;
   working.value = true; emit("busy", true); error.value = ""; message.value = "";
-  try { await action(props.space); } catch (cause) { error.value = cause instanceof Error && cause.message === "invalid_file" ? "Файл пуст, повреждён или превышает 1 MiB. Восстановление не выполнено." : errorMessage(cause); }
+  try { await action(props.space); } catch (cause) { error.value = cause instanceof Error && cause.message === "invalid_file" ? `Файл пуст, повреждён или превышает ${fileLimitLabel}. Восстановление не выполнено.` : errorMessage(cause); }
   finally { working.value = false; emit("busy", false); }
 }
 async function inspect(space: string) {

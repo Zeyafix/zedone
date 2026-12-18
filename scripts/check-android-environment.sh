@@ -67,7 +67,9 @@ mkdir -p "$ANDROID_AVD_HOME"
 printf 'fn main() { println!("ZEDONE_ANDROID_TOOLCHAIN_OK"); }\n' > "$probe/main.rs"
 clang="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
 "$clang" --version
-for target in aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android; do
+read -ra probe_targets <<< "${ZEDONE_ANDROID_PROBE_TARGETS:-aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android}"
+(( ${#probe_targets[@]} > 0 )) || fail 'Expected at least one Android probe target.'
+for target in "${probe_targets[@]}"; do
     clang_target=$target
     [[ $target != armv7-linux-androideabi ]] || clang_target=armv7a-linux-androideabi
     rustc "+$rust" --edition 2024 --target "$target" -C "linker=$clang" \
@@ -82,7 +84,7 @@ printf 'no\n' | avdmanager create avd --name "$avd_name" --package "${image//\//
 ports=$(ss -H -ltn)
 echo "$ports" | awk '{print $4}' | grep -Eq ':(5554|5555)$' && fail 'Emulator ports 5554/5555 are occupied.'
 setsid emulator -avd "$avd_name" -port 5554 -no-window -no-audio -no-boot-anim \
-    -no-snapshot -gpu software -accel on -memory 2048 -cores 2 > "$probe/emulator.log" 2>&1 &
+    -no-snapshot -gpu software -accel on -memory 2048 -cores 4 > "$probe/emulator.log" 2>&1 &
 emulator_pid=$!
 booted=false
 deadline=$((SECONDS + 300))

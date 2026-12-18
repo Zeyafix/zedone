@@ -29,10 +29,13 @@ export async function checkBackupCatalog(browser, executable) {
       const page=await context.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
       let cancelled=false;
       let pickerProbe=false;
+      let probeDelay=300;
+      let failProbe=false;
       await page.route("**/v1/commands/space.list",async route=>{
         if(!pickerProbe) {await route.continue();return;}
+        if(failProbe){pickerProbe=false;await route.fulfill({status:403,contentType:"application/json",body:JSON.stringify({status:"error",error:{code:"access_denied"}})});return;}
         const response=await route.fetch();
-        await new Promise(resolve=>setTimeout(resolve,300));
+        await new Promise(resolve=>setTimeout(resolve,probeDelay));
         pickerProbe=false;await route.fulfill({response});
       });
       await page.route("**/host/backup-folder",async route=>{
@@ -53,8 +56,21 @@ export async function checkBackupCatalog(browser, executable) {
       cancelled=true;await button("Сменить папку копий").click();await panel.getByText("Выбор папки отменён.",{exact:true}).waitFor();cancelled=false;
       await panel.locator(".catalog-location p").filter({hasText:before.folder}).first().waitFor();
       await panel.getByRole("heading",{name:"Ежедневные копии",exact:true}).waitFor();
+      if(!touch){
+        failProbe=true;
+        const failStart=performance.now();
+        await button("Сменить папку копий").click();
+        await panel.getByRole("alert").waitFor({timeout:3000});
+        assert.ok(performance.now()-failStart<3000,"Failed readiness probe after picker must surface promptly");
+        assert.equal(await panel.getByRole("button",{name:"Подтвердить смену папки",exact:true}).count(),0);
+        failProbe=false;
+        await page.getByRole("button",{name:"Проверить снова",exact:true}).click();
+        await panel.locator(".catalog-location p").filter({hasText:before.folder}).first().waitFor();
+      }
       await button("Сменить папку копий").click();await panel.getByRole("checkbox",{name:"Перенести существующие копии в эту папку",exact:true}).check();await button("Отмена смены папки").click();assert.deepEqual(await request("backups.location.inspect",{}),before);
-      await button("Сменить папку копий").click();await panel.getByRole("checkbox",{name:"Перенести существующие копии в эту папку",exact:true}).check();await button("Подтвердить смену папки").click();await panel.getByText("Папка копий изменена.",{exact:false}).waitFor();
+      if(!touch) probeDelay=10_500;
+      await button("Сменить папку копий").click();await panel.getByRole("checkbox",{name:"Перенести существующие копии в эту папку",exact:true}).check({timeout:20_000});await button("Подтвердить смену папки").click();await panel.getByText("Папка копий изменена.",{exact:false}).waitFor();
+      probeDelay=300;
       assert.equal((await readdir(root)).length,0);assert.equal((await readdir(target)).length,1);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,"Folder path must fit the viewport");
       await panel.getByLabel("Разрешённая папка для просмотра",{exact:true}).selectOption(destination.id);await button("Подготовить восстановление").waitFor();

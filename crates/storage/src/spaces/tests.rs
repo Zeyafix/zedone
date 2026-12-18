@@ -98,9 +98,20 @@ async fn setup() -> (TempDir, Storage, Arc<PendingAccess>) {
     (dir, storage, admin)
 }
 async fn fresh(storage: &Storage, key: &PendingAccess, id: u8, space: u8) -> SpaceSnapshot {
-    run!(storage, key, read, req(id, ReadSpace { space: sid(space) }))
-        .unwrap()
-        .result
+    run!(
+        storage,
+        key,
+        read,
+        req(
+            id,
+            ReadSpace {
+                space: sid(space),
+                include_column_contents: None,
+            }
+        )
+    )
+    .unwrap()
+    .result
 }
 fn rejected<T: std::fmt::Debug>(result: StorageResult<T>, code: ErrorCode) {
     assert_eq!(
@@ -146,7 +157,18 @@ async fn creation_keeps_existing_modes_and_admin_separate_and_replay_never_regra
         ErrorCode::AccessDenied,
     );
     rejected(
-        run!(&storage, admin, read, req(4, ReadSpace { space: sid(2) })),
+        run!(
+            &storage,
+            admin,
+            read,
+            req(
+                4,
+                ReadSpace {
+                    space: sid(2),
+                    include_column_contents: None,
+                }
+            )
+        ),
         ErrorCode::AccessDenied,
     );
     rejected(
@@ -164,7 +186,8 @@ async fn creation_keeps_existing_modes_and_admin_separate_and_replay_never_regra
         req(
             7,
             ListSpaces {
-                include_trashed: false
+                include_trashed: false,
+                include_contents: None,
             }
         )
     )
@@ -177,7 +200,8 @@ async fn creation_keeps_existing_modes_and_admin_separate_and_replay_never_regra
         req(
             8,
             ListSpaces {
-                include_trashed: true
+                include_trashed: true,
+                include_contents: None,
             }
         )
     )
@@ -250,26 +274,34 @@ async fn creation_keeps_existing_modes_and_admin_separate_and_replay_never_regra
         })
         .await
         .unwrap();
-    rejected(
-        run!(
-            &storage,
-            limited,
-            list,
-            req(
-                7,
-                ListSpaces {
-                    include_trashed: false
-                }
-            )
-        ),
-        ErrorCode::AccessDenied,
-    );
+    let limited_list = run!(
+        &storage,
+        limited,
+        list,
+        req(
+            7,
+            ListSpaces {
+                include_trashed: false,
+                include_contents: None,
+            }
+        )
+    )
+    .unwrap();
+    assert!(!limited_list.replayed);
+    assert_eq!(limited_list.result.spaces.len(), 1);
+    assert_eq!(limited_list.result.spaces[0].space, sid(1));
     rejected(
         run!(
             &storage,
             limited,
             read,
-            req(10, ReadSpace { space: sid(2) })
+            req(
+                10,
+                ReadSpace {
+                    space: sid(2),
+                    include_column_contents: None,
+                }
+            )
         ),
         ErrorCode::AccessDenied,
     );
@@ -281,7 +313,8 @@ async fn creation_keeps_existing_modes_and_admin_separate_and_replay_never_regra
             req(
                 11,
                 ListSpaces {
-                    include_trashed: false
+                    include_trashed: false,
+                    include_contents: None,
                 }
             )
         )
@@ -422,7 +455,8 @@ async fn lifecycle_replays_preserve_late_renames_restore_groups_and_restart_iden
             req(
                 6,
                 ListSpaces {
-                    include_trashed: false
+                    include_trashed: false,
+                    include_contents: None,
                 }
             )
         )
@@ -439,7 +473,8 @@ async fn lifecycle_replays_preserve_late_renames_restore_groups_and_restart_iden
             req(
                 7,
                 ListSpaces {
-                    include_trashed: true
+                    include_trashed: true,
+                    include_contents: None,
                 }
             )
         )
@@ -643,7 +678,8 @@ async fn conflicts_are_visible_once_sorted_first_and_cannot_be_overwritten_by_re
         req(
             5,
             ListSpaces {
-                include_trashed: false
+                include_trashed: false,
+                include_contents: None,
             }
         )
     )
@@ -906,4 +942,532 @@ fn projection_converges_across_delivery_order_and_rejects_unsupported_or_invalid
             Err(StorageError::InvalidDatabase)
         );
     }
+}
+
+#[tokio::test]
+async fn space_list_without_contents_matches_full_summary_metadata() {
+    let (_dir, storage, admin) = setup().await;
+    run!(&storage, admin, create, creation(1, 1, "Alpha")).unwrap();
+    run!(&storage, admin, create, creation(2, 2, "Beta")).unwrap();
+    let a = admin.clone();
+    storage
+        .transact(move |ctx| {
+            zedone_core::columns::create(
+                ctx,
+                &a.credential(),
+                &Now,
+                &req(
+                    20,
+                    zedone_core::columns::CreateColumn {
+                        space: sid(1),
+                        column: sid(10),
+                        name: "Inbox".into(),
+                    },
+                ),
+            )?;
+            zedone_core::cards::create(
+                ctx,
+                &a.credential(),
+                &Now,
+                &req(
+                    21,
+                    zedone_core::cards::CreateCard {
+                        space: sid(1),
+                        column: sid(10),
+                        card: sid(20),
+                        title: "Task".into(),
+                        description: "Body".into(),
+                    },
+                ),
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let full = run!(
+        &storage,
+        admin,
+        list,
+        req(
+            3,
+            ListSpaces {
+                include_trashed: true,
+                include_contents: Some(true),
+            }
+        )
+    )
+    .unwrap()
+    .result;
+    let summary = run!(
+        &storage,
+        admin,
+        list,
+        req(
+            4,
+            ListSpaces {
+                include_trashed: true,
+                include_contents: Some(false),
+            }
+        )
+    )
+    .unwrap()
+    .result;
+
+    assert_eq!(full.spaces.len(), 2);
+    assert_eq!(summary.spaces.len(), 2);
+    for (left, right) in full.spaces.iter().zip(summary.spaces.iter()) {
+        assert_eq!(left.space, right.space);
+        assert_eq!(left.names, right.names);
+        assert_eq!(left.state, right.state);
+        assert_eq!(left.deletion_groups, right.deletion_groups);
+        assert_eq!(left.version, right.version);
+        assert_eq!(left.empty, right.empty);
+        assert!(left.contents.is_some());
+        assert!(right.contents.is_none());
+    }
+    assert!(!summary.spaces[0].empty);
+    assert!(summary.spaces[1].empty);
+}
+
+#[tokio::test]
+async fn listing_uncached_spaces_keeps_the_active_document_in_cache() {
+    let (dir, storage, admin) = setup().await;
+    for id in 1..=17 {
+        run!(&storage, admin, create, creation(id, id, "Inbox")).unwrap();
+    }
+    storage.shutdown().await.unwrap();
+    let storage = Storage::open(dir.path().join("spaces.db")).await.unwrap();
+    let active = fresh(&storage, &admin, 18, 1).await;
+    for id in [19, 20] {
+        let listing = run!(
+            &storage,
+            admin,
+            list,
+            req(
+                id,
+                ListSpaces {
+                    include_trashed: true,
+                    include_contents: Some(false),
+                }
+            )
+        )
+        .unwrap()
+        .result;
+        assert_eq!(listing.spaces.len(), 17);
+        assert_eq!(listing.spaces.first().unwrap().version, active.version);
+        storage
+            .read(|ctx| {
+                assert!(ctx.cached_space(&sid(1))?.is_some());
+                assert!(ctx.cached_space(&sid(2))?.is_none());
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn first_read_that_would_exceed_the_shared_budget_preserves_the_last_write() {
+    let (_dir, storage, admin) = setup().await;
+    let other = run!(&storage, admin, create, creation(1, 2, "Other"))
+        .unwrap()
+        .result;
+    let bytes = storage
+        .read(|ctx| Ok(ctx.cached_space(&sid(2))?.unwrap().1.approx_bytes() * 2))
+        .await
+        .unwrap();
+    storage
+        .run_cached(move |_, cache| {
+            cache.set_byte_limit(bytes + bytes / 2);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let active = run!(&storage, admin, create, creation(2, 1, "Main"))
+        .unwrap()
+        .result;
+    assert_eq!(fresh(&storage, &admin, 3, 2).await, other);
+    storage
+        .read(|ctx| {
+            assert!(ctx.cached_space(&sid(1))?.is_some());
+            assert!(ctx.cached_space(&sid(2))?.is_none());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(fresh(&storage, &admin, 4, 2).await, other);
+    storage
+        .read(|ctx| {
+            assert!(ctx.cached_space(&sid(1))?.is_none());
+            assert!(ctx.cached_space(&sid(2))?.is_some());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(fresh(&storage, &admin, 5, 1).await, active);
+}
+
+#[tokio::test]
+async fn one_board_refresh_does_not_evict_an_oversized_write_but_switching_boards_does() {
+    let (_dir, storage, admin) = setup().await;
+    storage
+        .run_cached(|_, cache| {
+            cache.set_byte_limit(1);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let other = run!(&storage, admin, create, creation(1, 2, "Other"))
+        .unwrap()
+        .result;
+    let active = run!(&storage, admin, create, creation(2, 1, "Main"))
+        .unwrap()
+        .result;
+    for id in [3, 4] {
+        assert_eq!(fresh(&storage, &admin, id, 2).await, other);
+        let cached = storage
+            .read(|ctx| {
+                Ok((
+                    ctx.cached_space(&sid(1))?.is_some(),
+                    ctx.cached_space(&sid(2))?.is_some(),
+                ))
+            })
+            .await
+            .unwrap();
+        assert_eq!(cached, (id == 3, id == 4));
+    }
+    assert_eq!(fresh(&storage, &admin, 5, 1).await, active);
+    let updated = run!(
+        &storage,
+        admin,
+        rename,
+        rename_req(6, 1, "Updated", active.version)
+    )
+    .unwrap()
+    .result;
+    let changed = run!(
+        &storage,
+        admin,
+        rename,
+        rename_req(7, 2, "Changed", other.version)
+    )
+    .unwrap()
+    .result;
+    assert_eq!(fresh(&storage, &admin, 8, 1).await, updated);
+    assert_eq!(fresh(&storage, &admin, 9, 2).await, changed);
+}
+
+#[tokio::test]
+async fn compact_summary_rebuilds_after_a_committed_change_and_restart() {
+    let (dir, storage, admin) = setup().await;
+    run!(&storage, admin, create, creation(1, 1, "Alpha")).unwrap();
+    let read_summary =
+        |ctx: &mut WriteContext<'_>| super::summary_cache::read_or_rebuild(ctx, &sid(1));
+    let first = storage.transact(read_summary).await.unwrap().unwrap();
+    assert_eq!(first.names, ["Alpha"]);
+    assert!(first.contents.is_none());
+
+    storage.shutdown().await.unwrap();
+    let storage = Storage::open(dir.path().join("spaces.db")).await.unwrap();
+    assert_eq!(
+        storage.transact(read_summary).await.unwrap(),
+        Some(first.clone())
+    );
+    let renamed = run!(
+        &storage,
+        admin,
+        rename,
+        rename_req(2, 1, "Beta", first.version)
+    )
+    .unwrap()
+    .result;
+    let updated = storage.transact(read_summary).await.unwrap().unwrap();
+    assert_eq!(updated.names, ["Beta"]);
+    assert_eq!(updated.version, renamed.version);
+    assert_ne!(updated.version, first.version);
+}
+
+#[tokio::test]
+async fn read_space_without_column_contents_matches_full_snapshot_metadata_and_versions() {
+    let (_dir, storage, admin) = setup().await;
+    let secret = admin.credential().0.to_vec();
+    run!(&storage, admin, create, creation(1, 1, "Board")).unwrap();
+    storage
+        .transact({
+            let secret = secret.clone();
+            move |ctx| {
+                zedone_core::columns::create(
+                    ctx,
+                    &Credential(&secret),
+                    &Now,
+                    &req(
+                        2,
+                        zedone_core::columns::CreateColumn {
+                            space: sid(1),
+                            column: sid(2),
+                            name: "Todo".into(),
+                        },
+                    ),
+                )?;
+                let created = zedone_core::cards::create(
+                    ctx,
+                    &Credential(&secret),
+                    &Now,
+                    &req(
+                        3,
+                        zedone_core::cards::CreateCard {
+                            space: sid(1),
+                            card: sid(3),
+                            column: sid(2),
+                            title: "Active card".into(),
+                            description: "Body".into(),
+                        },
+                    ),
+                )?
+                .result;
+                let trashed = zedone_core::cards::create(
+                    ctx,
+                    &Credential(&secret),
+                    &Now,
+                    &req(
+                        4,
+                        zedone_core::cards::CreateCard {
+                            space: sid(1),
+                            card: sid(4),
+                            column: sid(2),
+                            title: "Trashed card".into(),
+                            description: "Hidden".into(),
+                        },
+                    ),
+                )?
+                .result;
+                zedone_core::cards::trash(
+                    ctx,
+                    &Credential(&secret),
+                    &Now,
+                    &req(
+                        5,
+                        zedone_core::cards::TrashCard {
+                            space: sid(1),
+                            card: trashed.card,
+                            expected: trashed.version,
+                        },
+                    ),
+                )?;
+                assert_eq!(created.titles, ["Active card"]);
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+
+    let full = run!(
+        &storage,
+        admin,
+        read,
+        req(
+            10,
+            ReadSpace {
+                space: sid(1),
+                include_column_contents: Some(true),
+            }
+        )
+    )
+    .unwrap()
+    .result;
+    let compact = run!(
+        &storage,
+        admin,
+        read,
+        req(
+            11,
+            ReadSpace {
+                space: sid(1),
+                include_column_contents: Some(false),
+            }
+        )
+    )
+    .unwrap()
+    .result;
+
+    let mut expected = full.clone();
+    let expected_contents = expected.contents.as_mut().unwrap();
+    assert!(
+        expected_contents
+            .columns
+            .iter()
+            .all(|col| col.contents.is_some())
+    );
+    for col in &mut expected_contents.columns {
+        col.contents = None;
+    }
+    assert_eq!(compact, expected);
+    storage.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn summary_cache_updates_incrementally_and_invalidates_on_raw_sql_change() {
+    let (dir, storage, admin) = setup().await;
+    run!(&storage, admin, create, creation(1, 1, "Initial")).unwrap();
+    let initial = storage
+        .transact(|ctx| super::summary_cache::read_or_rebuild(ctx, &sid(1)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(initial.names, ["Initial"]);
+
+    let initial_hash: Vec<u8> = storage
+        .read(|ctx| {
+            Ok(ctx.connection().query_row(
+                "SELECT hash FROM changes WHERE space = ?1",
+                [sid(1)],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+
+    let renamed = run!(
+        &storage,
+        admin,
+        rename,
+        rename_req(2, 1, "Incremental", initial.version)
+    )
+    .unwrap()
+    .result;
+    let cached_blob: Vec<u8> = storage
+        .read(|ctx| {
+            Ok(ctx.connection().query_row(
+                "SELECT result FROM command_results WHERE key = ?1",
+                [format!("\0zedone/internal/space-list/v1/{}", sid(1)).into_bytes()],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert!(
+        std::str::from_utf8(&cached_blob)
+            .unwrap()
+            .contains("Incremental")
+    );
+
+    storage.shutdown().await.unwrap();
+    let path = dir.path().join("spaces.db");
+    let reopened = Storage::open(&path).await.unwrap();
+    let after_restart = reopened
+        .transact(|ctx| super::summary_cache::read_or_rebuild(ctx, &sid(1)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_restart.names, ["Incremental"]);
+    assert_eq!(after_restart.version, renamed.version);
+
+    reopened
+        .transact(move |ctx| {
+            ctx.connection().execute(
+                "DELETE FROM changes WHERE space = ?1 AND hash != ?2",
+                (sid(1), initial_hash.as_slice()),
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let rebuilt = reopened
+        .transact(|ctx| super::summary_cache::read_or_rebuild(ctx, &sid(1)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(rebuilt.names, ["Initial"]);
+    assert_eq!(rebuilt.version, initial.version);
+    reopened.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn summary_cache_promotes_valid_v2_entry_to_v3_without_rebuilding_and_rejects_stale_v2() {
+    let (_dir, storage, admin) = setup().await;
+    let created = run!(&storage, admin, create, creation(1, 1, "LegacyV2"))
+        .unwrap()
+        .result;
+    let mut legacy_summary = created.clone();
+    legacy_summary.contents = None;
+    let legacy_bytes = serde_json::to_vec(&legacy_summary).unwrap();
+    storage
+        .transact({
+            let legacy_bytes = legacy_bytes.clone();
+            move |ctx| {
+                let mut hash = sha2::Sha256::new();
+                use sha2::Digest;
+                hash.update(b"zedone.space-list.fingerprint.v2");
+                let mut q = ctx.connection().prepare(
+                    "SELECT hash, length(bytes) FROM changes WHERE space = ?1 ORDER BY hash",
+                )?;
+                let mut rows = q.query([sid(1)])?;
+                while let Some(row) = rows.next()? {
+                    hash.update(row.get::<_, [u8; 32]>(0)?);
+                    let len: i64 = row.get(1)?;
+                    hash.update(len.to_le_bytes());
+                }
+                let fp_v2: [u8; 32] = hash.finalize().into();
+                ctx.connection().execute(
+                    "INSERT INTO command_results(key, request, result) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(key) DO UPDATE SET request = excluded.request, result = excluded.result",
+                    (
+                        format!("\0zedone/internal/space-list/v1/{}", sid(1)).into_bytes(),
+                        fp_v2.as_slice(),
+                        legacy_bytes,
+                    ),
+                )?;
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+
+    let promoted = storage
+        .transact(|ctx| super::summary_cache::read_or_rebuild(ctx, &sid(1)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(promoted, legacy_summary);
+
+    let stored_after: Vec<u8> = storage
+        .read(|ctx| {
+            Ok(ctx.connection().query_row(
+                "SELECT result FROM command_results WHERE key = ?1",
+                [format!("\0zedone/internal/space-list/v1/{}", sid(1)).into_bytes()],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert!(
+        std::str::from_utf8(&stored_after)
+            .unwrap()
+            .contains("\"sum\"")
+    );
+
+    let mut wrong_summary = legacy_summary.clone();
+    wrong_summary.names = vec!["StaleV2".into()];
+    storage
+        .transact(move |ctx| {
+            ctx.connection().execute(
+                "UPDATE command_results SET request = ?1, result = ?2 WHERE key = ?3",
+                (
+                    [0u8; 32].as_slice(),
+                    serde_json::to_vec(&wrong_summary).unwrap(),
+                    format!("\0zedone/internal/space-list/v1/{}", sid(1)).into_bytes(),
+                ),
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let rebuilt = storage
+        .transact(|ctx| super::summary_cache::read_or_rebuild(ctx, &sid(1)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(rebuilt.names, ["LegacyV2"]);
+    storage.shutdown().await.unwrap();
 }

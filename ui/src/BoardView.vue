@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { VueDraggable, type DraggableEvent } from "vue-draggable-plus";
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import CardsList from "./CardsList.vue";
@@ -22,7 +22,7 @@ const reset = ref(0), working = ref(false), dragging = ref(false), dialog = ref(
 const message = ref(""), failure = ref("");
 const intent = ref<MoveTarget>(), subject = ref<string>();
 const destination = ref(""), before = ref("");
-const choices = ref<Column[]>([]), notes = ref<Card[]>([]);
+const choices = shallowRef<Column[]>([]), notes = shallowRef<Card[]>([]);
 let alive = true;
 let opener: HTMLElement | undefined;
 let dragged: MoveTarget | undefined;
@@ -33,7 +33,20 @@ const locked = computed(() => working.value || dragging.value || dialog.value ||
 watch(locked, value => emit("lock", value), { flush: "sync" });
 onBeforeUnmount(() => { alive = false; emit("lock", false); });
 watch(() => props.columns, () => { if (!dragging.value) resetColumns(); }, { immediate: true });
-const columnCards = (id: string) => props.cards.filter(item => !placementConflict(item) && item.columns[0] === id);
+const cardsByColumn = computed(() => {
+  const grouped = new Map<string, Card[]>();
+  for (const item of props.cards) {
+    if (placementConflict(item)) continue;
+    const id = item.columns[0];
+    if (!id) continue;
+    const list = grouped.get(id);
+    if (list) list.push(item);
+    else grouped.set(id, [item]);
+  }
+  return grouped;
+});
+const emptyCards: Card[] = [];
+const columnCards = (id: string) => cardsByColumn.value.get(id) ?? emptyCards;
 const neighbours = computed(() => {
   const current = intent.value;
   return current?.kind === "column.move"
@@ -51,7 +64,7 @@ function focusTarget(target: MoveTarget | undefined) {
 function restoreFocus(event: Event) { event.preventDefault(); focusTarget(intent.value); }
 async function open(next: MoveTarget, event: Event) {
   if (!enabled.value || locked.value) return;
-  working.value = true; failure.value = ""; message.value = ""; opener = event.currentTarget as HTMLElement;
+  working.value = true; failure.value = ""; message.value = ""; opener = ((event.target instanceof Element ? event.target.closest("button") : null) ?? event.currentTarget) as HTMLElement;
   try {
     const credential = await mutationCredential();
     const target: MoveTarget = next.kind === "card.move"
@@ -99,6 +112,7 @@ function start(event: DraggableEvent, kind: MoveTarget["kind"]) {
 async function end(event: DraggableEvent) {
   const target = dragged; dragged = undefined;
   const identity = dragIdentity; dragIdentity = undefined;
+  const windowStart = Number(event.to.dataset.windowStart ?? 0);
   await nextTick();
   resetColumns(); reset.value++;
   dragging.value = false;
@@ -107,10 +121,18 @@ async function end(event: DraggableEvent) {
   if (!column) return;
   const originalSubject = await identity;
   if (!originalSubject) { failure.value = errorMessage(new Error("credential_unavailable")); return; }
-  const candidates = target.kind === "card.move"
-    ? columnCards(column).filter(item => item.card !== target.target.card).map(item => item.card)
-    : props.columns.filter(item => item.positions.length === 1 && item.column !== target.target.column).map(item => item.column);
-  await move(target, { column, before: candidates[event.newDraggableIndex] ?? null }, originalSubject);
+  let before: string | null;
+  if (target.kind === "card.move") {
+    const targetCards = columnCards(column);
+    const oldIndex = targetCards.findIndex(item => item.card === target.target.card);
+    const offset = oldIndex >= 0 && oldIndex < windowStart ? windowStart - 1 : windowStart;
+    const candidates = targetCards.filter(item => item.card !== target.target.card).map(item => item.card);
+    before = candidates[offset + event.newDraggableIndex] ?? null;
+  } else {
+    const candidates = props.columns.filter(item => item.positions.length === 1 && item.column !== target.target.column).map(item => item.column);
+    before = candidates[event.newDraggableIndex] ?? null;
+  }
+  await move(target, { column, before }, originalSubject);
 }
 </script>
 

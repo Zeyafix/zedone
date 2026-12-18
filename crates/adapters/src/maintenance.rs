@@ -3,7 +3,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 use zedone_core::{
@@ -17,7 +17,12 @@ use zedone_storage::{
     emergency::{Emergency, LocalSession},
 };
 
+mod cleanup;
+mod setup;
+pub use cleanup::{CleanupSecrets, SecretCleaner};
+
 pub struct Maintenance {
+    stopping: AtomicBool,
     engine: Arc<Mutex<Emergency>>,
     service: Mutex<Option<Service>>,
     path: PathBuf,
@@ -25,8 +30,45 @@ pub struct Maintenance {
     generation: AtomicU64,
     devices: Mutex<Vec<Weak<dyn DeviceControl>>>,
     endpoint: Mutex<Option<String>>,
+    cleanup_gate: AtomicBool,
+    cleanup_secrets: Mutex<Option<Arc<dyn CleanupSecrets>>>,
+    cleanup_background: bool,
+    backup_default: Option<PathBuf>,
 }
 impl Maintenance {
+    pub async fn shutdown(&self) -> Result<(), CommandError> {
+        self.stopping.store(true, Ordering::Release);
+        let _guard = self.operations.lock().await;
+        let devices = self
+            .devices
+            .lock()
+            .map_err(|_| CommandError {
+                code: ErrorCode::Unavailable,
+            })?
+            .iter()
+            .filter_map(Weak::upgrade)
+            .collect::<Vec<_>>();
+        for device in devices {
+            device.shutdown().await;
+        }
+        let service = self
+            .service
+            .lock()
+            .map_err(|_| CommandError {
+                code: ErrorCode::Unavailable,
+            })?
+            .take();
+        if let Some(service) = service {
+            service.storage_shutdown().await?;
+        }
+        self.engine
+            .lock()
+            .map_err(|_| CommandError {
+                code: ErrorCode::Unavailable,
+            })?
+            .close();
+        Ok(())
+    }
     pub async fn owner_access(&self, key: &str) -> Result<(), CommandError> {
         let engine = self.engine.clone();
         let key = key.to_owned();
@@ -73,10 +115,21 @@ impl Maintenance {
         service: Option<Service>,
         failure: Option<String>,
     ) -> Result<Arc<Self>, CommandError> {
+        Self::open_with_backup_default(path, service, failure, None).await
+    }
+    pub async fn open_with_backup_default(
+        path: PathBuf,
+        service: Option<Service>,
+        failure: Option<String>,
+        backup_default: Option<PathBuf>,
+    ) -> Result<Arc<Self>, CommandError> {
+        let cleanup_background = service.as_ref().is_some_and(Service::background_enabled);
         let source = path.clone();
         let engine = tokio::task::spawn_blocking(move || {
             let mut value = Emergency::open(source)?;
-            if let Some(reason) = failure {
+            if let Some(reason) = failure
+                && !value.cleanup_blocks_startup()?
+            {
                 value.activate_failed(reason)?;
             }
             Ok::<_, zedone_storage::StorageError>(value)
@@ -86,7 +139,9 @@ impl Maintenance {
             code: ErrorCode::Unavailable,
         })?
         .map_err(CommandError::from)?;
+        let cleanup_gate = engine.cleanup_busy().map_err(CommandError::from)?;
         Ok(Arc::new(Self {
+            stopping: AtomicBool::new(false),
             engine: Arc::new(Mutex::new(engine)),
             service: Mutex::new(service),
             path,
@@ -94,9 +149,16 @@ impl Maintenance {
             generation: AtomicU64::new(0),
             devices: Mutex::new(Vec::new()),
             endpoint: Mutex::new(None),
+            cleanup_gate: AtomicBool::new(cleanup_gate),
+            cleanup_secrets: Mutex::new(None),
+            cleanup_background,
+            backup_default,
         }))
     }
     pub fn service(&self) -> Option<Service> {
+        if self.cleanup_gate.load(Ordering::Acquire) || self.stopping.load(Ordering::Acquire) {
+            return None;
+        }
         self.service.lock().ok()?.clone()
     }
     pub fn generation(&self) -> u64 {
@@ -107,6 +169,15 @@ impl Maintenance {
             hooks.retain(|w| w.strong_count() > 0);
             hooks.push(Arc::downgrade(&device));
         }
+    }
+    pub fn setup_delivery_pending(&self) -> Result<bool, CommandError> {
+        self.engine
+            .lock()
+            .map_err(|_| CommandError {
+                code: ErrorCode::Unavailable,
+            })?
+            .setup_delivery_pending()
+            .map_err(CommandError::from)
     }
     pub fn local_session(&self) -> Result<LocalSession, CommandError> {
         self.engine
@@ -128,6 +199,12 @@ impl Maintenance {
         body: &[u8],
         key: &str,
     ) -> CommandResponse<serde_json::Value> {
+        if operation == "installation.setup" {
+            return self.dispatch_setup(body, key).await;
+        }
+        if operation == "installation.cleanup" {
+            return self.dispatch_cleanup(body, key).await;
+        }
         if operation != "maintenance.execute" || body.len() > crate::MAX_REQUEST_BYTES {
             return Err(CommandError {
                 code: ErrorCode::InvalidRequest,
@@ -164,6 +241,11 @@ impl Maintenance {
         command: MaintenanceCommand,
     ) -> Result<Execution<MaintenanceView>, CommandError> {
         let _guard = self.operations.lock().await;
+        if self.stopping.load(Ordering::Acquire) {
+            return Err(CommandError {
+                code: ErrorCode::Unavailable,
+            });
+        }
         let engine = self.engine.clone();
         let check_key = key.clone();
         let checked = command.clone();
@@ -202,12 +284,7 @@ impl Maintenance {
                 })?
                 .take();
             if let Some(service) = old {
-                service
-                    .storage
-                    .clone()
-                    .shutdown()
-                    .await
-                    .map_err(CommandError::from)?;
+                service.storage_shutdown().await?;
             }
             self.generation.fetch_add(1, Ordering::AcqRel);
         }
@@ -226,7 +303,9 @@ impl Maintenance {
                 code: ErrorCode::OutcomeUnknown,
             })?
             .map_err(CommandError::from)?;
-            match Storage::open(self.path.clone()).await {
+            match Storage::open_with_backup_default(self.path.clone(), self.backup_default.clone())
+                .await
+            {
                 Ok(db) => {
                     if let Err(error) = db.recover_editing_sessions().await {
                         let _ = db.shutdown().await;
@@ -288,8 +367,13 @@ impl LocalListener {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
-        self.task.abort();
-        let _ = (&mut self.task).await;
+        if tokio::time::timeout(std::time::Duration::from_secs(15), &mut self.task)
+            .await
+            .is_err()
+        {
+            self.task.abort();
+            let _ = (&mut self.task).await;
+        }
     }
 }
 impl Drop for LocalListener {

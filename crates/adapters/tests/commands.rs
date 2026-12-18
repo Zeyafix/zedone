@@ -37,6 +37,9 @@ mod reinstallation;
 #[path = "commands/snapshots.rs"]
 mod snapshots;
 
+#[path = "commands/updates.rs"]
+mod updates;
+
 #[path = "commands/name_conflicts.rs"]
 mod name_conflicts;
 #[path = "commands/placement_conflicts.rs"]
@@ -132,7 +135,43 @@ async fn post(service: &Service, operation: &str, body: &str, key: &str) -> Valu
         .await
         .unwrap();
     assert_eq!(response.headers()["cache-control"], "no-store");
-    serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap()).unwrap()
+    serde_json::from_slice(
+        &to_bytes(
+            response.into_body(),
+            zedone_adapters::response_limit(operation),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+fn is_read_operation(op: &str) -> bool {
+    matches!(
+        op,
+        "access.list"
+            | "access.inspect"
+            | "card.read"
+            | "card.history"
+            | "card.list"
+            | "card.search"
+            | "card.inspect_placements"
+            | "card.inspect_tags"
+            | "column.read"
+            | "column.list"
+            | "column.inspect_positions"
+            | "space.read"
+            | "space.list"
+            | "space.export"
+            | "tag.read"
+            | "tag.list"
+            | "trash.inspect"
+            | "history.inspect"
+            | "invitation.inspect"
+            | "invitation.list"
+            | "pairing.inspect"
+            | "pairing.list"
+    )
 }
 
 #[tokio::test]
@@ -171,7 +210,7 @@ async fn combined_scope_has_the_same_strict_snapshot_and_replay_on_http_ipc_and_
     let replay: Value =
         serde_json::from_str(&ipc::invoke(&service, "access.inspect", &body, &secret).await)
             .unwrap();
-    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["replayed"], false);
     assert_eq!(replay["result"], original["result"]);
     let key_path = dir.path().join("mixed.key");
     std::fs::write(&key_path, &secret).unwrap();

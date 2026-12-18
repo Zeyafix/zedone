@@ -2,7 +2,8 @@ use crate::{StorageError, StorageResult, WriteContext};
 use automerge::{Automerge, ObjId, ReadDoc, transaction::Transactable};
 use zedone_core::{
     command::CommandResult,
-    ordering::{CardPlacement, OrderStore, Rank},
+    ordering::{CardPlacement, OrderStore, Rank, RankPart},
+    spaces::{SpaceState, SpaceStore},
 };
 
 pub(crate) fn decode_rank(value: automerge::Value<'_>) -> StorageResult<Rank> {
@@ -89,7 +90,7 @@ pub(crate) fn put_rank(
 }
 impl OrderStore for WriteContext<'_> {
     fn place_card(&mut self, space: &str, card: &str, place: &CardPlacement) -> CommandResult<()> {
-        let object = crate::cards::object(self.read().document(space)?, card)?;
+        let object = crate::cards::object(self.read().space(space)?.0, card)?;
         let encoded = serde_json::to_string(place).map_err(|_| StorageError::InvalidDatabase)?;
         Ok(self.edit(space, |doc| {
             doc.put(&object, "placement", encoded)?;
@@ -97,8 +98,43 @@ impl OrderStore for WriteContext<'_> {
         })?)
     }
     fn place_column(&mut self, space: &str, column: &str, rank: &Rank) -> CommandResult<()> {
-        let object = crate::columns::object(self.read().document(space)?, column)?;
+        let object = crate::columns::object(self.read().space(space)?.0, column)?;
         Ok(self.edit(space, |doc| put_rank(doc, &object, rank))?)
+    }
+    fn column_card_ranks(
+        &mut self,
+        space: &str,
+        column: &str,
+    ) -> CommandResult<Vec<(String, Rank)>> {
+        self.space_state(space)?;
+        let (graph, index) = self.read().space(space)?;
+        Ok(crate::cards::column_active_card_ranks(
+            graph, index, space, column,
+        )?)
+    }
+    fn column_last_card_rank(
+        &mut self,
+        space: &str,
+        column: &str,
+    ) -> CommandResult<Option<Vec<RankPart>>> {
+        self.space_state(space)?;
+        let (graph, index) = self.read().space(space)?;
+        Ok(crate::cards::column_last_rank(graph, index, column)?)
+    }
+    fn column_ranks(&mut self, space: &str) -> CommandResult<Vec<(String, Rank)>> {
+        self.space_state(space)?;
+        let (graph, index) = self.read().space(space)?;
+        let summaries = crate::columns::summaries(graph, index, space)?;
+        let mut items = Vec::new();
+        for c in summaries {
+            if c.positions.len() == 1
+                && c.deletion_groups.is_empty()
+                && c.state != SpaceState::Trashed
+            {
+                items.push((c.column, c.positions.into_iter().next().unwrap()));
+            }
+        }
+        Ok(items)
     }
 }
 impl zedone_core::column_positions::ColumnPositionStore for WriteContext<'_> {
@@ -108,7 +144,7 @@ impl zedone_core::column_positions::ColumnPositionStore for WriteContext<'_> {
         column: &str,
         position: &Rank,
     ) -> CommandResult<()> {
-        let object = crate::columns::object(self.read().document(space)?, column)?;
+        let object = crate::columns::object(self.read().space(space)?.0, column)?;
         Ok(self.edit(space, |doc| {
             doc.delete(&object, "position")?;
             put_rank(doc, &object, position)
@@ -122,7 +158,7 @@ impl zedone_core::placements::PlacementStore for WriteContext<'_> {
         card: &str,
         place: &CardPlacement,
     ) -> CommandResult<()> {
-        let object = crate::cards::object(self.read().document(space)?, card)?;
+        let object = crate::cards::object(self.read().space(space)?.0, card)?;
         let encoded = serde_json::to_string(place).map_err(|_| StorageError::InvalidDatabase)?;
         Ok(self.edit(space, |doc| {
             doc.delete(&object, "placement")?;

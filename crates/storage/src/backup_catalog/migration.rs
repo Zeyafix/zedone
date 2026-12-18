@@ -12,16 +12,8 @@ pub(super) fn snapshot_name(name: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.len() <= 8 && n.bytes().all(|b| b.is_ascii_digit()))
 }
 pub(super) fn measure(path: &Path) -> StorageResult<FileRecord> {
-    let mut digest = Sha256::new();
-    let mut size = 0usize;
-    loop {
-        let bytes = io::chunk(path, size as u64)?;
-        if bytes.is_empty() {
-            break;
-        }
-        size = size.checked_add(bytes.len()).ok_or_else(unavailable)?;
-        digest.update(bytes);
-    }
+    let limit = usize::try_from(68_719_476_736u64).unwrap_or(usize::MAX);
+    let (size, digest) = io::measure(path, limit)?;
     Ok(FileRecord {
         name: path
             .file_name()
@@ -29,7 +21,7 @@ pub(super) fn measure(path: &Path) -> StorageResult<FileRecord> {
             .ok_or_else(unavailable)?
             .into(),
         size,
-        digest: digest.finalize().into(),
+        digest,
     })
 }
 pub(super) fn records(path: &Path) -> StorageResult<Vec<FileRecord>> {
@@ -56,7 +48,7 @@ pub(super) fn records(path: &Path) -> StorageResult<Vec<FileRecord>> {
             .ok_or(StorageError::InvalidDatabase)?
             .join(index.name);
         io::directory(&package)?;
-        let manifest = io::read(&package.join("manifest.json"), MAX_ARCHIVE_BYTES)?;
+        let manifest = io::read(&package.join("manifest.json"), MAX_CATALOG_BYTES)?;
         if manifest.len() != index.manifest.bytes
             || Sha256::digest(&manifest).as_slice() != index.manifest.sha256
         {
@@ -65,7 +57,7 @@ pub(super) fn records(path: &Path) -> StorageResult<Vec<FileRecord>> {
         return Ok(vec![measure(path)?]);
     }
     let manifest: serde_json::Value =
-        serde_json::from_slice(&io::read(&path.join("manifest.json"), MAX_ARCHIVE_BYTES)?)
+        serde_json::from_slice(&io::read(&path.join("manifest.json"), MAX_CATALOG_BYTES)?)
             .map_err(|_| StorageError::InvalidDatabase)?;
     let spaces = manifest["spaces"]
         .as_array()
@@ -117,32 +109,23 @@ pub(super) fn copies(root: &Path, id: &str) -> StorageResult<(Vec<CatalogCopy>, 
             continue;
         }
         let bytes = io::read(&path.join(&file.name), MAX_ARCHIVE_BYTES)?;
-        let snapshot =
-            SpaceSnapshot::decode(&bytes, LIMITS).map_err(|_| StorageError::InvalidDatabase)?;
-        if snapshot.metadata().created_at_unix_ms
-            > zedone_core::access_commands::MAX_EXPIRY_UNIX_MS as u64
-        {
+        let (metadata, names) = SpaceSnapshot::decode_with_names(&bytes, LIMITS)
+            .map_err(|_| StorageError::InvalidDatabase)?;
+        if metadata.created_at_unix_ms > zedone_core::access_commands::MAX_EXPIRY_UNIX_MS as u64 {
             return Err(StorageError::InvalidDatabase);
         }
-        let mut graph = Automerge::new();
-        graph.apply_changes(snapshot.changes().iter().cloned())?;
-        let names = graph
-            .get_all(ROOT, "name")?
-            .into_iter()
-            .filter_map(|(v, _)| v.as_str().map(str::to_owned))
-            .collect();
         let copy = CatalogCopy {
             id: format!("{id}@{}", file.name),
-            space: snapshot.metadata().space.clone(),
+            space: metadata.space,
             names,
             kind: "migration".into(),
-            created_at_unix_ms: snapshot.metadata().created_at_unix_ms,
+            created_at_unix_ms: metadata.created_at_unix_ms,
             digest: StateVersion(Sha256::digest(&bytes).into()),
         };
         used = used
             .checked_add(serde_json::to_vec(&copy).map_err(|_| unavailable())?.len())
             .ok_or_else(unavailable)?;
-        if used > MAX_ARCHIVE_BYTES {
+        if used > MAX_CATALOG_BYTES {
             return Err(unavailable());
         }
         copies.push(copy);
@@ -154,6 +137,31 @@ pub(super) fn copies(root: &Path, id: &str) -> StorageResult<(Vec<CatalogCopy>, 
             files,
         },
     ))
+}
+
+pub(super) fn validate_for_transfer(root: &Path, id: &str) -> StorageResult<CopyRecord> {
+    let path = root.join(id);
+    let files = records(&path)?;
+    for file in &files {
+        if !snapshot_name(&file.name) {
+            continue;
+        }
+        let mut reader = io::open_reader(&path.join(&file.name), file.size)?;
+        let metadata = crate::snapshot::verify_archive_stream(
+            &mut reader,
+            file.size as u64,
+            &file.digest,
+            LIMITS,
+        )
+        .map_err(|_| StorageError::InvalidDatabase)?;
+        if metadata.created_at_unix_ms > zedone_core::access_commands::MAX_EXPIRY_UNIX_MS as u64 {
+            return Err(StorageError::InvalidDatabase);
+        }
+    }
+    Ok(CopyRecord {
+        id: id.into(),
+        files,
+    })
 }
 pub(super) fn file_path(root: &Path, id: &str, file: &str) -> PathBuf {
     if id == INDEX {
@@ -168,27 +176,12 @@ pub(super) fn copy_file(source: &Path, target: &Path, expected: &FileRecord) -> 
         return Err(StorageError::InvalidDatabase);
     }
     if !io::exists(target)? {
-        io::write(target, &[], true)?;
-    }
-    let mut offset = 0u64;
-    loop {
-        let existing = io::chunk(target, offset)?;
-        if existing.is_empty() {
-            break;
+        io::copy_file_range(source, target, 0, true)?;
+    } else {
+        let offset = io::verify_prefix_and_offset(source, target)?;
+        if offset < expected.size as u64 {
+            io::copy_file_range(source, target, offset, false)?;
         }
-        let original = io::chunk(source, offset)?;
-        if !original.starts_with(&existing) {
-            return Err(StorageError::InvalidDatabase);
-        }
-        offset += existing.len() as u64;
-    }
-    loop {
-        let bytes = io::chunk(source, offset)?;
-        if bytes.is_empty() {
-            break;
-        }
-        io::append(target, offset, &bytes)?;
-        offset += bytes.len() as u64;
     }
     let actual = measure(target)?;
     if actual.size != expected.size || actual.digest != expected.digest {
@@ -215,7 +208,7 @@ pub(super) fn transfer_record(
         io::mkdir(&destination)?;
     }
     if io::exists(&marker)? {
-        if io::read(&marker, MAX_ARCHIVE_BYTES)? != bytes {
+        if io::read(&marker, MAX_CATALOG_BYTES)? != bytes {
             return Err(StorageError::InvalidDatabase);
         }
     } else {
@@ -242,12 +235,6 @@ pub(super) fn transfer_record(
             &file_path(target, &record.id, &file.name),
             file,
         )?;
-    }
-    for file in &record.files {
-        let actual = measure(&file_path(target, &record.id, &file.name))?;
-        if actual.size != file.size || actual.digest != file.digest {
-            return Err(StorageError::InvalidDatabase);
-        }
     }
     io::remove_file(&marker)?;
     check_record(target, record)

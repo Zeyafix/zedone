@@ -295,13 +295,12 @@ pub fn inspect_trash(
 ) -> CommandResult<Execution<TrashPreview>> {
     let p = &r.parameters;
     validate(r, &p.space, None)?;
-    replay::execute(
+    replay::execute_read::<InspectTrash, _>(
         tx,
         credential,
         clock,
         &required(&p.space, SpacePermission::Read),
         r.id,
-        p,
         |tx| trash_preview(tx, &p.space, &p.selection),
     )
 }
@@ -480,13 +479,12 @@ pub fn inspect_history(
 ) -> CommandResult<Execution<HistoryPreview>> {
     let p = &r.parameters;
     validate(r, &p.space, p.card.as_deref())?;
-    replay::execute(
+    replay::execute_read::<InspectHistory, _>(
         tx,
         credential,
         clock,
         &required(&p.space, SpacePermission::Read),
         r.id,
-        p,
         |tx| {
             history_preview(
                 tx,

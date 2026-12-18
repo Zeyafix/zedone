@@ -45,7 +45,7 @@ async fn administrators_share_pending_inspect_cancel_and_list_across_http_ipc_cl
         serde_json::from_str(&ipc::invoke(&service, "pairing.inspect", &inspect, &secret).await)
             .unwrap();
     assert_eq!(replay["result"], read["result"]);
-    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["replayed"], false);
     assert_eq!(cli(&dir, &secret, "pairing.inspect", &inspect), replay);
     let cancel = request(
         4,
@@ -62,7 +62,7 @@ async fn administrators_share_pending_inspect_cancel_and_list_across_http_ipc_cl
     assert_eq!(listed["result"]["entries"], json!([cancelled["result"]]));
     let replay = cli(&dir, &secret, "pairing.list", &list);
     assert_eq!(replay["result"], listed["result"]);
-    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["replayed"], false);
     for (op, body) in [
         ("pairing.inspect", &inspect),
         ("pairing.cancel", &cancel),

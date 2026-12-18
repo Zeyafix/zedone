@@ -1,6 +1,7 @@
 import type { components } from "../../api/schema";
 import validateResponse, { type Operation, type Parameters } from "../../api/validate-response.js";
-import { CommandClient, prepare, webIntentionStore, type Intention } from "../../client/commands";
+import { CommandClient, commandResponseTimeoutMs, prepare, type Intention } from "../../client/commands";
+import { intentionStore } from "./intention-store";
 import { localCredential, localTransport } from "./connection";
 
 type Schemas = components["schemas"];
@@ -15,11 +16,14 @@ export type TrashPreview = Schemas["TrashPreview"];
 export type HistoryPreview = Schemas["HistoryPreview"];
 export type CardHistory = Schemas["CardHistory"];
 export type CardTextVersion = Schemas["CardTextVersion"];
+export type StagedArchive = Schemas["StagedArchive"];
 export type TagMutation = "tag.create" | "tag.rename" | "tag.delete" | "card.set_tag" | "card.resolve_tag" | "tag.resolve_names" | "tag.resolve_deletion";
 export type EditorMutation = "card.begin_editing" | "card.autosave" | "card.finish_editing" | "card.set_completed";
 export type Mutation = Extract<Operation, `${"space" | "column" | "card"}.${"create" | "rename" | "resolve_name" | "resolve_deletion" | "trash" | "restore" | "move"}`> | EditorMutation | TagMutation | "trash.purge" | "trash.resolve_purge" | "card.restore_text" | "card.resolve_text" | "card.resolve_placement" | "column.resolve_position" | "history.clear";
 export const pendingChanged = "zedone:pending";
 type Reads = {
+  "archive.upload.write": Schemas["ArchiveUploadStatus"];
+  "archive.upload.abort": Schemas["AbortedArchiveUpload"];
   "backups.folders": Schemas["BackupFolders"];
   "backups.location.inspect": Schemas["BackupLocation"];
   "backups.catalog": Schemas["BackupCatalog"];
@@ -53,7 +57,7 @@ type Reads = {
   "history.inspect": HistoryPreview;
 };
 export type Pending = { id: string; intention: Intention };
-const store = () => webIntentionStore(localStorage, "shell");
+const store = () => intentionStore("shell");
 
 export async function read<O extends keyof Reads>(operation: O, parameters: Parameters[O]): Promise<Reads[O]> {
   const controller = new AbortController();
@@ -71,7 +75,7 @@ export async function read<O extends keyof Reads>(operation: O, parameters: Para
       return response.result as Reads[O];
     })();
     return await Promise.race([request, new Promise<never>((_, reject) => {
-      timer = setTimeout(() => { controller.abort(); reject(new Error("unavailable")); }, 10_000);
+      timer = setTimeout(() => { controller.abort(); reject(new Error("unavailable")); }, commandResponseTimeoutMs);
     })]);
   } finally {
     if (timer) clearTimeout(timer);
@@ -113,7 +117,18 @@ export async function deliverMutation(id: string) {
   finally { window.dispatchEvent(new Event(pendingChanged)); }
 }
 export async function forgetMutation(id: string) {
-  await store().remove(id); window.dispatchEvent(new Event(pendingChanged));
+  const saved = store();
+  const intention = await saved.load(id).catch(() => undefined);
+  await saved.remove(id);
+  window.dispatchEvent(new Event(pendingChanged));
+  if (intention?.operation === "space.import") {
+    try {
+      const upload = (JSON.parse(intention.body)?.parameters as { upload?: { upload?: string } } | undefined)?.upload?.upload;
+      if (typeof upload === "string" && /^[a-f0-9]{32}$/.test(upload)) {
+        await read("archive.upload.abort", { upload }).catch(() => {});
+      }
+    } catch {}
+  }
 }
 
 export const errorMessage = (error: unknown): string => {
@@ -127,6 +142,8 @@ export const errorMessage = (error: unknown): string => {
     invalid_request: "Проверьте введённые данные и их длину. Заголовок карточки не может быть пустым; название пространства или колонки можно оставить пустым.",
     incompatible_sync: "Обмен остановлен: протокол или формат данных другого устройства не поддерживается. Локальные правки сохранены. После восстановления совместимости обмен продолжится автоматически, если пространство не на явной паузе.",
     pending_exists: "Сначала проверьте результат незавершённого действия ниже.",
+    intention_store_unavailable: "Не удалось сохранить или прочитать действие на устройстве. Проверьте свободное место и доступность хранилища, затем повторите. Новое действие без сохранения не отправляется.",
+    intention_mismatch: "Копии сохранённого действия различаются. Они сохранены для проверки; отправка остановлена.",
     command_mismatch: "Сохранённая команда не совпала с ранее принятой. Проверьте данные перед новым действием.",
     draft_locked: "Этот черновик открыт в другой вкладке. Закройте его там и повторите.",
     draft_lock_unavailable: "Безопасное хранение черновика сейчас недоступно. Попробуйте открыть редактор снова.",

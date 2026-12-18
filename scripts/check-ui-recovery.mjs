@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, open as openFile } from "node:fs/promises";
+import { archiveByteLimit } from "../api/validate-response.js";
 import { resolve } from "node:path";
 import { tmpdir } from "node:os";
 export async function checkRecovery(browser, executable) {
@@ -39,11 +40,13 @@ export async function checkRecovery(browser, executable) {
       await open();
       async function choose(buffer = archive) {
         const chooser = page.waitForEvent("filechooser"); await button("Выбрать снимок для восстановления").click();
-        await (await chooser).setFiles(buffer ? { name: "source.zedspace", mimeType: "application/octet-stream", buffer } : []);
+        await (await chooser).setFiles(typeof buffer === "string" ? buffer : buffer ? { name: "source.zedspace", mimeType: "application/octet-stream", buffer } : []);
       }
       await choose(null);
       assert.deepEqual((await command("card.read", { space, card })).titles, ["Поздняя правка"]);
-      await choose(Buffer.alloc(1024 * 1024 + 1)); await panel.getByRole("alert").waitFor();
+      const oversized = resolve(directory, "oversized.zedspace"), oversizedHandle = await openFile(oversized, "w");
+      try { await oversizedHandle.truncate(archiveByteLimit + 1); } finally { await oversizedHandle.close(); }
+      await choose(oversized); await panel.getByRole("alert").waitFor();
       await choose(); await button("Убрать снимок").click();
       await choose();
       const confirm = panel.getByRole("checkbox"); await confirm.waitFor();

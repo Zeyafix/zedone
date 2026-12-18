@@ -1,0 +1,14 @@
+{
+  "stable": {
+    "app_id": "ZeDone.Stable",
+    "name": "ZeDone",
+    "directory": "Stable",
+    "http_port": 47635
+  },
+  "nightly": {
+    "app_id": "ZeDone.Nightly",
+    "name": "ZeDone Nightly",
+    "directory": "Nightly",
+    "http_port": 47636
+  }
+}

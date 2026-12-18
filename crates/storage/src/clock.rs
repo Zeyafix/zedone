@@ -129,9 +129,21 @@ impl Storage {
         + Send
         + 'static,
     ) -> StorageResult<R> {
-        self.timed_with_source(|| Ok(SystemTime::now()), work).await
+        self.timed_with_source_priority(false, || Ok(SystemTime::now()), work)
+            .await
     }
 
+    pub(crate) async fn background_timed_transact<R: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut WriteContext<'_>, &TransactionClock<'_>) -> StorageResult<R>
+        + Send
+        + 'static,
+    ) -> StorageResult<R> {
+        self.timed_with_source_priority(true, || Ok(SystemTime::now()), work)
+            .await
+    }
+
+    #[cfg(test)]
     async fn timed_with_source<R: Send + 'static>(
         &self,
         source: impl Fn() -> CommandResult<SystemTime> + Send + 'static,
@@ -139,11 +151,24 @@ impl Storage {
         + Send
         + 'static,
     ) -> StorageResult<R> {
+        self.timed_with_source_priority(false, source, work).await
+    }
+
+    async fn timed_with_source_priority<R: Send + 'static>(
+        &self,
+        background: bool,
+        source: impl Fn() -> CommandResult<SystemTime> + Send + 'static,
+        work: impl FnOnce(&mut WriteContext<'_>, &TransactionClock<'_>) -> StorageResult<R>
+        + Send
+        + 'static,
+    ) -> StorageResult<R> {
         let registry = self.registry;
         let anchor = self.clock_anchor.clone();
-        self.run(move |connection| {
+        let sender = self.sender.clone();
+        self.run_cached_priority(background, move |connection, cache| {
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             registry.check_version(&tx)?;
+            let gen_before = cache.begin_tx(&tx)?;
             let (calendar, effective): (i64, i64) = tx.query_row(
                 "SELECT calendar_ms, effective_ms FROM access_clock WHERE singleton = 1",
                 [],
@@ -157,26 +182,65 @@ impl Storage {
                 deadline: Cell::new(None),
             };
             clock.now()?;
-            tx.execute_batch("SAVEPOINT command_work")?;
-            let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                let mut context = WriteContext::new(&tx);
+            let (outcome, panicked) = match std::panic::catch_unwind(AssertUnwindSafe(|| {
+                let mut context = WriteContext::new(&tx, Some(cache));
                 let result = work(&mut context, &clock)?;
-                context.flush()?;
+                let flushed = context.flush()?;
                 clock.check_expiry(None)?;
-                Ok(result)
-            }))
-            .unwrap_or(Err(StorageError::OutcomeUnknown));
-            if outcome.is_err() {
-                tx.execute_batch("ROLLBACK TO command_work")?;
+                Ok((result, flushed))
+            })) {
+                Ok(res) => (res, false),
+                Err(_) => (Err(StorageError::OutcomeUnknown), true),
+            };
+            if panicked {
+                cache.clear();
             }
-            tx.execute_batch("RELEASE command_work")?;
-            tx.execute(
-                "UPDATE access_clock SET calendar_ms = max(calendar_ms, ?1),
-                    effective_ms = max(effective_ms, ?2) WHERE singleton = 1",
-                [clock.calendar.get(), clock.effective.get()],
-            )?;
-            tx.commit().map_err(|_| StorageError::OutcomeUnknown)?;
-            outcome
+            let clock_advanced =
+                clock.calendar.get() > calendar || clock.effective.get() > effective;
+            match outcome {
+                Ok((result, flushed)) => {
+                    if clock_advanced {
+                        tx.execute(
+                            "UPDATE access_clock SET calendar_ms = max(calendar_ms, ?1),
+                                effective_ms = max(effective_ms, ?2) WHERE singleton = 1",
+                            [clock.calendar.get(), clock.effective.get()],
+                        )?;
+                    }
+                    let gen_after = crate::document::doc_gen(&tx)?;
+                    let defer_checkpoint = flushed.defer_wal_checkpoint;
+                    let cleanup_uploads = flushed.cleanup_uploads;
+                    let restore_ckpt = crate::begin_deferred_checkpoint(&tx, defer_checkpoint);
+                    let committed = tx.commit();
+                    if committed.is_err() {
+                        crate::finish_deferred_checkpoint(connection, restore_ckpt);
+                        cache.clear();
+                        return Err(StorageError::OutcomeUnknown);
+                    }
+                    cache.commit_flushed(connection, flushed, gen_before, gen_after);
+                    if cleanup_uploads {
+                        let _ = crate::archive_stage::cleanup_consumed(connection);
+                    }
+                    crate::finish_deferred_checkpoint(connection, restore_ckpt);
+                    if defer_checkpoint {
+                        sender.try_send_background(crate::Message::Checkpoint);
+                    }
+                    Ok(result)
+                }
+                Err(error) => {
+                    let _ = tx.rollback();
+                    if clock_advanced {
+                        let clock_tx =
+                            connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                        clock_tx.execute(
+                            "UPDATE access_clock SET calendar_ms = max(calendar_ms, ?1),
+                                effective_ms = max(effective_ms, ?2) WHERE singleton = 1",
+                            [clock.calendar.get(), clock.effective.get()],
+                        )?;
+                        clock_tx.commit()?;
+                    }
+                    Err(error)
+                }
+            }
         })
         .await
     }

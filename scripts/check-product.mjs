@@ -10,7 +10,7 @@ const root = resolve(import.meta.dir, "..");
 const versions = await Bun.file(resolve(root, "scripts/environment-versions.json")).json();
 assert.equal(Bun.version, versions.bun, "Use pinned Bun");
 const mode = Bun.argv[2];
-assert.ok(Bun.argv.length <= 3 && [undefined, "--write-openapi", "--check-openapi", "--write-types", "--check-types", "--host-tests", "--host-build", "--android", "--android-native", "--android-runtime", "--android-x86_64", "--android-arm64"].includes(mode));
+assert.ok(Bun.argv.length <= 3 && [undefined, "--write-openapi", "--check-openapi", "--write-types", "--check-types", "--host-tests", "--host-build", "--android", "--android-native", "--android-prepare", "--android-runtime", "--android-x86_64", "--android-arm64", "--android-abi"].includes(mode));
 const env = { ...process.env, CARGO_TARGET_DIR: resolve(root, "target") };
 const suffix = process.platform === "win32" ? ".exe" : "";
 
@@ -81,22 +81,47 @@ async function checkUnsafe(targetArgs = [], extraEnv = {}) {
     } finally { await rm(probe, { force: true }); }
     run(commentCheck, { cwd: temporary, extraEnv });
     console.log(`New source comment rejected; Cargo recovered after removal ${targetArgs.join(" ")}`);
+    const singleTargets = [];
+    const batchTargets = [];
     for (const pkg of packages) {
       for (const target of pkg.targets) {
-        const file = resolve(temporary, relative(root, target.src_path));
-        const original = await Bun.file(file).text();
         assert.ok(target.kind.some(kind => ["lib", "bin", "test", "custom-build"].includes(kind)), `Add unsafe coverage for ${target.kind}`);
-        const selector = target.kind.some(kind => ["lib", "custom-build"].includes(kind)) ? ["--lib"] : [target.kind.includes("bin") ? "--bin" : "--test", target.name];
-        try {
+        const entry = { pkg, target, file: resolve(temporary, relative(root, target.src_path)) };
+        if (target.kind.some(kind => ["lib", "custom-build"].includes(kind))) singleTargets.push(entry);
+        else batchTargets.push(entry);
+      }
+    }
+    if (batchTargets.length) {
+      const originals = new Map();
+      try {
+        for (const { file } of batchTargets) {
+          if (originals.has(file)) continue;
+          const original = await Bun.file(file).text();
+          originals.set(file, original);
           await Bun.write(file, `${original}\n#[allow(unsafe_code)]\nunsafe fn p03_01_forbidden() {}\n`);
-          const result = run(cargo(["check", "-p", pkg.name, ...selector, "--all-features", ...targetArgs, ...locked, "--message-format=json"]), { cwd: temporary, extraEnv, failure: true });
-          const messages = result.stdout.toString().split("\n").filter(Boolean).map(line => JSON.parse(line));
-          assert.notEqual(result.exitCode, 0, `Unsafe compiled in ${target.name}`);
-          assert.ok(messages.some(item => item.reason === "compiler-message" && item.message.level === "error" && item.message.code?.code === "unsafe_code"), `Expected unsafe_code diagnostic in ${target.name}`);
-          console.log(`unsafe rejected: ${pkg.name}/${target.name} ${targetArgs.join(" ")}`);
-        } finally {
-          await Bun.write(file, original);
         }
+        const result = run(cargo(["check", "--workspace", "--bins", "--tests", "--all-features", "--keep-going", ...targetArgs, ...locked, "--message-format=json"]), { cwd: temporary, extraEnv, failure: true });
+        const messages = result.stdout.toString().split("\n").filter(Boolean).map(line => JSON.parse(line));
+        assert.notEqual(result.exitCode, 0, "Unsafe compiled in workspace bin/test batch");
+        for (const { pkg, target, file } of batchTargets) {
+          assert.ok(messages.some(item => item.reason === "compiler-message" && item.target?.name === target.name && resolve(item.target.src_path).toLowerCase() === file.toLowerCase() && item.message.level === "error" && item.message.code?.code === "unsafe_code"), `Expected unsafe_code diagnostic in ${target.name}`);
+          console.log(`unsafe rejected: ${pkg.name}/${target.name} ${targetArgs.join(" ")}`);
+        }
+      } finally {
+        for (const [file, original] of originals) await Bun.write(file, original);
+      }
+    }
+    for (const { pkg, target, file } of singleTargets) {
+      const original = await Bun.file(file).text();
+      try {
+        await Bun.write(file, `${original}\n#[allow(unsafe_code)]\nunsafe fn p03_01_forbidden() {}\n`);
+        const result = run(cargo(["check", "-p", pkg.name, "--lib", "--all-features", ...targetArgs, ...locked, "--message-format=json"]), { cwd: temporary, extraEnv, failure: true });
+        const messages = result.stdout.toString().split("\n").filter(Boolean).map(line => JSON.parse(line));
+        assert.notEqual(result.exitCode, 0, `Unsafe compiled in ${target.name}`);
+        assert.ok(messages.some(item => item.reason === "compiler-message" && item.target?.name === target.name && resolve(item.target.src_path).toLowerCase() === file.toLowerCase() && item.message.level === "error" && item.message.code?.code === "unsafe_code"), `Expected unsafe_code diagnostic in ${target.name}`);
+        console.log(`unsafe rejected: ${pkg.name}/${target.name} ${targetArgs.join(" ")}`);
+      } finally {
+        await Bun.write(file, original);
       }
     }
   } finally {
@@ -108,6 +133,9 @@ async function checkUnsafe(targetArgs = [], extraEnv = {}) {
 
 if (!mode || mode === "--host-tests") {
   run([process.execPath, "test", resolve(root, "tests/source-comments.test.mjs")]);
+  run([process.execPath, resolve(root, "prototypes/scripts/check-host-ci-suites.mjs")]);
+  run([process.execPath, resolve(root, "prototypes/scripts/check-android-ci-suites.mjs")]);
+  run([process.execPath, resolve(root, "prototypes/scripts/check-android-webview-target.mjs")]);
   await checkWithClients(async () => {
     for (const args of [
       ["fmt", "--all", "--", "--check"],
@@ -118,7 +146,7 @@ if (!mode || mode === "--host-tests") {
   requireSearchProbe(run(cargo(["test", "--workspace", "--all-features", ...locked, searchProbe, "--", ...isolatedTestArgs]), { capture: true }).stdout.toString());
 }
 if (!mode || mode === "--host-build") {
-  run(cargo(["build", "--workspace", "--all-targets", "--all-features", "--release", ...locked]));
+  run(cargo(["build", "--workspace", "--lib", "--bins", "--all-features", "--release", ...locked]));
   await checkUnsafe();
 }
 
@@ -142,23 +170,46 @@ async function checkContracts() {
     const { default: standalone } = await import("ajv/dist/standalone/index.js");
     const schemas = JSON.parse(JSON.stringify(JSON.parse(generated.toString()).components.schemas)
       .replaceAll("#/components/schemas/", "#/$defs/"));
+    const archivePattern = schemas.ImportSpace.properties.archive.pattern;
+    const archiveByteLimit = Number(archivePattern.match(/\{1,(\d+)\}/)?.[1]);
+    assert.equal(archivePattern, `^([0-9a-f]{2}){1,${archiveByteLimit}}(?![\\s\\S])`);
+    assert.ok(Number.isSafeInteger(archiveByteLimit) && archiveByteLimit > 0);
+    function compileArchivePatterns(schema) {
+      if (!schema || typeof schema !== "object") return;
+      if (schema.type === "string" && schema.pattern === archivePattern) {
+        delete schema.pattern;
+        schema.archiveBytes = archiveByteLimit;
+      }
+      for (const value of Object.values(schema)) compileArchivePatterns(value);
+    }
+    compileArchivePatterns(schemas);
+    const { _ } = await import("ajv/dist/compile/codegen/index.js");
     const ajv = new Ajv({ strict: false, validateFormats: false, code: { source: true, esm: true, lines: true } });
+    ajv.addKeyword({
+      keyword: "archiveBytes", type: "string", schemaType: "number",
+      code(context) {
+        const { data, schemaCode } = context;
+        context.fail(_`${data}.length < 2 || ${data}.length > ${schemaCode} * 2 || ${data}.length % 2 !== 0 || /[^0-9a-f]/.test(${data})`);
+      },
+    });
     const routes = Object.entries(JSON.parse(generated.toString()).paths).map(([path, item]) => ({
       operation: path.slice("/v1/commands/".length),
       request: item.post.requestBody.content["application/json"].schema.$ref.split("/").at(-1),
       response: item.post.responses["200"].content["application/json"].schema.$ref.split("/").at(-1),
     })).sort((a, b) => a.operation.localeCompare(b.operation));
+    const commandResponseTimeoutMs = JSON.parse(generated.toString())["x-command-response-timeout-ms"];
+    assert.ok(Number.isSafeInteger(commandResponseTimeoutMs) && commandResponseTimeoutMs > 0, "Rust command response deadline required");
     const responses = [...new Set(routes.map(route => route.response))];
     ajv.addSchema({ $id: "zedone.responses", $defs: schemas });
     const checks = Object.fromEntries(responses.map(name => [name, `zedone.responses#/$defs/${name}`]));
     const mapping = routes.map(route => `${JSON.stringify(route.operation)}: ${route.response}`).join(",\n");
-    const validator = standalone(ajv, checks) + `\nconst responseValidators = Object.freeze({\n${mapping}\n});\nexport const operations = Object.freeze(Object.keys(responseValidators));\nexport default function validate(value, operation) {\n  if (operation !== undefined) return Object.hasOwn(responseValidators, operation) && responseValidators[operation](value);\n  return Object.values(responseValidators).some(check => check(value));\n}\n`;
+    const validator = standalone(ajv, checks) + `\nexport const archiveByteLimit = ${archiveByteLimit};\nexport const commandResponseTimeoutMs = ${commandResponseTimeoutMs};\nconst responseValidators = Object.freeze({\n${mapping}\n});\nexport const operations = Object.freeze(Object.keys(responseValidators));\nexport default function validate(value, operation) {\n  if (operation !== undefined) return Object.hasOwn(responseValidators, operation) && responseValidators[operation](value);\n  return Object.values(responseValidators).some(check => check(value));\n}\n`;
     assert.ok(!validator.includes("require(") && !validator.includes("import "), "Validator must remain browser standalone");
     const validatorTypes = 'import type { components } from "./schema";\n'
       + `export type Operation = ${routes.map(route => JSON.stringify(route.operation)).join(" | ")};\n`
       + `export type Parameters = {\n${routes.map(route => `  ${JSON.stringify(route.operation)}: components["schemas"][${JSON.stringify(route.request)}]["parameters"];`).join("\n")}\n};\n`
       + `export type Response = ${responses.map(name => `components["schemas"][${JSON.stringify(name)}]`).join(" | ")};\n`
-      + 'export const operations: readonly Operation[];\nexport default function validate(value: unknown, operation?: Operation): value is Response;\n';
+      + 'export const archiveByteLimit: number;\nexport const commandResponseTimeoutMs: number;\nexport const operations: readonly Operation[];\nexport default function validate(value: unknown, operation?: Operation): value is Response;\n';
     if (mode === "--write-types") {
       await Bun.write(typesFile, types);
       await Bun.write(resolve(root, "api/validate-response.js"), validator);
@@ -179,11 +230,11 @@ async function checkContracts() {
   return generated;
 }
 
-const generated = ["--host-build", "--android-x86_64", "--android-arm64"].includes(mode) ? undefined : await checkContracts();
+const generated = ["--host-build", "--android-x86_64", "--android-arm64", "--android-abi"].includes(mode) ? undefined : await checkContracts();
 
 async function checkAndroid() {
   const serial = env.ANDROID_SERIAL;
-  const runtime = !["--android-x86_64", "--android-arm64"].includes(mode);
+  const runtime = !["--android-prepare", "--android-x86_64", "--android-arm64", "--android-abi"].includes(mode);
   if (runtime) assert.match(serial || "", /^emulator-\d+$/, "Explicit test emulator required");
   assert.ok(env.ANDROID_HOME && env.NDK_HOME, "ANDROID_HOME and NDK_HOME required");
   assert.ok((await Bun.file(resolve(env.NDK_HOME, "source.properties")).text()).includes(versions.android.ndk));
@@ -195,20 +246,39 @@ async function checkAndroid() {
   const host = process.platform === "win32" ? "windows-x86_64" : process.platform === "darwin" ? "darwin-x86_64" : "linux-x86_64";
   const tools = resolve(env.NDK_HOME, `toolchains/llvm/prebuilt/${host}/bin`);
   const linker = resolve(tools, `clang${suffix}`);
-  const targets = ["--android-native", "--android-runtime", "--android-x86_64"].includes(mode) ? ["x86_64-linux-android"]
-    : mode === "--android-arm64" ? ["aarch64-linux-android"]
-    : ["x86_64-linux-android", "aarch64-linux-android"];
-  for (const target of targets) {
+  const targetEnv = target => {
     const prefix = `CARGO_TARGET_${target.replaceAll("-", "_").toUpperCase()}`;
     const lower = target.replaceAll("-", "_");
-    const extraEnv = {
+    return {
       [`CC_${lower}`]: linker,
       [`AR_${lower}`]: resolve(tools, `llvm-ar${suffix}`),
       [`CFLAGS_${lower}`]: `--target=${target}33`,
       [`${prefix}_LINKER`]: linker,
       [`${prefix}_RUSTFLAGS`]: `-C link-arg=--target=${target}33`,
     };
-    run(cargo(["build", "--workspace", mode === "--android-runtime" ? "--bins" : "--all-targets", "--all-features", "--release", "--target", target, ...locked]), { extraEnv });
+  };
+  if (mode === "--android-prepare") {
+    const extraEnv = targetEnv("x86_64-linux-android");
+    run(cargo(["build", "--workspace", "--lib", "--bins", "--all-features", "--release", "--target", "x86_64-linux-android", ...locked]), { extraEnv });
+    run(cargo(["test", "--workspace", "--all-features", "--no-run", "--target", "x86_64-linux-android", ...locked]), { extraEnv });
+    run(cargo(["test", "-p", "zedone-adapters", "--lib", "--no-run", ...locked]));
+    console.log("Android product --android-prepare: host contracts, x86_64 release/tests and paired host probe built.");
+    return;
+  }
+  if (mode === "--android-abi") {
+    const arm64Env = targetEnv("aarch64-linux-android");
+    run(cargo(["build", "--workspace", "--lib", "--bins", "--all-features", "--release", "--target", "aarch64-linux-android", ...locked]), { extraEnv: arm64Env });
+    await checkUnsafe(["--target", "aarch64-linux-android"], arm64Env);
+    await checkUnsafe(["--target", "x86_64-linux-android"], targetEnv("x86_64-linux-android"));
+    console.log("Android product --android-abi: aarch64 release and both ABI unsafe/comment checks passed.");
+    return;
+  }
+  const targets = ["--android-native", "--android-runtime", "--android-x86_64"].includes(mode) ? ["x86_64-linux-android"]
+    : mode === "--android-arm64" ? ["aarch64-linux-android"]
+    : ["x86_64-linux-android", "aarch64-linux-android"];
+  for (const target of targets) {
+    const extraEnv = targetEnv(target);
+    run(cargo(["build", "--workspace", "--lib", "--bins", "--all-features", "--release", "--target", target, ...locked]), { extraEnv });
     if (mode !== "--android-runtime") await checkUnsafe(["--target", target], extraEnv);
     if (!runtime || target !== "x86_64-linux-android") continue;
     const result = run(cargo(["test", "--workspace", "--all-features", "--no-run", "--message-format=json", "--target", target, ...locked]), { extraEnv, capture: true });

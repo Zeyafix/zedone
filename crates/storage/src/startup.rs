@@ -140,6 +140,8 @@ impl Startup {
             sender: opening.sender,
             registry: self.registry,
             clock_anchor: Default::default(),
+            path: std::sync::Arc::new(self.path.clone()),
+            backup_transfer_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
         })
     }
 }
@@ -150,23 +152,38 @@ pub(crate) fn initialize(
     registry: Registry,
     checkpoint: impl Fn(publication::Point) -> StorageResult<()>,
 ) -> StorageResult<()> {
-    connection.busy_timeout(Duration::from_secs(1))?;
+    connection.busy_timeout(Duration::from_secs(5))?;
     connection.pragma_update(None, "foreign_keys", true)?;
-    {
+    if schema::empty(connection)? {
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if schema::empty(&tx)? {
             schema::create(&tx, registry)?;
         }
-        registry.validate(&tx)?;
         tx.commit()?;
     }
     let needs_migration = registry.known(connection)?.version != registry.current().version;
-    let has_witness = publication::has_commit_witness(connection)?;
-    if needs_migration || has_witness {
+    if needs_migration {
+        {
+            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            registry.validate(&tx)?;
+            tx.commit()?;
+        }
         let options = options.ok_or(StorageError::Unavailable)?;
         publication::migrate_startup(connection, options, registry, checkpoint)?;
+        registry.target(connection)?;
+    } else {
+        registry.admit_current(connection, None)?;
+        if publication::has_commit_witness(connection)? {
+            {
+                let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                registry.validate(&tx)?;
+                tx.commit()?;
+            }
+            let options = options.ok_or(StorageError::Unavailable)?;
+            publication::migrate_startup(connection, options, registry, checkpoint)?;
+            registry.target(connection)?;
+        }
     }
-    registry.target(connection)?;
     schema::configure(connection)
 }
 

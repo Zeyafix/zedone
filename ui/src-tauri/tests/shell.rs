@@ -224,6 +224,13 @@ async fn embedded_host_rejects_foreign_pages_hosts_and_arbitrary_files() {
         ("/", "text/html; charset=utf-8"),
         ("/app.js", "text/javascript; charset=utf-8"),
         ("/index.css", "text/css; charset=utf-8"),
+        ("/legal/LICENSE.txt", "text/plain; charset=utf-8"),
+        ("/legal/CC-BY-NC-SA-4.0.txt", "text/plain; charset=utf-8"),
+        (
+            "/legal/THIRD_PARTY_NOTICES.txt",
+            "text/plain; charset=utf-8",
+        ),
+        ("/legal/ANDROID-SERVICES.txt", "text/plain; charset=utf-8"),
         ("/host/session", "application/json"),
     ] {
         let response = app

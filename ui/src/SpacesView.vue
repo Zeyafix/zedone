@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, markRaw, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { newCardId, newColumnId, newSpaceId, newTagId } from "../../client/commands";
 import { createMutation, deliverMutation, errorMessage, forgetMutation, mutationCredential, pendingCommands, read, tagErrorMessage, type Card, type Column, type Mutation, type Pending, type Space, type Tag, type TrashPreview, type TrashSelection } from "./workspace-api";
@@ -25,13 +25,17 @@ const missingRecovery = ref<InstanceType<typeof MissingRecovery>>();
 async function missingRestored(space: string) { location.hash = `/spaces/${space}`; selected.value = space; await refresh(); }
 async function selectDailyArchive(archive: string) { await nextTick(); await recoveryPanel.value?.selectArchive(archive); }
 
-defineExpose({ selectBackup: async (space: string, archive: string, missing: boolean) => {
-  if (missing) { selected.value = undefined; await refresh(); await nextTick(); await missingRecovery.value?.selectArchive(archive); return; }
-  selected.value = space;
-  await refresh();
-  await selectDailyArchive(archive);
-} });
-const props = defineProps<{ ready: boolean }>();
+let seededSpaces: Space[] | undefined;
+defineExpose({
+  seedSpaces: (list: Space[]) => { seededSpaces = list; },
+  selectBackup: async (space: string, archive: string, missing: boolean) => {
+    if (missing) { selected.value = undefined; await refresh(); await nextTick(); await missingRecovery.value?.selectArchive(archive); return; }
+    selected.value = space;
+    await refresh();
+    await selectDailyArchive(archive);
+  },
+});
+const props = defineProps<{ ready: boolean; checking: boolean }>();
 type Action =
   | { kind: "space.create" }
   | { kind: "column.create"; space: string }
@@ -71,12 +75,12 @@ const labels: Record<Mutation | "card.read" | "forget" | "forget-draft", string>
 };
 const routeSpace = () => /^#\/spaces\/([a-f0-9]{32})$/.exec(location.hash)?.[1];
 const selected = ref(routeSpace());
-const spaces = ref<Space[]>([]);
-const space = ref<Space>();
-const columns = ref<Column[]>([]);
-const cards = ref<Card[]>([]);
-const tags = ref<Tag[]>([]);
-const editorTags = ref<Tag[]>([]);
+const spaces = shallowRef<Space[]>([]);
+const space = shallowRef<Space>();
+const columns = shallowRef<Column[]>([]);
+const cards = shallowRef<Card[]>([]);
+const tags = shallowRef<Tag[]>([]);
+const editorTags = shallowRef<Tag[]>([]);
 const searchOpen = ref(false);
 const searchRevision = ref(0);
 const searchPanel = ref<InstanceType<typeof SearchPanel>>();
@@ -85,8 +89,8 @@ const tagSubject = ref<string>();
 const scopeTags = ref<Tag[]>([]);
 const trashPreview = ref<TrashPreview>();
 const historyPreview = ref<HistoryPreview>();
-const restoreColumns = ref<Column[]>([]);
-const restoreSpace = ref<Space>();
+const restoreColumns = shallowRef<Column[]>([]);
+const restoreSpace = shallowRef<Space>();
 const restoreColumn = ref("");
 const deletionChoice = ref<"keep" | "trash">();
 const purgeConfirmed = ref(false);
@@ -161,6 +165,7 @@ const purged = (item: Card | Column | Space) => item.deletion_groups.includes("p
 const purgeCards = computed(() => cards.value.filter(item => purged(item) && item.columns.every(id => columns.value.some(column => column.column === id && column.state === "active"))));
 const purgeColumns = computed(() => columns.value.filter(purged));
 const visibleCards = computed(() => cards.value.filter(item => !item.deletion_conflict && !purged(item) && showCardTrash.value === !!item.deletion_groups.length));
+const placementConflictCards = computed(() => visibleCards.value.filter(placementConflict));
 const cardGroups = computed(() => {
   const activeColumns = new Set(columns.value.filter(item => item.state !== "trashed").map(item => item.column));
   const byColumn = new Map<string, Card[]>(), unplaced: Card[] = [];
@@ -193,28 +198,55 @@ async function loadPending() {
   } catch { if (current === localGeneration) storageError.value = true; }
 }
 async function refresh() {
+  seededSpaces = undefined;
+  await refreshWith(undefined);
+}
+async function refreshWith(seeded: Space[] | undefined) {
   const current = ++generation;
   searchRevision.value++;
   if (!props.ready) return;
   loading.value = true;
   error.value = "";
   try {
-    const results = await Promise.allSettled([
-      read("space.list", { include_trashed: true }),
-      selected.value ? read("space.read", { space: selected.value }) : Promise.resolve(undefined),
-      selected.value ? read("column.list", { space: selected.value, include_trashed: true }) : Promise.resolve(undefined),
-      selected.value ? read("card.list", { space: selected.value, include_trashed: true }) : Promise.resolve(undefined),
-      selected.value ? read("tag.list", { space: selected.value, include_deleted: false }) : Promise.resolve(undefined),
-    ]);
-    if (current !== generation) return;
-    const failure = results.find(result => result.status === "rejected");
-    if (failure?.status === "rejected") throw failure.reason;
-    const [list, board, children, notes, labels] = results;
-    if (list?.status === "fulfilled") spaces.value = list.value!.spaces;
-    if (board?.status === "fulfilled") space.value = board.value;
-    if (children?.status === "fulfilled") columns.value = children.value?.columns ?? [];
-    if (notes?.status === "fulfilled") cards.value = notes.value?.cards ?? [];
-    if (labels?.status === "fulfilled") tags.value = labels.value?.tags ?? [];
+    const spaceId = selected.value;
+    if (!spaceId) {
+      const listSpaces = seeded ?? (await read("space.list", { include_trashed: true, include_contents: false })).spaces;
+      if (current !== generation) return;
+      spaces.value = listSpaces.map(item => markRaw(item));
+      space.value = undefined;
+      columns.value = [];
+      cards.value = [];
+      tags.value = [];
+    } else {
+      const seededBoard = seeded?.find(item => item.space === spaceId);
+      const board = seededBoard?.contents ? seededBoard : await read("space.read", { space: spaceId, include_column_contents: false });
+      if (current !== generation) return;
+      if (board.contents) {
+        const boardColumns = board.contents.columns.map(column => markRaw({ ...column, contents: null }));
+        const boardCards = board.contents.cards.map(card => markRaw(card));
+        const boardTags = board.contents.tags.map(tag => markRaw(tag));
+        spaces.value = [];
+        space.value = markRaw({ ...board, contents: { columns: boardColumns, cards: [], tags: boardTags } });
+        columns.value = boardColumns;
+        cards.value = boardCards;
+        tags.value = boardTags.filter(tag => tag.state !== "deleted");
+      } else {
+        const results = await Promise.allSettled([
+          read("column.list", { space: spaceId, include_trashed: true }),
+          read("card.list", { space: spaceId, include_trashed: true }),
+          read("tag.list", { space: spaceId, include_deleted: false }),
+        ]);
+        if (current !== generation) return;
+        const failure = results.find(result => result.status === "rejected");
+        if (failure?.status === "rejected") throw failure.reason;
+        const [children, notes, labels] = results;
+        spaces.value = [];
+        space.value = markRaw(board);
+        columns.value = children?.status === "fulfilled" ? children.value.columns.map(column => markRaw({ ...column, contents: null })) : [];
+        cards.value = notes?.status === "fulfilled" ? notes.value.cards.map(card => markRaw(card)) : [];
+        tags.value = labels?.status === "fulfilled" ? labels.value.tags.map(tag => markRaw(tag)) : [];
+      }
+    }
   } catch (cause) {
     if (current !== generation) return;
     spaces.value = []; space.value = undefined; columns.value = []; cards.value = []; tags.value = [];
@@ -239,8 +271,13 @@ async function routeChanged() {
   await nextTick(); viewHeading.value?.focus();
 }
 watch(() => props.ready, ready => {
-  if (ready) { void refresh(); void loadPending(); }
-  else { generation++; loading.value = false; spaces.value = []; space.value = undefined; columns.value = []; cards.value = []; tags.value = []; }
+  if (ready) {
+    const seeded = seededSpaces;
+    seededSpaces = undefined;
+    void refreshWith(seeded);
+    void loadPending();
+  }
+  else { seededSpaces = undefined; generation++; loading.value = false; spaces.value = []; space.value = undefined; columns.value = []; cards.value = []; tags.value = []; }
 }, { immediate: true });
 onMounted(() => {
   window.addEventListener("hashchange", routeChanged, true);
@@ -278,7 +315,7 @@ async function openDraft(item: EditorDraft, event: Event) {
 }
 
 async function open(next: Action, event: Event) {
-  opener = event.currentTarget as HTMLElement;
+  opener = ((event.target instanceof Element ? event.target.closest("button") : null) ?? event.currentTarget) as HTMLElement;
   if (busy.value || moving.value) return;
   busy.value = true;
   recovering.value = undefined;
@@ -297,7 +334,7 @@ async function open(next: Action, event: Event) {
       case "space.rename": case "space.resolve_name": case "space.trash": case "space.restore": case "space.resolve_deletion":
         next = { kind: next.kind, target: await read("space.read", { space: next.target.space }) }; break;
       case "trash.purge": case "trash.resolve_purge": {
-        const target = await read("space.read", { space: next.target.space });
+        const target = await read("space.read", { space: next.target.space, include_column_contents: false });
         trashPreview.value = await read("trash.inspect", { space: target.space, selection: next.selection });
         next = { ...next, target }; break;
       }
@@ -315,8 +352,11 @@ async function open(next: Action, event: Event) {
       editorTags.value = labels.tags;
     }
     if (next.kind === "card.restore") {
-      restoreSpace.value = await read("space.read", { space: next.target.space });
-      restoreColumns.value = (await read("column.list", { space: next.target.space, include_trashed: false })).columns.filter(item => item.state === "active" && item.names.length === 1);
+      restoreSpace.value = await read("space.read", { space: next.target.space, include_column_contents: false });
+      const rawColumns = restoreSpace.value.contents
+        ? restoreSpace.value.contents.columns
+        : (await read("column.list", { space: next.target.space, include_trashed: false })).columns;
+      restoreColumns.value = rawColumns.filter(item => item.state === "active" && item.names.length === 1);
       restoreColumn.value = restoreColumns.value.find(item => next.kind === "card.restore" && next.target.columns.length === 1 && item.column === next.target.columns[0])?.column ?? "";
     }
     if (current !== generation || !props.ready) return;
@@ -478,7 +518,7 @@ function pendingName(item: Pending) {
     </div>
     <SpaceTransfer v-show="ready" ref="transferPanel" :space="selected" :blocked="blocked || dialogOpen" @busy="busy = $event" @changed="refresh" />
     <SpaceBackups v-show="ready && selected" :space="selected" :blocked="blocked || dialogOpen" @busy="busy = $event" @selected="selectDailyArchive" />
-    <MissingRecovery ref="missingRecovery" v-show="ready" :ready="ready" :blocked="blocked || dialogOpen" @busy="busy = $event" @restored="missingRestored" />
+    <MissingRecovery ref="missingRecovery" v-show="ready" :ready="ready" :checking="checking" :blocked="blocked || dialogOpen" @busy="busy = $event" @restored="missingRestored" />
     <SpaceRecovery ref="recoveryPanel" v-show="ready && selected" :space="selected" :blocked="blocked || dialogOpen" @busy="busy = $event" @changed="refresh" />
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="error" role="alert" class="action-error">{{ error }}</p>
@@ -587,7 +627,7 @@ function pendingName(item: Pending) {
             </li>
           </ul>
         </section>
-        <PlacementConflicts v-if="!showTrash" :key="`placements-${space.space}`" ref="placementResolution" :cards="visibleCards.filter(placementConflict)" :all-cards="cards" :columns="columns" :tags="tagNames" :can-resolve="canResolveCardField" :blocked="boardBlocked || dialogOpen || moving || tagNamesLocked || space.state !== 'active'" :refresh="refresh" @open="open" @lock="placementBusy = $event" />
+        <PlacementConflicts v-if="!showTrash" :key="`placements-${space.space}`" ref="placementResolution" :cards="placementConflictCards" :all-cards="cards" :columns="columns" :tags="tagNames" :can-resolve="canResolveCardField" :blocked="boardBlocked || dialogOpen || moving || tagNamesLocked || space.state !== 'active'" :refresh="refresh" @open="open" @lock="placementBusy = $event" />
         <BoardView v-if="!showTrash" :key="space.space" :space="space" :columns="visibleColumns" :cards="visibleCards" :tags="tagNames" :blocked="boardBlocked || dialogOpen || placementBusy || tagNamesLocked" :trash="showTrash" :card-trash="showCardTrash" :refresh="refresh" @open="open" @lock="moving = $event" />
       </template>
     </template>

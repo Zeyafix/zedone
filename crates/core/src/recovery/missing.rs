@@ -108,13 +108,18 @@ pub fn restore(
     {
         return Err(invalid());
     }
-    let execution = replay::execute_as(
+    let fingerprint = (
+        &p.space,
+        p.expected,
+        replay::hex_digest(tx.digest_bytes(p.archive.as_bytes())),
+    );
+    let execution = replay::execute_as_with_fingerprint(
         tx,
         credential,
         clock,
         &[RequiredAccess::ActiveGrant],
         request.id,
-        p,
+        (p, &fingerprint),
         |tx, subject| tx.restore_missing_snapshot(p, subject),
     )?;
     with_authorized(

@@ -224,6 +224,24 @@ pub trait CardStore: ColumnStore {
     fn card_snapshot(&mut self, space: &str, card: &str) -> CommandResult<CardSnapshot>;
     fn card_in_container_group(&mut self, card: &CardSnapshot) -> CommandResult<bool>;
     fn cards(&mut self, space: &str) -> CommandResult<Vec<CardSnapshot>>;
+    fn search_cards_in_space(
+        &mut self,
+        space: &str,
+        needle: &str,
+    ) -> CommandResult<Vec<CardSnapshot>> {
+        Ok(self
+            .cards(space)?
+            .into_iter()
+            .filter(|card| {
+                needle.is_empty()
+                    || card
+                        .titles
+                        .iter()
+                        .chain(&card.descriptions)
+                        .any(|value| crate::text::contains_comparison_key(value, needle))
+            })
+            .collect())
+    }
     fn card_history(&mut self, space: &str, card: &str) -> CommandResult<CardHistory>;
     fn card_histories(&mut self, space: &str, cards: &[String]) -> CommandResult<Vec<CardHistory>>;
     fn edit_card(
@@ -234,6 +252,24 @@ pub trait CardStore: ColumnStore {
     ) -> CommandResult<()>;
     fn set_card_lifecycle(&mut self, space: &str, card: &str, lifecycle: &str)
     -> CommandResult<()>;
+    fn apply_lifecycles(
+        &mut self,
+        space: &str,
+        cards: &[(&str, &str)],
+        columns: &[(&str, &str)],
+        space_lifecycle: Option<&str>,
+    ) -> CommandResult<()> {
+        for (card, lifecycle) in cards {
+            self.set_card_lifecycle(space, card, lifecycle)?;
+        }
+        for (column, lifecycle) in columns {
+            self.set_column_lifecycle(space, column, lifecycle)?;
+        }
+        if let Some(lifecycle) = space_lifecycle {
+            self.set_space_lifecycle(space, lifecycle)?;
+        }
+        Ok(())
+    }
     fn set_card_completed(&mut self, space: &str, card: &str, completed: bool)
     -> CommandResult<()>;
 }
@@ -264,8 +300,8 @@ fn active(state: SpaceState) -> CommandResult<()> {
     }
 }
 pub(crate) fn parents(tx: &mut impl CardStore, space: &str, column: &str) -> CommandResult<()> {
-    active(tx.space_snapshot(space)?.state)?;
-    active(tx.column_snapshot(space, column)?.state)
+    active(tx.space_state(space)?)?;
+    active(tx.column_state(space, column)?)
 }
 fn required(space: &str, permission: SpacePermission) -> [RequiredAccess<'_>; 1] {
     [RequiredAccess::Space {
@@ -312,13 +348,12 @@ pub fn read(
 ) -> CommandResult<Execution<CardSnapshot>> {
     let p = &request.parameters;
     validate(request, &p.space, Some(&p.card))?;
-    replay::execute(
+    replay::execute_read::<ReadCard, _>(
         tx,
         credential,
         clock,
         &required(&p.space, SpacePermission::Read),
         request.id,
-        p,
         |tx| tx.card_snapshot(&p.space, &p.card),
     )
 }
@@ -335,13 +370,12 @@ pub fn history(
     if !(1..=100).contains(&p.limit) || (p.after.is_some() && p.expected.is_none()) {
         return Err(error(ErrorCode::InvalidRequest));
     }
-    replay::execute(
+    replay::execute_read::<ReadCardHistory, _>(
         tx,
         credential,
         clock,
         &required(&p.space, SpacePermission::Read),
         request.id,
-        p,
         |tx| {
             tx.settle_card_history(&p.space, &p.card, card_history::now_ms(clock)?)?;
             let mut history = tx.card_history(&p.space, &p.card)?;
@@ -370,6 +404,20 @@ pub fn history(
         },
     )
 }
+pub(crate) fn sort_cards(cards: &mut [CardSnapshot]) {
+    cards.sort_by(|a, b| {
+        a.columns
+            .cmp(&b.columns)
+            .then(
+                a.positions
+                    .iter()
+                    .map(|r| r.key(&a.card))
+                    .cmp(b.positions.iter().map(|r| r.key(&b.card))),
+            )
+            .then(a.card.cmp(&b.card))
+    });
+}
+
 #[utoipa::path(post, path = "/v1/commands/card.list", operation_id = "card_list", request_body = CommandRequest<ListCards>, responses((status = 200, body = CommandResponse<CardList>)), security(("access_key" = [])))]
 pub fn list(
     tx: &mut impl CardStore,
@@ -379,27 +427,16 @@ pub fn list(
 ) -> CommandResult<Execution<CardList>> {
     let p = &request.parameters;
     validate(request, &p.space, None)?;
-    replay::execute(
+    replay::execute_read::<ListCards, _>(
         tx,
         credential,
         clock,
         &required(&p.space, SpacePermission::Read),
         request.id,
-        p,
         |tx| {
             let mut cards = tx.cards(&p.space)?;
             cards.retain(|c| p.include_trashed || c.state != SpaceState::Trashed);
-            cards.sort_by(|a, b| {
-                a.columns
-                    .cmp(&b.columns)
-                    .then(
-                        a.positions
-                            .iter()
-                            .map(|r| r.key(&a.card))
-                            .cmp(b.positions.iter().map(|r| r.key(&b.card))),
-                    )
-                    .then(a.card.cmp(&b.card))
-            });
+            sort_cards(&mut cards);
             Ok(CardList { cards })
         },
     )
@@ -494,12 +531,7 @@ fn change<C: Command<Output = CardSnapshot>>(
                         return Err(error(ErrorCode::Conflict));
                     }
                     if column != before.columns[0] {
-                        let last = tx
-                            .cards(space)?
-                            .into_iter()
-                            .filter(|c| c.columns.iter().any(|id| id == column))
-                            .flat_map(|c| c.positions.into_iter().map(move |r| r.key(&c.card)))
-                            .max();
+                        let last = tx.column_last_card_rank(space, column)?;
                         let rank = crate::ordering::Rank::between(last.as_deref(), None, card)?;
                         tx.place_card(
                             space,

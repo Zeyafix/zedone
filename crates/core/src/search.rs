@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::{
-    access::{Clock, Credential, RequiredAccess, SpacePermission, with_authorized},
+    access::{Clock, Credential, RequiredAccess, SpacePermission},
     cards::{CardSnapshot, CardStore},
-    columns::ColumnSnapshot,
+    columns::ColumnSummary,
     command::{Command, CommandResult},
     error::{CommandError, ErrorCode},
     ordering::RankPart,
@@ -89,20 +89,11 @@ pub struct SearchResults {
     pub spaces: Vec<SearchSpace>,
 }
 
-fn matches(card: &CardSnapshot, needle: &str) -> bool {
-    needle.is_empty()
-        || card
-            .titles
-            .iter()
-            .chain(&card.descriptions)
-            .any(|value| comparison_key(value).contains(needle))
-}
-
 type BoardKey = (u8, Vec<RankPart>, String, Vec<RankPart>, String);
 fn board_key(
     space: &SpaceSnapshot,
     card: &CardSnapshot,
-    columns: &BTreeMap<String, ColumnSnapshot>,
+    columns: &BTreeMap<String, ColumnSummary>,
 ) -> CommandResult<Option<BoardKey>> {
     if card.state == SpaceState::Trashed {
         return Ok(None);
@@ -167,17 +158,16 @@ pub fn search(
         },
         SearchScope::All(_) => RequiredAccess::ActiveGrant,
     };
-    let execution = replay::execute_as(
+    replay::execute_read_as::<SearchCards, _>(
         tx,
         credential,
         clock,
         &[required],
         request.id,
-        &request.parameters,
         |tx, subject| {
             let mut spaces = match &request.parameters.scope {
-                SearchScope::Space(scope) => vec![tx.space_snapshot(&scope.space)?],
-                SearchScope::All(_) => tx.spaces_for_subject(subject)?,
+                SearchScope::Space(scope) => vec![tx.space_summary(&scope.space)?],
+                SearchScope::All(_) => tx.spaces_for_subject_with_contents(subject, false)?,
             };
             spaces.retain(|s| s.state != SpaceState::Trashed);
             sort_spaces(&mut spaces);
@@ -185,15 +175,13 @@ pub fn search(
             let mut results = Vec::new();
             for space in spaces {
                 let columns = tx
-                    .columns(&space.space)?
+                    .columns_summary(&space.space)?
                     .into_iter()
                     .map(|c| (c.column.clone(), c))
                     .collect();
                 let mut hits = Vec::new();
-                for card in tx.cards(&space.space)? {
-                    if matches(&card, &needle)
-                        && let Some(key) = board_key(&space, &card, &columns)?
-                    {
+                for card in tx.search_cards_in_space(&space.space, &needle)? {
+                    if let Some(key) = board_key(&space, &card, &columns)? {
                         hits.push((
                             key.clone(),
                             SearchHit {
@@ -213,20 +201,5 @@ pub fn search(
             }
             Ok(SearchResults { spaces: results })
         },
-    )?;
-    if execution.replayed {
-        let required: Vec<_> = execution
-            .result
-            .spaces
-            .iter()
-            .map(|s| RequiredAccess::Space {
-                id: &s.space.space,
-                permission: SpacePermission::Read,
-            })
-            .collect();
-        if !required.is_empty() {
-            with_authorized(tx, credential, &required, clock, |_, _| Ok(()))?;
-        }
-    }
-    Ok(execution)
+    )
 }

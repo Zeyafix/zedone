@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { withNativeInputDiagnostics } from "./check-ui-input-diagnostics.mjs";
+import { readPending } from "./ui-pending.mjs";
 
-export async function nativeControls(page) {
+export async function nativeControls(page, report = console.error) {
   page.setDefaultTimeout(10000);
   const cdp = await page.context().newCDPSession(page);
   async function visible(selector, text) {
@@ -50,13 +52,29 @@ export async function nativeControls(page) {
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   }
   async function fill(selector, value) {
-    await tap(selector);
-    await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17, modifiers: 2 });
-    await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
-    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
-    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17 });
-    await cdp.send("Input.insertText", { text: value });
-    await page.waitForFunction(({ selector, value }) => document.querySelector(selector)?.value === value, { selector, value });
+    return withNativeInputDiagnostics(page, selector, value.length, async mark => {
+      await tap(selector);
+      const deadline = Date.now() + 10000;
+      const remaining = () => ({ timeout: Math.max(1, deadline - Date.now()) });
+      await page.waitForFunction(selector => {
+        const element = document.querySelector(selector);
+        return element && document.activeElement === element && !element.disabled && !element.readOnly;
+      }, selector, remaining());
+      await mark("focused");
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17, modifiers: 2 });
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17 });
+      await page.waitForFunction(selector => {
+        const element = document.querySelector(selector);
+        return element && document.activeElement === element && !element.disabled && !element.readOnly
+          && element.selectionStart === 0 && element.selectionEnd === element.value.length;
+      }, selector, remaining());
+      await mark("selected");
+      await cdp.send("Input.insertText", { text: value });
+      await mark("inserted");
+      await page.waitForFunction(({ selector, value }) => document.querySelector(selector)?.value === value, { selector, value }, remaining());
+    }, report);
   }
   return { visible, tap, fill };
 }
@@ -132,6 +150,7 @@ export async function checkWorkspaceTouch(page, back, dismissKeyboard = async ()
   await page.reload();
   await visible(".column-panel h3", "Разобрать");
   assert.equal(await page.evaluate(() => localStorage.length), 0);
+  assert.deepEqual(await readPending(page, "shell"), [], "Confirmed space and column commands leave no IndexedDB intentions");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await checkCardsTouch(page, dismissKeyboard);
   await tap(".board-heading .primary-button", "Создать колонку");
@@ -169,6 +188,7 @@ async function checkCardsTouch(page, dismissKeyboard) {
   await tap('.board-heading button[aria-pressed="true"]', "Активные карточки");
   await page.reload(); await visible(".card-title", "Разобрать мысли");
   assert.equal(await page.evaluate(() => localStorage.length), 0);
+  assert.deepEqual(await readPending(page, "shell"), [], "Confirmed card commands leave no IndexedDB intentions");
   assert.equal(await page.evaluate(() => document.querySelector('.column-actions button:last-child').disabled), false);
   await tap(".create-card", "Создать карточку");
   await fill(`${dialog} input[name="name"]`, "   ");
@@ -182,6 +202,7 @@ async function checkCardsTouch(page, dismissKeyboard) {
   await tap(`${dialog} button[type="submit"]`, "Убрать из списка");
   await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
   assert.equal(await page.evaluate(() => localStorage.length), 0);
+  assert.deepEqual(await readPending(page, "shell"), [], "Forgetting a rejected command removes its IndexedDB intention");
   await tap(".view-toolbar .view-actions button:nth-child(2)", "Обновить список");
   await visible(".card-title", "Разобрать мысли");
   console.log("Android card IPC: creation/read/literal description/trash/restore/reload, nonempty column preview available and rejected-title draft passed.");
@@ -195,7 +216,8 @@ async function checkEditorTouch(page, dismissKeyboard) {
     let response;
     if (window.__TAURI_INTERNALS__) {
       const session = await window.__TAURI_INTERNALS__.invoke("shell_session");
-      response = JSON.parse(await window.__TAURI_INTERNALS__.invoke("zedone_command", { invocation: { operation, request }, credential: session.credential.key }));
+      const raw = await window.__TAURI_INTERNALS__.invoke("zedone_command", { invocation: { operation, request }, credential: session.credential.key });
+      response = typeof raw === "string" ? JSON.parse(raw) : raw;
     } else {
       const session = await (await fetch("/host/session")).json();
       response = await (await fetch(`/v1/commands/${operation}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.credential.key}` }, body: request })).json();
@@ -242,5 +264,6 @@ async function checkEditorTouch(page, dismissKeyboard) {
   await fill('input[name="card-title"]', "Восстановленный ввод"); await saved(); await close();
   assert.equal((await current()).titles[0], "Восстановленный ввод");
   assert.equal(await page.evaluate(() => localStorage.length), 0);
+  assert.deepEqual(await readPending(page, "shell"), [], "Saved editor commands leave no IndexedDB intentions");
   console.log("Android editor: paired autosave/history, completion/reverse, invalid-title guard and durable draft recovery passed through UI and shared commands.");
 }

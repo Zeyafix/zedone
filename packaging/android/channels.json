@@ -1,0 +1,4 @@
+{
+  "stable": { "application_id": "app.zedone.stable", "name": "ZeDone" },
+  "nightly": { "application_id": "app.zedone.nightly", "name": "ZeDone Nightly" }
+}

@@ -25,7 +25,7 @@ const label = (index: number) => {
 const available = (column: string) => props.columns.some(item => item.column === column && item.state === "active");
 async function open(card: Card, event: Event) {
   if (props.blocked || locked.value || !props.canResolve(card)) return;
-  working.value = true; failure.value = ""; message.value = ""; opener = event.currentTarget as HTMLElement;
+  working.value = true; failure.value = ""; message.value = ""; opener = ((event.target instanceof Element ? event.target.closest("button") : null) ?? event.currentTarget) as HTMLElement;
   try {
     const credential = await mutationCredential();
     const result = await inspect(card);

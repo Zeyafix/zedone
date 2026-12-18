@@ -686,7 +686,18 @@ async fn purge_all_and_space_remove_only_confirmed_scope_and_space_is_not_resurr
         cleanup_run!(s, a, purge_trash, purge(4, &p)).unwrap();
         if whole_space {
             rejected(
-                space_run!(s, a, read, req(5, spaces::ReadSpace { space: sid(1) })),
+                space_run!(
+                    s,
+                    a,
+                    read,
+                    req(
+                        5,
+                        spaces::ReadSpace {
+                            space: sid(1),
+                            include_column_contents: None,
+                        }
+                    )
+                ),
                 ErrorCode::NotFound,
             );
             let list = space_run!(
@@ -696,7 +707,8 @@ async fn purge_all_and_space_remove_only_confirmed_scope_and_space_is_not_resurr
                 req(
                     6,
                     spaces::ListSpaces {
-                        include_trashed: true
+                        include_trashed: true,
+                        include_contents: None,
                     }
                 )
             )

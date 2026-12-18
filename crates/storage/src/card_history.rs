@@ -68,9 +68,9 @@ impl WriteContext<'_> {
         description: &str,
         replace_text: bool,
     ) -> StorageResult<()> {
-        let graph = self.read().document(space)?;
+        let (graph, index) = self.read().space(space)?;
         let object = cards::object(graph, card)?;
-        let sequence = cards::next_sequence(graph, card)?;
+        let sequence = cards::next_sequence(index, card)?;
         let history = cards::map(graph, &object, "history")?;
         self.edit(space, |doc| {
             if replace_text {
@@ -139,7 +139,7 @@ impl WriteContext<'_> {
             let id = session
                 .pending
                 .unwrap_or_else(|| format!("{subject}:{command}"));
-            let object = cards::object(self.read().document(&p.space)?, &p.card)?;
+            let object = cards::object(self.read().space(&p.space)?.0, &p.card)?;
             self.edit(&p.space, |doc| {
                 doc.put(&object, "title", p.title.as_str())?;
                 doc.put(&object, "description", p.description.as_str())?;

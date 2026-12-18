@@ -89,7 +89,7 @@ pub fn inspect(
 ) -> CommandResult<Execution<CardPlacements>> {
     let p = &request.parameters;
     validate(request, &p.space, &p.card)?;
-    replay::execute(
+    replay::execute_read::<InspectCardPlacements, _>(
         tx,
         credential,
         clock,
@@ -98,7 +98,6 @@ pub fn inspect(
             permission: SpacePermission::Read,
         }],
         request.id,
-        p,
         |tx| {
             let card = tx.card_snapshot(&p.space, &p.card)?;
             let cards = tx.cards(&p.space)?;
@@ -159,8 +158,8 @@ pub fn resolve(
                 return Err(error(ErrorCode::InvalidRequest));
             }
             for state in [
-                tx.space_snapshot(&p.space)?.state,
-                tx.column_snapshot(&p.space, &p.placement.column)?.state,
+                tx.space_state(&p.space)?,
+                tx.column_state(&p.space, &p.placement.column)?,
             ] {
                 match state {
                     SpaceState::Active => {}

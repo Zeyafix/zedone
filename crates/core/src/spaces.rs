@@ -1,5 +1,5 @@
 use crate::{
-    access::{Clock, Credential, RequiredAccess, SpacePermission, with_authorized},
+    access::{Clock, Credential, RequiredAccess, SpacePermission},
     command::{Command, CommandResult},
     error::{CommandError, ErrorCode},
     replay::{self, Execution, ReplayTransaction, StateVersion},
@@ -58,6 +58,8 @@ impl Command for CreateSpace {
 #[serde(deny_unknown_fields)]
 pub struct ReadSpace {
     pub space: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_column_contents: Option<bool>,
 }
 impl Command for ReadSpace {
     const NAME: &'static str = "space.read";
@@ -68,6 +70,8 @@ impl Command for ReadSpace {
 #[serde(deny_unknown_fields)]
 pub struct ListSpaces {
     pub include_trashed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_contents: Option<bool>,
 }
 impl Command for ListSpaces {
     const NAME: &'static str = "space.list";
@@ -139,9 +143,56 @@ pub trait SpaceStore: ReplayTransaction {
         subject: &str,
     ) -> CommandResult<SpaceSnapshot>;
     fn space_snapshot(&mut self, space: &str) -> CommandResult<SpaceSnapshot>;
+    fn space_snapshot_with_column_contents(
+        &mut self,
+        space: &str,
+        include_column_contents: bool,
+    ) -> CommandResult<SpaceSnapshot> {
+        let mut snapshot = self.space_snapshot(space)?;
+        if !include_column_contents && let Some(contents) = snapshot.contents.as_mut() {
+            for column in &mut contents.columns {
+                column.contents = None;
+            }
+        }
+        Ok(snapshot)
+    }
+    fn space_summary(&mut self, space: &str) -> CommandResult<SpaceSnapshot> {
+        let mut snapshot = self.space_snapshot(space)?;
+        snapshot.contents = None;
+        Ok(snapshot)
+    }
+    fn space_state(&mut self, space: &str) -> CommandResult<SpaceState> {
+        Ok(self.space_snapshot(space)?.state)
+    }
     fn spaces_for_subject(&mut self, subject: &str) -> CommandResult<Vec<SpaceSnapshot>>;
+    fn spaces_for_subject_with_contents(
+        &mut self,
+        subject: &str,
+        include_contents: bool,
+    ) -> CommandResult<Vec<SpaceSnapshot>> {
+        let mut spaces = self.spaces_for_subject(subject)?;
+        if !include_contents {
+            for space in &mut spaces {
+                space.contents = None;
+            }
+        }
+        Ok(spaces)
+    }
     fn rename_space(&mut self, space: &str, name: &str) -> CommandResult<()>;
     fn set_space_lifecycle(&mut self, space: &str, lifecycle: &str) -> CommandResult<()>;
+}
+
+pub(crate) fn sort_space_contents(space: &mut SpaceSnapshot) {
+    if let Some(contents) = space.contents.as_mut() {
+        crate::columns::sort_columns(&mut contents.columns);
+        for column in &mut contents.columns {
+            if let Some(cards) = column.contents.as_mut() {
+                crate::cards::sort_cards(cards);
+            }
+        }
+        crate::cards::sort_cards(&mut contents.cards);
+        crate::tags::sort_tags(&mut contents.tags);
+    }
 }
 
 pub(crate) fn sort_spaces(spaces: &mut [SpaceSnapshot]) {
@@ -199,7 +250,7 @@ pub fn read(
     request: &CommandRequest<ReadSpace>,
 ) -> CommandResult<Execution<SpaceSnapshot>> {
     validate(request, Some(&request.parameters.space))?;
-    replay::execute(
+    replay::execute_read::<ReadSpace, _>(
         tx,
         credential,
         clock,
@@ -208,8 +259,16 @@ pub fn read(
             permission: SpacePermission::Read,
         }],
         request.id,
-        &request.parameters,
-        |tx| tx.space_snapshot(&request.parameters.space),
+        |tx| {
+            let include_column_contents =
+                request.parameters.include_column_contents.unwrap_or(true);
+            let mut snapshot = tx.space_snapshot_with_column_contents(
+                &request.parameters.space,
+                include_column_contents,
+            )?;
+            sort_space_contents(&mut snapshot);
+            Ok(snapshot)
+        },
     )
 }
 
@@ -221,37 +280,25 @@ pub fn list(
     request: &CommandRequest<ListSpaces>,
 ) -> CommandResult<Execution<SpaceList>> {
     validate(request, None)?;
-    let execution = replay::execute_as(
+    replay::execute_read_as::<ListSpaces, _>(
         tx,
         credential,
         clock,
         &[RequiredAccess::ActiveGrant],
         request.id,
-        &request.parameters,
         |tx, subject| {
-            let mut spaces = tx.spaces_for_subject(subject)?;
+            let include_contents = request.parameters.include_contents.unwrap_or(true);
+            let mut spaces = tx.spaces_for_subject_with_contents(subject, include_contents)?;
             spaces.retain(|space| {
                 request.parameters.include_trashed || space.state != SpaceState::Trashed
             });
+            for space in &mut spaces {
+                sort_space_contents(space);
+            }
             sort_spaces(&mut spaces);
             Ok(SpaceList { spaces })
         },
-    )?;
-    if execution.replayed {
-        let required: Vec<_> = execution
-            .result
-            .spaces
-            .iter()
-            .map(|space| RequiredAccess::Space {
-                id: &space.space,
-                permission: SpacePermission::Read,
-            })
-            .collect();
-        if !required.is_empty() {
-            with_authorized(tx, credential, &required, clock, |_, _| Ok(()))?;
-        }
-    }
-    Ok(execution)
+    )
 }
 
 enum Change<'a> {
@@ -303,34 +350,38 @@ fn change<C: Command<Output = SpaceSnapshot>>(
                     let contents = lifecycle_scope(&before)?;
                     let id: String = request.id.iter().map(|b| format!("{b:02x}")).collect();
                     let group = format!("trash:{subject}:{id}");
-                    for card in &contents.cards {
-                        if card.state == SpaceState::Active {
-                            tx.set_card_lifecycle(space, &card.card, &group)?;
-                        }
-                    }
-                    for column in &contents.columns {
-                        if column.state == SpaceState::Active {
-                            tx.set_column_lifecycle(space, &column.column, &group)?;
-                        }
-                    }
-                    tx.set_space_lifecycle(space, &group)?;
+                    let card_updates: Vec<(&str, &str)> = contents
+                        .cards
+                        .iter()
+                        .filter(|card| card.state == SpaceState::Active)
+                        .map(|card| (card.card.as_str(), group.as_str()))
+                        .collect();
+                    let column_updates: Vec<(&str, &str)> = contents
+                        .columns
+                        .iter()
+                        .filter(|column| column.state == SpaceState::Active)
+                        .map(|column| (column.column.as_str(), group.as_str()))
+                        .collect();
+                    tx.apply_lifecycles(space, &card_updates, &column_updates, Some(&group))?;
                 }
                 Change::Restore if before.state == SpaceState::Trashed => {
                     let contents = lifecycle_scope(&before)?;
                     let [group] = before.deletion_groups.as_slice() else {
                         return Err(error(ErrorCode::Conflict));
                     };
-                    for column in &contents.columns {
-                        if column.deletion_groups == [group.as_str()] {
-                            tx.set_column_lifecycle(space, &column.column, "active")?;
-                        }
-                    }
-                    for card in &contents.cards {
-                        if card.deletion_groups == [group.as_str()] {
-                            tx.set_card_lifecycle(space, &card.card, "active")?;
-                        }
-                    }
-                    tx.set_space_lifecycle(space, "active")?
+                    let column_updates: Vec<(&str, &str)> = contents
+                        .columns
+                        .iter()
+                        .filter(|column| column.deletion_groups == [group.as_str()])
+                        .map(|column| (column.column.as_str(), "active"))
+                        .collect();
+                    let card_updates: Vec<(&str, &str)> = contents
+                        .cards
+                        .iter()
+                        .filter(|card| card.deletion_groups == [group.as_str()])
+                        .map(|card| (card.card.as_str(), "active"))
+                        .collect();
+                    tx.apply_lifecycles(space, &card_updates, &column_updates, Some("active"))?;
                 }
                 Change::ResolveDeletion(keep) => {
                     if before.state != SpaceState::Conflicted {
@@ -341,15 +392,17 @@ fn change<C: Command<Output = SpaceSnapshot>>(
                         .contents
                         .as_ref()
                         .ok_or_else(|| error(ErrorCode::InvalidRequest))?;
+                    let mut column_updates = Vec::new();
                     for column in &contents.columns {
                         if let Some(lifecycle) = crate::columns::member_choice(
                             &before.deletion_groups,
                             &column.deletion_groups,
                             group,
                         )? {
-                            tx.set_column_lifecycle(space, &column.column, lifecycle)?;
+                            column_updates.push((column.column.as_str(), lifecycle));
                         }
                     }
+                    let mut card_updates = Vec::new();
                     for card in &contents.cards {
                         let under_independent_deletion = contents
                             .columns
@@ -371,10 +424,10 @@ fn change<C: Command<Output = SpaceSnapshot>>(
                             &card.deletion_groups,
                             target,
                         )? {
-                            tx.set_card_lifecycle(space, &card.card, lifecycle)?;
+                            card_updates.push((card.card.as_str(), lifecycle));
                         }
                     }
-                    tx.set_space_lifecycle(space, group)?;
+                    tx.apply_lifecycles(space, &card_updates, &column_updates, Some(group))?;
                 }
                 _ => return Err(error(ErrorCode::InvalidRequest)),
             }

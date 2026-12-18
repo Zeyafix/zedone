@@ -19,7 +19,7 @@ impl CleanupStore for WriteContext<'_> {
                     (&preview.space, &card.card),
                 )?;
             }
-            let graph = self.read().document(&preview.space)?;
+            let graph = self.read().space(&preview.space)?.0;
             let cards = preview
                 .cards
                 .iter()
@@ -59,7 +59,7 @@ impl CleanupStore for WriteContext<'_> {
     }
     fn clear_versions(&mut self, space: &str, entries: &[HistoryEntry]) -> CommandResult<()> {
         let result = (|| {
-            let graph = self.read().document(space)?;
+            let graph = self.read().space(space)?.0;
             let targets = entries
                 .iter()
                 .filter(|entry| !entry.retained)

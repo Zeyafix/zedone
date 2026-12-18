@@ -21,7 +21,7 @@ test("documentation completes gates; source and CI changes select complete matri
     }
   }
   for (const kind of ["host", "android"]) {
-    for (const path of ["crates/core/src/lib.rs", "ui/src/App.vue", "client/types.ts", "api/openapi.json", "Cargo.lock", "bun.lock", "prototypes/Cargo.toml", "scripts/new-script.mjs", "docs/user/search.md", ".agents/fixture.sql", "unknown/new.file", ".agents/README.md\nui/payload.rs"]) {
+    for (const path of ["crates/core/src/lib.rs", "ui/src/App.vue", "client/types.ts", "api/openapi.json", "impact/quality.yaml", "Cargo.lock", "bun.lock", "prototypes/Cargo.toml", "scripts/new-script.mjs", "docs/user/search.md", ".agents/fixture.sql", "unknown/new.file", ".agents/README.md\nui/payload.rs"]) {
       expect(requiresChecks(kind, ["README.md", path])).toBe(true);
     }
   }
@@ -191,13 +191,14 @@ test("main CI executes the current intention and large archive suites after buil
       },
     });
     const runs = script => calls.findIndex(args => args[1] === script);
-    for (const script of ["scripts/check-indexeddb-intentions.mjs", "scripts/check-ui-large-import.mjs"]) {
+    for (const script of ["scripts/check-indexeddb-intentions.mjs", "scripts/check-ui-large-import.mjs", "scripts/impact.mjs"]) {
       expect(runs(script) >= 0).toBe(mode === "--main");
     }
     if (mode === "--main") {
       const fixture = calls.findIndex(args => args[0] === "cargo" && args.includes("build") && args.includes("shell-fixture"));
       expect(fixture).toBeGreaterThanOrEqual(0);
       expect(fixture).toBeLessThan(runs("scripts/check-ui-large-import.mjs"));
+      expect(fixture).toBeLessThan(runs("scripts/impact.mjs"));
     }
   }
   const android = await Bun.file(join(root, "scripts/check-ui-android-ci.mjs")).text();

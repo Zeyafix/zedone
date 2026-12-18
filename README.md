@@ -19,6 +19,7 @@
 bun install --frozen-lockfile
 bun run check:comments
 bun run test:comments
+bun scripts/impact.mjs --check
 bun scripts/check-product.mjs --host-tests
 bun run ui:build
 bun run ui:check --main

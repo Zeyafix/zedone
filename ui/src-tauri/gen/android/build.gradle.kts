@@ -18,7 +18,7 @@ allprojects {
     }
 }
 
-apply(from = file("../../../../prototypes/src-tauri/gen/android/tauri-lifecycle.gradle.kts"))
+apply(from = file("tauri-lifecycle.gradle.kts"))
 
 
 

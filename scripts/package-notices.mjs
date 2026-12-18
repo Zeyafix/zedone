@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-export const noticeInputs = ["bun.lock", "Cargo.lock", "Cargo.toml", "crates/core/Cargo.toml", "crates/storage/Cargo.toml", "crates/adapters/Cargo.toml", "ui/src-tauri/Cargo.lock", "package.json", "ui/src-tauri/Cargo.toml", "ui/src-tauri/gen/android/app/build.gradle.kts", "ui/src-tauri/gen/android/build.gradle.kts", "prototypes/patches/vue-draggable-plus@0.6.1.patch"];
+export const noticeInputs = ["bun.lock", "Cargo.lock", "Cargo.toml", "crates/core/Cargo.toml", "crates/storage/Cargo.toml", "crates/adapters/Cargo.toml", "ui/src-tauri/Cargo.lock", "package.json", "ui/src-tauri/Cargo.toml", "ui/src-tauri/gen/android/app/build.gradle.kts", "ui/src-tauri/gen/android/build.gradle.kts", "patches/vue-draggable-plus@0.6.1.patch"];
 export const digest = value => createHash("sha256").update(value).digest("hex");
 export const inputDigest = value => digest(value.toString().replace(/\r\n/g, "\n"));
 

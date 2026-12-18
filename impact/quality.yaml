@@ -710,7 +710,7 @@ ui:
     - commands.ts
     - indexeddb-intentions.ts
 policies:
-  comment_policy_files: 593
+  comment_policy_files: 460
   comment_violations: 0
   third_party_components:
     total: 521
@@ -753,6 +753,7 @@ test_suites:
     - check-ui-installation-cleanup.mjs
     - check-ui-large-import.mjs
     - check-ui-licenses.mjs
+    - check-ui-main-slices.mjs
     - check-ui-maintenance.mjs
     - check-ui-markdown.mjs
     - check-ui-moves.mjs

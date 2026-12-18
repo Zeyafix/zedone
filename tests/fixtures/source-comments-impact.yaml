@@ -8,9 +8,9 @@ policy:
   type_generation: emits comment-free TypeScript
   rationale_location: architecture, tests, and GitHub Issues/PRs
   build_entry_points:
-    - product and prototype Cargo builds
-    - product and prototype Vite configs
-    - product and prototype Android Gradle settings
+    - product Cargo builds
+    - product Vite config
+    - product Android Gradle settings
   exclusions:
     - Markdown files outside compiled sources
     - JSON YAML TOML and properties configuration

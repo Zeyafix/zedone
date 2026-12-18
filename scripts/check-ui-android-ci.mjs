@@ -13,7 +13,7 @@ import { checkHistory } from "./check-ui-history.mjs";
 import { checkHistoryCleanup } from "./check-ui-history-cleanup.mjs";
 import { checkAccessibility } from "./check-ui-accessibility.mjs";
 import { shellDiagnosticState } from "./check-ui-diagnostics.mjs";
-import { waitForWebViewTarget } from "../prototypes/scripts/android-webview-target.mjs";
+import { waitForWebViewTarget } from "./android-webview-target.mjs";
 import { runIndexedDbChecks } from "./indexeddb-browser-suite.mjs";
 
 assert.equal(process.env.CI, "true", "Local checks must use Device/agent-device");

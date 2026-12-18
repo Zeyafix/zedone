@@ -1,18 +1,18 @@
 {
   "schema": 1,
   "inputs": {
-    "bun.lock": "a1f6952d11cbf4df13a4a457b164c787ce89bc8cf4a1e84b2493ed9775551d37",
+    "bun.lock": "8058bce1fb89259789903e54ae111d745f91184a234427b57779ced37861947f",
     "Cargo.lock": "5edad8a4f3f25f17d989236d649b9b2b7b8ea8aa421e0407168a38ad621cb809",
-    "Cargo.toml": "0a49eaa36cff08ac72e871a7cb5123bacd6c60ba2cac4656129a721abfd1c064",
+    "Cargo.toml": "ff67704c93ba125f54dfdde2f80cdf5594b05b571e9c80626be169f4d1b4bcea",
     "crates/core/Cargo.toml": "49907dc78a514a4bcc6e47e7ec9685a91e2e5f12d89c6575edac6a56a9e70674",
     "crates/storage/Cargo.toml": "27ccca7dec540661b07d78ca7e0002ba0e79e41a9d722b9e26e348cc632d61bd",
     "crates/adapters/Cargo.toml": "f57fafe969491cf21dff9737f022c1c040e32ac780b5c244ac6e94d5b4c49a8b",
     "ui/src-tauri/Cargo.lock": "0451ac5b2d8e770fe1324b99d439e3b40dc7cf3bbe177c71d27bce1c32b91f84",
-    "package.json": "005205a7e5bd2b8a40671ccd6ca5b251008a424264ddcf169cf579592ead484d",
+    "package.json": "2ce027a7e30f44cb208a1b012bc52d6e7d646c170247b0e7b534e8009f73a5b6",
     "ui/src-tauri/Cargo.toml": "1c89477be5cfc8bb363715a68d97e19ad01da03f331a6e70929ea1a3527cd56f",
     "ui/src-tauri/gen/android/app/build.gradle.kts": "505a63795c8fb0ce5d18c2a8652a90736a4b93fe152fa262113fa8714ea62ecd",
-    "ui/src-tauri/gen/android/build.gradle.kts": "dccfffa5c1a83c4e644b4d0b1848d7ff1277d30b2a641951bba02315ee5b8199",
-    "prototypes/patches/vue-draggable-plus@0.6.1.patch": "eb0cfce832b36afba919e2374523faf026038f29748e642a4506b7cb8eabda44"
+    "ui/src-tauri/gen/android/build.gradle.kts": "0800d765e1f130ce20ac3a77de289d2e35db13559b1593d250c62d1f6462a52a",
+    "patches/vue-draggable-plus@0.6.1.patch": "eb0cfce832b36afba919e2374523faf026038f29748e642a4506b7cb8eabda44"
   },
   "components": [
     {

@@ -133,9 +133,9 @@ async function checkUnsafe(targetArgs = [], extraEnv = {}) {
 
 if (!mode || mode === "--host-tests") {
   run([process.execPath, "test", resolve(root, "tests/source-comments.test.mjs")]);
-  run([process.execPath, resolve(root, "prototypes/scripts/check-host-ci-suites.mjs")]);
-  run([process.execPath, resolve(root, "prototypes/scripts/check-android-ci-suites.mjs")]);
-  run([process.execPath, resolve(root, "prototypes/scripts/check-android-webview-target.mjs")]);
+  run([process.execPath, resolve(root, "scripts/check-host-ci-suites.mjs")]);
+  run([process.execPath, resolve(root, "scripts/check-android-ci-suites.mjs")]);
+  run([process.execPath, resolve(root, "scripts/check-android-webview-target.mjs")]);
   await checkWithClients(async () => {
     for (const args of [
       ["fmt", "--all", "--", "--check"],

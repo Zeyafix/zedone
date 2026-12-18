@@ -11,7 +11,7 @@ const defaultRoot = resolve(import.meta.dir, "..");
 const versions = JSON.parse(readFileSync(resolve(defaultRoot, "scripts/environment-versions.json"), "utf8"));
 
 function normalizeText(text) {
-  return text.replace(/\r\n/g, "\n");
+  return text.replace(/\r+\n/g, "\n");
 }
 
 function lfBytes(path) {

@@ -127,7 +127,7 @@ test("bundle size, CSS design token, SQL counter, and UI state drift produce exa
   const temp = mkdtempSync(join(tmpdir(), "zedone-impact-ui-"));
   try {
     mkdirSync(join(temp, "ui/dist/legal"), { recursive: true });
-    writeFileSync(join(temp, "ui/dist/index.html"), "<!doctype html>\r\n<html></html>\r\n");
+    writeFileSync(join(temp, "ui/dist/index.html"), "<!doctype html>\r\r\n<html></html>\r\n");
     writeFileSync(join(temp, "ui/dist/index.css"), "body{color:red}");
     writeFileSync(join(temp, "ui/dist/app.js"), "console.log(1);");
     writeFileSync(join(temp, "ui/dist/legal/LICENSE.txt"), "MIT\r\n");

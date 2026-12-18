@@ -1,4 +1,4 @@
-name: Android environment and prototype
+name: Android environment
 
 on:
   push:
@@ -108,7 +108,7 @@ jobs:
       - name: Check Tauri CLI cache fallback and cleanup
         if: matrix.suite == 'product-native'
         run: |
-          bun prototypes/scripts/check-android-ci-suites.mjs
+          bun scripts/check-android-ci-suites.mjs
           shellcheck scripts/check-android-preparation.sh scripts/prepare-android-shell-ci.sh scripts/check-android-shell-preparation.sh
           bash scripts/check-android-shell-preparation.sh
           timeout 90 bash scripts/check-android-preparation.sh
@@ -280,13 +280,13 @@ jobs:
         run: |
           shellcheck scripts/check-android-environment.sh
           if [[ "$SUITE" == product-native ]]; then
-            bash scripts/check-android-environment.sh --prepare bun scripts/check-product.mjs --android-prepare -- bun prototypes/scripts/check-android-ci.mjs "$SUITE"
+            bash scripts/check-android-environment.sh --prepare bun scripts/check-product.mjs --android-prepare -- bun scripts/check-android-ci.mjs "$SUITE"
           else
-            ZEDONE_ANDROID_PROBE_TARGETS=x86_64-linux-android bash scripts/check-android-environment.sh --prepare bash scripts/prepare-android-shell-ci.sh "$SUITE" -- bun prototypes/scripts/check-android-ci.mjs "$SUITE"
+            ZEDONE_ANDROID_PROBE_TARGETS=x86_64-linux-android bash scripts/check-android-environment.sh --prepare bash scripts/prepare-android-shell-ci.sh "$SUITE" -- bun scripts/check-android-ci.mjs "$SUITE"
           fi
       - name: Check product ABI build without emulator
         if: matrix.suite == 'product-arm64'
-        run: bun prototypes/scripts/check-android-ci.mjs '${{ matrix.suite }}'
+        run: bun scripts/check-android-ci.mjs '${{ matrix.suite }}'
       - name: Check rejection and cleanup on compiler failure
         if: matrix.suite == 'product-native'
         run: |

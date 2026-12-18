@@ -83,7 +83,7 @@ test("API surface drift fails quality impact check and recovers reversibly after
       "ui/src-tauri/Cargo.lock",
       "ui/src-tauri/gen/android/app/build.gradle.kts",
       "ui/src-tauri/gen/android/build.gradle.kts",
-      "prototypes/patches/vue-draggable-plus@0.6.1.patch",
+      "patches/vue-draggable-plus@0.6.1.patch",
       "packaging/legal/components.json",
       "packaging/legal/THIRD_PARTY_NOTICES.txt",
     ]) {

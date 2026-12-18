@@ -21,7 +21,7 @@ test("documentation completes gates; source and CI changes select complete matri
     }
   }
   for (const kind of ["host", "android"]) {
-    for (const path of ["crates/core/src/lib.rs", "ui/src/App.vue", "client/types.ts", "api/openapi.json", "impact/quality.yaml", "Cargo.lock", "bun.lock", "prototypes/Cargo.toml", "scripts/new-script.mjs", "docs/user/search.md", ".agents/fixture.sql", "unknown/new.file", ".agents/README.md\nui/payload.rs"]) {
+    for (const path of ["crates/core/src/lib.rs", "ui/src/App.vue", "client/types.ts", "api/openapi.json", "impact/quality.yaml", "Cargo.lock", "bun.lock", "scripts/new-script.mjs", "docs/user/search.md", ".agents/fixture.sql", "unknown/new.file", ".agents/README.md\nui/payload.rs"]) {
       expect(requiresChecks(kind, ["README.md", path])).toBe(true);
     }
   }

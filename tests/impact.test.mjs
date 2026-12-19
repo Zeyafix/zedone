@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
   collectBundleMetrics,
+  collectNativeUi,
   collectQuality,
   compareBenchmarks,
   extractDesignTokens,
@@ -104,7 +105,9 @@ test("committed live YAML snapshots parse and enforce core project invariants", 
     "board_scale_125",
     "card_editor",
     "card_editor_preview",
+    "connections",
     "search",
+    "settings",
     "tags",
     "trash",
   ]) {
@@ -113,6 +116,8 @@ test("committed live YAML snapshots parse and enforce core project invariants", 
   }
   expect(nativeUi.screens.card_editor_preview.desktop.buttons).toContain("Открыть ссылку: Документация");
   expect(nativeUi.screens.card_editor_preview.desktop.buttons.some(b => b.includes("Блок"))).toBe(false);
+  expect(nativeUi.screens.connections.desktop.buttons).toContain("Устройства и сопряжение");
+  expect(nativeUi.screens.settings.desktop.buttons).toContain("Резервные копии и восстановление");
   expect(nativeUi.screens.board_scale_125.desktop.font_scale_pct).toBe(125);
   expect(nativeUi.screens.board_scale_125.touch.font_scale_pct).toBe(125);
   for (const profile of ["desktop", "touch"]) {
@@ -124,6 +129,18 @@ test("committed live YAML snapshots parse and enforce core project invariants", 
     expect(k1.idle_frame_emitted).toBe(false);
   }
 });
+
+test("two clean native UI Impact runs produce identical deterministic YAML and drift is reported", () => {
+  const first = toYaml(collectNativeUi(root));
+  const second = toYaml(collectNativeUi(root));
+  expect(first).toBe(second);
+  const committed = readFileSync(resolve(root, "impact/native-ui.yaml"), "utf8").replace(/\r+\n/g, "\n");
+  expect(first).toBe(committed);
+  const mutated = committed.replace("idle_frame_emitted: false", "idle_frame_emitted: true");
+  const diff = formatYamlDiff("impact/native-ui.yaml", mutated, first);
+  expect(diff).toContain("Impact snapshot drift detected in impact/native-ui.yaml");
+  expect(diff).toContain("idle_frame_emitted: false");
+}, 120_000);
 
 test("API surface drift fails quality impact check and recovers reversibly after update", async () => {
   const temp = mkdtempSync(join(tmpdir(), "zedone-impact-quality-"));

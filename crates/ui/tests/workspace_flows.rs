@@ -2029,3 +2029,384 @@ async fn historical_fixtures_and_large_archives_preserve_spaces_and_agree_with_c
     session.shutdown().await;
     env.maintenance.shutdown().await.unwrap();
 }
+
+mod workflow_guards {
+    use super::*;
+
+    fn assert_inverse_restores_state<T: PartialEq + std::fmt::Debug>(
+        action: &str,
+        before: &T,
+        after: &T,
+    ) -> Result<(), String> {
+        if before == after {
+            Ok(())
+        } else {
+            Err(format!(
+                "broken inverse action `{action}`: expected state {before:?}, observed {after:?}"
+            ))
+        }
+    }
+
+    fn assert_accessible_control(
+        frame: &zedone_ui::Frame,
+        expected_label: &str,
+    ) -> Result<(), String> {
+        let matching = frame.semantics.iter().find(|node| {
+            node.label == expected_label
+                && node.focusable
+                && node.rect.width > 0.0
+                && node.rect.height > 0.0
+        });
+        if matching.is_some() {
+            Ok(())
+        } else {
+            let available: Vec<&str> = frame
+                .semantics
+                .iter()
+                .filter(|node| node.focusable)
+                .map(|node| node.label.as_str())
+                .collect();
+            Err(format!(
+                "missing accessible control `{expected_label}`; focusable controls: {available:?}"
+            ))
+        }
+    }
+
+    fn assert_command_parity<T: PartialEq + std::fmt::Debug>(
+        operation: &str,
+        ui_state: &T,
+        api_state: &T,
+    ) -> Result<(), String> {
+        if ui_state == api_state {
+            Ok(())
+        } else {
+            Err(format!(
+                "command mismatch for `{operation}`: UI rendered {ui_state:?}, authoritative API returned {api_state:?}"
+            ))
+        }
+    }
+
+    async fn seed_guard_board() -> (TestEnv, String, String, String, NativeSession) {
+        let env = setup_env().await;
+        let space = fixed_id(0x91, 1);
+        let col = fixed_id(0x92, 1);
+        let card = fixed_id(0x93, 1);
+        assert!(matches!(
+            env.client
+                .execute(
+                    fixed_cmd_id(901),
+                    CreateSpace {
+                        space: space.clone(),
+                        name: "Контроль".to_owned(),
+                    },
+                    &env.key,
+                )
+                .await,
+            CommandResponse::Ok(_)
+        ));
+        assert!(matches!(
+            env.client
+                .execute(
+                    fixed_cmd_id(902),
+                    CreateColumn {
+                        space: space.clone(),
+                        column: col.clone(),
+                        name: "Входящие".to_owned(),
+                    },
+                    &env.key,
+                )
+                .await,
+            CommandResponse::Ok(_)
+        ));
+        assert!(matches!(
+            env.client
+                .execute(
+                    fixed_cmd_id(903),
+                    CreateCard {
+                        space: space.clone(),
+                        column: col.clone(),
+                        card: card.clone(),
+                        title: "Исходная задача".to_owned(),
+                        description: "Описание".to_owned(),
+                    },
+                    &env.key,
+                )
+                .await,
+            CommandResponse::Ok(_)
+        ));
+        let mut session = NativeSession::new("ZeDone", env.client.clone(), Some(env.store.clone()));
+        session.refresh(env.bridge.as_ref()).await.expect("refresh");
+        (env, space, col, card, session)
+    }
+
+    #[tokio::test]
+    async fn inverse_action_guard_passes_for_real_roundtrip_and_reports_broken_inverse() {
+        let (env, _space, _col, card, mut session) = seed_guard_board().await;
+
+        let initial_completed = session.engine.cards[&card].completed;
+        session
+            .apply_action(
+                UiAction::ToggleCardCompleted {
+                    card_id: card.clone(),
+                },
+                env.bridge.as_ref(),
+            )
+            .await
+            .expect("complete");
+        let broken = assert_inverse_restores_state(
+            "card.set_completed",
+            &initial_completed,
+            &session.engine.cards[&card].completed,
+        )
+        .expect_err("unreversed toggle must fail inverse check");
+        assert!(broken.contains("broken inverse action `card.set_completed`"));
+
+        session
+            .apply_action(
+                UiAction::ToggleCardCompleted {
+                    card_id: card.clone(),
+                },
+                env.bridge.as_ref(),
+            )
+            .await
+            .expect("uncomplete");
+        assert_inverse_restores_state(
+            "card.set_completed",
+            &initial_completed,
+            &session.engine.cards[&card].completed,
+        )
+        .expect("reversed toggle restores prior completion state");
+
+        let initial_card_ids: Vec<String> = session.engine.columns[0].card_ids.clone();
+        session
+            .apply_action(
+                UiAction::OpenTrashCard {
+                    card_id: card.clone(),
+                },
+                env.bridge.as_ref(),
+            )
+            .await
+            .expect("open trash");
+        session
+            .apply_action(UiAction::ConfirmDestructiveAction, env.bridge.as_ref())
+            .await
+            .expect("trash card");
+        let broken_trash = assert_inverse_restores_state(
+            "card.trash/card.restore",
+            &initial_card_ids,
+            &session.engine.columns[0].card_ids,
+        )
+        .expect_err("trashed card before restore must fail inverse check");
+        assert!(broken_trash.contains("broken inverse action `card.trash/card.restore`"));
+
+        session
+            .apply_action(UiAction::OpenTrash, env.bridge.as_ref())
+            .await
+            .expect("open trash view");
+        session
+            .apply_action(
+                UiAction::RestoreCard {
+                    card_id: card.clone(),
+                    column_id: None,
+                },
+                env.bridge.as_ref(),
+            )
+            .await
+            .expect("restore card");
+        assert_inverse_restores_state(
+            "card.trash/card.restore",
+            &initial_card_ids,
+            &session.engine.columns[0].card_ids,
+        )
+        .expect("restored card returns to original column");
+
+        session.shutdown().await;
+        env.maintenance.shutdown().await.expect("shutdown");
+    }
+
+    #[tokio::test]
+    async fn accessible_control_guard_passes_for_live_frame_and_reports_missing_control() {
+        let (env, _space, _col, _card, mut session) = seed_guard_board().await;
+
+        for (vw, vh) in [(1280.0_f32, 800.0_f32), (360.0, 760.0)] {
+            session.engine.set_viewport(vw, vh);
+            let frame = session.engine.render_now();
+            for required in [
+                "Настройки",
+                "Доступ, устройства и конфликты",
+                "Поиск карточек",
+                "Теги пространства",
+                "Корзина пространства",
+                "Исходная задача",
+            ] {
+                assert_accessible_control(&frame, required).expect("required accessible control");
+            }
+            let missing = assert_accessible_control(&frame, "Несуществующая кнопка")
+                .expect_err("absent control must fail accessibility guard");
+            assert!(missing.contains("missing accessible control `Несуществующая кнопка`"));
+            assert!(missing.contains("focusable controls:"));
+        }
+
+        session.shutdown().await;
+        env.maintenance.shutdown().await.expect("shutdown");
+    }
+
+    #[tokio::test]
+    async fn command_parity_guard_passes_against_authoritative_api_and_reports_mismatch() {
+        let (env, space, col, card, mut session) = seed_guard_board().await;
+
+        let CommandResponse::Ok(api_before) = env
+            .client
+            .execute(
+                fixed_cmd_id(910),
+                ReadCard {
+                    space: space.clone(),
+                    card: card.clone(),
+                },
+                &env.key,
+            )
+            .await
+        else {
+            panic!("expected card.read ok");
+        };
+        let ui_before = (
+            session.engine.cards[&card].title.clone(),
+            session.engine.cards[&card].column_id.clone(),
+            session.engine.cards[&card].completed,
+        );
+        let api_tuple_before = (
+            api_before.result.titles[0].clone(),
+            api_before.result.columns[0].clone(),
+            api_before.result.completed[0],
+        );
+        assert_command_parity("card.read", &ui_before, &api_tuple_before)
+            .expect("UI matches authoritative card.read");
+
+        let CommandResponse::Ok(api_after) = env
+            .client
+            .execute(
+                fixed_cmd_id(911),
+                EditCard {
+                    space: space.clone(),
+                    card: card.clone(),
+                    title: "Изменено агентом".to_owned(),
+                    description: "Описание".to_owned(),
+                    expected: api_before.result.version,
+                },
+                &env.key,
+            )
+            .await
+        else {
+            panic!("expected agent card.edit ok");
+        };
+        let api_tuple_after = (
+            api_after.result.titles[0].clone(),
+            col.clone(),
+            api_after.result.completed[0],
+        );
+        let mismatch = assert_command_parity("card.read", &ui_before, &api_tuple_after)
+            .expect_err("stale UI must fail command parity check before refresh");
+        assert!(mismatch.contains("command mismatch for `card.read`"));
+        assert!(mismatch.contains("Исходная задача"));
+        assert!(mismatch.contains("Изменено агентом"));
+
+        session.refresh(env.bridge.as_ref()).await.expect("refresh");
+        let ui_after = (
+            session.engine.cards[&card].title.clone(),
+            session.engine.cards[&card].column_id.clone(),
+            session.engine.cards[&card].completed,
+        );
+        assert_command_parity("card.read", &ui_after, &api_tuple_after)
+            .expect("refreshed UI converges to authoritative agent edit");
+
+        session.shutdown().await;
+        env.maintenance.shutdown().await.expect("shutdown");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn probe_broken_inverse_action_fails() {
+        let (env, _space, _col, card, mut session) = seed_guard_board().await;
+        let before = session.engine.cards[&card].completed;
+        session
+            .apply_action(
+                UiAction::ToggleCardCompleted {
+                    card_id: card.clone(),
+                },
+                env.bridge.as_ref(),
+            )
+            .await
+            .expect("toggle");
+        let check = assert_inverse_restores_state(
+            "card.set_completed",
+            &before,
+            &session.engine.cards[&card].completed,
+        );
+        session.shutdown().await;
+        env.maintenance.shutdown().await.expect("shutdown");
+        if let Err(diagnostic) = check {
+            panic!("{diagnostic}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn probe_missing_accessible_control_fails() {
+        let (env, _space, _col, _card, mut session) = seed_guard_board().await;
+        session.engine.set_viewport(1280.0, 800.0);
+        let frame = session.engine.render_now();
+        let check = assert_accessible_control(&frame, "Удалённая контрольная кнопка");
+        session.shutdown().await;
+        env.maintenance.shutdown().await.expect("shutdown");
+        if let Err(diagnostic) = check {
+            panic!("{diagnostic}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn probe_command_mismatch_fails() {
+        let (env, space, _col, card, session) = seed_guard_board().await;
+        let CommandResponse::Ok(read) = env
+            .client
+            .execute(
+                fixed_cmd_id(921),
+                ReadCard {
+                    space: space.clone(),
+                    card: card.clone(),
+                },
+                &env.key,
+            )
+            .await
+        else {
+            panic!("expected read");
+        };
+        let CommandResponse::Ok(edited) = env
+            .client
+            .execute(
+                fixed_cmd_id(922),
+                EditCard {
+                    space: space.clone(),
+                    card: card.clone(),
+                    title: "Авторитетное значение API".to_owned(),
+                    description: "Описание".to_owned(),
+                    expected: read.result.version,
+                },
+                &env.key,
+            )
+            .await
+        else {
+            panic!("expected edit");
+        };
+        let check = assert_command_parity(
+            "card.read",
+            &session.engine.cards[&card].title,
+            &edited.result.titles[0],
+        );
+        session.shutdown().await;
+        env.maintenance.shutdown().await.expect("shutdown");
+        if let Err(diagnostic) = check {
+            panic!("{diagnostic}");
+        }
+    }
+}

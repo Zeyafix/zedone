@@ -462,7 +462,7 @@ fun verifyNativeHost(instrumentation: Instrumentation, folderProbe: String?) {
             val cancelled = NativeBridge.nativeBackPressed()
             if (cancelled != null) activity.applyEncoded(cancelled, "qr_back_cancel")
         }
-        SystemClock.sleep(250L)
+        waitFor("QR cancel via Back to return to idle") { snapshot().getString("qr_phase") == "idle" }
         snap = snapshot()
         check(snap.getString("qr_phase") == "idle") { "QR cancel via Back did not return to idle: ${snap.getString("qr_phase")}" }
 

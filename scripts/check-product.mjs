@@ -145,6 +145,7 @@ if (!mode || mode === "--host-tests") {
   }, "Host product checks failed");
   requireSearchProbe(run(cargo(["test", "--workspace", "--all-features", ...locked, searchProbe, "--", ...isolatedTestArgs]), { capture: true }).stdout.toString());
   run([process.execPath, "test", resolve(root, "tests/impact.test.mjs")]);
+  run([process.execPath, "test", resolve(root, "tests/native-ui-runner.test.mjs")]);
   run([process.execPath, resolve(root, "scripts/impact.mjs"), "--check", "--core"]);
 }
 if (!mode || mode === "--host-build") {

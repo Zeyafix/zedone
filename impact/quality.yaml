@@ -744,7 +744,7 @@ ui:
     - commands.ts
     - indexeddb-intentions.ts
 policies:
-  comment_policy_files: 528
+  comment_policy_files: 530
   comment_violations: 0
   third_party_components:
     total: 517
@@ -759,6 +759,7 @@ test_suites:
     - commands.test.ts
     - delivery-artifacts.test.mjs
     - impact.test.mjs
+    - native-ui-runner.test.mjs
     - package-notices.test.mjs
     - pairing-readiness-diagnostics.test.mjs
     - qr-scanner.test.ts

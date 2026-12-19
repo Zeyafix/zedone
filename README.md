@@ -19,8 +19,12 @@
 bun install --frozen-lockfile
 bun run check:comments
 bun run test:comments
-bun scripts/impact.mjs --check
+bun run impact:check
 bun scripts/check-product.mjs --host-tests
+bun run native:check -- --list
+bun run native:check -- --suite shared
+bun run native:build:windows -- --release
+bun run native:build:android -- --target aarch64 --release
 bun run ui:build
 bun run ui:check --main
 ```

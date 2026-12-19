@@ -68,10 +68,12 @@
 - Закреплённые версии инструментов: `scripts/environment-versions.json`.
 - Основные локальные проверки:
   - `bun run check:comments` и `bun run test:comments` — политика отсутствия комментариев;
-  - `bun scripts/impact.mjs --check` (обновление: `--update`, бенчмарк в `.reports/`: `--bench`) — живые YAML-отпечатки качества, счётчиков производительности и состояний UI;
+  - `bun run impact:check` (обновление: `bun run impact:update`, бенчмарк в `.reports/`: `bun run impact:bench`) — живые YAML-отпечатки качества, счётчиков производительности и состояний UI;
   - `bun scripts/check-product.mjs --host-tests` — Rust fmt/clippy/tests, клиентские тесты, контракты и core-отпечатки Impact;
-  - `bun run ui:build` и `bun run ui:check --main` — сборка, проверки UI и UI-отпечатки Impact;
-  - `bun test ./tests/ci-routing.test.mjs ./tests/delivery-artifacts.test.mjs ./tests/release-source.test.mjs ./tests/package-notices.test.mjs ./tests/impact.test.mjs` — проверки CI, упаковки, уведомлений и YAML Impact.
+  - `bun run native:check -- --suite shared` (или `--scenario <id>`, `--suite windows`, `--suite android --android-serial emulator-5554`) — точечные и полные нативные UI-сценарии;
+  - `bun run native:build:windows` / `bun run native:build:android` и `bun run native:verify:artifacts` — сборка и проверка нативных артефактов без рантайм-зависимостей на Bun, Vue, Tauri или WebView;
+  - `bun run ui:build` и `bun run ui:check --main` — сборка, проверки legacy UI и UI-отпечатки Impact;
+  - `bun test ./tests/ci-routing.test.mjs ./tests/delivery-artifacts.test.mjs ./tests/release-source.test.mjs ./tests/package-notices.test.mjs ./tests/impact.test.mjs ./tests/native-ui-runner.test.mjs ./tests/native-automation.test.mjs` — проверки CI, упаковки, уведомлений, нативной автоматизации и YAML Impact.
 
 ## Проверки Android
 

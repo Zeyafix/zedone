@@ -5,6 +5,13 @@
   "scripts": {
     "check:comments": "bun scripts/source-comments.mjs",
     "test:comments": "bun test ./tests/source-comments.test.mjs",
+    "impact:check": "bun scripts/impact.mjs --check",
+    "impact:update": "bun scripts/impact.mjs --update",
+    "impact:bench": "bun scripts/impact.mjs --bench",
+    "native:check": "bun scripts/check-native-ui.mjs",
+    "native:build:windows": "bun scripts/build-windows-native.mjs",
+    "native:build:android": "bun scripts/build-android-native.mjs",
+    "native:verify:artifacts": "bun scripts/check-native-artifacts.mjs",
     "ui:build": "bun --bun vite build --config ui/vite.config.mjs",
     "ui:check": "bun scripts/check-ui.mjs"
   },

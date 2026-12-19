@@ -114,7 +114,7 @@ test("all workflows route both branches without event path filters and retain st
     ["windows-environment", "windows-environment", ["windows-checks"], ["windows"]],
   ]) {
     const workflow = await load(`.github/workflows/${file}.yml`);
-    for (const event of ["push", "pull_request"]) expect(workflow.on[event]).toMatchObject({ branches: ["main", "nightly"] });
+    for (const event of ["push", "pull_request"]) expect(workflow.on[event]).toMatchObject({ branches: ["main", "nightly", "migration/rust-native"] });
     for (const event of ["push", "pull_request"]) expect(workflow.on[event].paths).toBeUndefined();
     expect(workflow.on.pull_request.types).toContain("edited");
     expect(workflow.permissions).toEqual({ contents: "read" });
@@ -154,8 +154,8 @@ test("Rust, Gradle and Tauri writers recognize both integration branches and rej
   const gradle = android.find(step => step.uses?.startsWith("actions/setup-java@"));
   const tauri = android.find(step => step.uses?.startsWith("actions/cache/save@") && step.with.key.includes("tauri-cache"));
   const evaluate = (expression, context) => runInNewContext(expression.replace(/^\$\{\{\s*|\s*\}\}$/g, ""), context);
-  for (const ref of ["refs/heads/main", "refs/heads/nightly", "refs/heads/feature", "refs/pull/1/merge", "refs/tags/v1.0.0"]) {
-    const trusted = ["refs/heads/main", "refs/heads/nightly"].includes(ref);
+  for (const ref of ["refs/heads/main", "refs/heads/nightly", "refs/heads/migration/rust-native", "refs/heads/feature", "refs/pull/1/merge", "refs/tags/v1.0.0"]) {
+    const trusted = ["refs/heads/main", "refs/heads/nightly", "refs/heads/migration/rust-native"].includes(ref);
     expect(evaluate(rust.with["save-if"], { github: { ref } })).toBe(trusted);
     expect(evaluate(gradle.with["cache-read-only"], { github: { ref } })).toBe(!trusted);
     for (const passed of [false, true]) {
@@ -166,7 +166,10 @@ test("Rust, Gradle and Tauri writers recognize both integration branches and rej
   }
   for (const path of [".github/actions/prepare-host-check/action.yml", ".github/workflows/android-environment.yml"]) {
     const source = await Bun.file(join(root, path)).text();
-    for (const line of source.split("\n").filter(line => line.includes("refs/heads/main"))) expect(line).toContain("refs/heads/nightly");
+    for (const line of source.split("\n").filter(line => line.includes("refs/heads/main"))) {
+      expect(line).toContain("refs/heads/nightly");
+      expect(line).toContain("refs/heads/migration/rust-native");
+    }
   }
 });
 

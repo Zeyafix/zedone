@@ -2,9 +2,9 @@ name: Android environment
 
 on:
   push:
-    branches: [main, nightly]
+    branches: [main, nightly, migration/rust-native]
   pull_request:
-    branches: [main, nightly]
+    branches: [main, nightly, migration/rust-native]
     types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
@@ -92,7 +92,7 @@ jobs:
           java-version: ${{ steps.versions.outputs.jdk }}
           cache: ${{ (matrix.suite == 'shell' || matrix.suite == 'shell-arm64' || startsWith(matrix.suite, 'pairing-')) && 'gradle' || '' }}
           cache-jdk: false
-          cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/nightly' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/nightly' && github.ref != 'refs/heads/migration/rust-native' }}
           cache-dependency-path: |
             scripts/environment-versions.json
             ui/src-tauri/Cargo.lock
@@ -222,7 +222,7 @@ jobs:
           workspaces: ${{ steps.versions.outputs.rust-workspaces }}
           cache-bin: false
           # One writer per cache namespace avoids concurrent subset races.
-          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly') && (matrix.suite == 'product-native' || matrix.suite == 'product-arm64' || matrix.suite == 'pairing-standard' || matrix.suite == 'shell-arm64') }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly' || github.ref == 'refs/heads/migration/rust-native') && (matrix.suite == 'product-native' || matrix.suite == 'product-arm64' || matrix.suite == 'pairing-standard' || matrix.suite == 'shell-arm64') }}
       - name: Restore pinned Tauri CLI
         if: matrix.suite == 'shell' || matrix.suite == 'shell-arm64' || startsWith(matrix.suite, 'pairing-')
         id: tauri-cache
@@ -324,7 +324,7 @@ jobs:
             if [[ -d $directory ]]; then du -sh -- "$directory"; fi
           done
       - name: Save pinned Tauri CLI from successful integration checks
-        if: success() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly') && matrix.suite == 'shell' && steps.tauri-cache.outputs.cache-hit != 'true' && steps.tauri-cache.outputs.cache-primary-key != ''
+        if: success() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly' || github.ref == 'refs/heads/migration/rust-native') && matrix.suite == 'shell' && steps.tauri-cache.outputs.cache-hit != 'true' && steps.tauri-cache.outputs.cache-primary-key != ''
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ runner.temp }}/zedone-tauri-cli/bin/cargo-tauri

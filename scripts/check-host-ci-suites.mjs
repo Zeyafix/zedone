@@ -253,7 +253,7 @@ for (const os of ["Windows", "Linux", "macOS"]) {
 }
 const cache = preparation.runs.steps.find(step => step.uses?.startsWith("Swatinem/rust-cache@"));
 assert.equal(cache.with["prefix-key"], "zedone-rust-v2");
-assert.equal(cache.with["save-if"], "${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly') }}");
+assert.equal(cache.with["save-if"], "${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly' || github.ref == 'refs/heads/migration/rust-native') }}");
 const cacheExpression = cache.with["shared-key"].replace(/^\$\{\{\s*|\s*\}\}$/g, "");
 const cacheNames = ["all", ...suites].map(suite => runInNewContext(cacheExpression, {
   inputs: { suite }, format: (pattern, value) => pattern.replace("{0}", value),

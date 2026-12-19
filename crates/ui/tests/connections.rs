@@ -10,11 +10,7 @@ use zedone_adapters::{
     device_host::DeviceHost,
     secrets::{Secret, SecretError, SecretStore, Slot},
 };
-use zedone_core::{
-    backup_catalog::BackupFolder,
-    error::{CommandError, ErrorCode},
-    wire::CommandResponse,
-};
+use zedone_core::{error::ErrorCode, wire::CommandResponse};
 use zedone_storage::{Storage, access::PendingAccess, client_state::ClientStateStore};
 use zedone_ui::{
     DialogOutcome, HostBridge, HostCredential, HostSessionState, NativeSession, UiAction,
@@ -55,10 +51,7 @@ impl HostBridge for Bridge {
     fn client_state_store(&self) -> Option<ClientStateStore> {
         None
     }
-    fn bootstrap_local_access(&self) -> Result<HostCredential, CommandError> {
-        unreachable!()
-    }
-    fn select_backup_folder(&self, _: &str) -> DialogOutcome<BackupFolder> {
+    fn select_backup_folder(&self) -> DialogOutcome<String> {
         unreachable!()
     }
     fn open_archive_file(&self) -> DialogOutcome<Vec<u8>> {
@@ -187,7 +180,7 @@ impl Client {
     async fn wait(&mut self) {
         tokio::time::timeout(Duration::from_secs(8), async {
             loop {
-                if self.ui.poll_connections(&self.bridge).await {
+                if self.ui.poll_panels(&self.bridge).await {
                     let frame = self.ui.engine.render_now();
                     if !frame
                         .semantics

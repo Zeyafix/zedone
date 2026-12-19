@@ -1,4 +1,6 @@
 mod access;
+mod administration;
+use administration::Admin;
 mod conflicts;
 mod devices;
 mod page;
@@ -38,6 +40,8 @@ fn now() -> i64 {
 
 #[derive(Clone)]
 enum Action {
+    Admin(Admin),
+    Native(UiAction),
     Access(AccessAction),
     Device(DeviceAction),
     Conflict(ConflictAction),
@@ -55,7 +59,7 @@ enum Input {
 }
 
 #[derive(Default)]
-pub(crate) struct Connections {
+pub(crate) struct Panels {
     pub subject: String,
     previous: Option<ActiveScreen>,
     input: Option<Input>,
@@ -67,7 +71,7 @@ pub(crate) struct Connections {
     job: Option<devices::Job>,
 }
 
-impl Connections {
+impl Panels {
     pub fn accept_code(&mut self, text: &str) -> bool {
         if matches!(self.input, Some(Input::Manual)) {
             self.offer = Some(Secret::new(text.trim().as_bytes().to_vec()));
@@ -83,7 +87,7 @@ impl Connections {
 }
 
 impl NativeSession {
-    async fn command<C: LocalCommand>(&self, parameters: C) -> Result<C::Output> {
+    pub(crate) async fn command<C: LocalCommand>(&self, parameters: C) -> Result<C::Output> {
         let key = self.key().ok_or(CommandError {
             code: ErrorCode::AccessDenied,
         })?;
@@ -97,54 +101,70 @@ impl NativeSession {
         }
     }
 
-    pub(crate) fn protect_connections(&mut self) {
-        if matches!(self.connections.input, Some(Input::Manual))
-            || self.connections.issued.is_some()
-            || self.connections.offer.is_some()
-            || self.engine.connections.qr.is_some()
+    pub async fn poll_panels(&mut self, bridge: &dyn HostBridge) -> bool {
+        if self
+            .engine
+            .panels
+            .check_updates_at
+            .is_some_and(|deadline| deadline <= now())
         {
-            self.close_connections();
+            if let Err(e) = self
+                .updates(zedone_core::updates::UpdateCommand::Inspect {})
+                .await
+            {
+                self.engine.panels.check_updates_at = None;
+                self.report_panel_error(e);
+            }
+            return true;
+        }
+        self.poll_devices(bridge).await
+    }
+    pub(crate) fn protect_panels(&mut self) {
+        if matches!(self.panels.input, Some(Input::Manual))
+            || self.panels.issued.is_some()
+            || self.panels.offer.is_some()
+            || self.engine.panels.qr.is_some()
+        {
+            self.close_panels();
         }
     }
 
     fn show_page(&mut self, mut page: Page) {
-        if self.engine.screen != ActiveScreen::Connections {
-            self.connections.previous = Some(self.engine.screen);
+        if self.engine.screen != ActiveScreen::Panel {
+            self.panels.previous = Some(self.engine.screen);
             self.engine.capture_focus_return();
         }
-        self.connections.generation = self.connections.generation.wrapping_add(1);
-        page.generation = self.connections.generation;
-        self.engine.connections = page;
-        self.engine.screen = ActiveScreen::Connections;
+        self.panels.generation = self.panels.generation.wrapping_add(1);
+        page.admin = self.engine.panels.admin;
+        page.generation = self.panels.generation;
+        self.engine.panels = page;
+        self.engine.screen = ActiveScreen::Panel;
         self.engine.focused_node_id = None;
         self.engine.set_status("");
         self.engine.mark_dirty();
     }
 
-    pub(crate) fn close_connections(&mut self) {
-        if self.engine.screen != ActiveScreen::Connections {
+    pub(crate) fn close_panels(&mut self) {
+        if self.engine.screen != ActiveScreen::Panel {
             return;
         }
-        self.connections.clear_input();
-        self.connections.job = None;
-        self.connections.issued = None;
-        self.connections.grant = None;
-        self.engine.connections = Page::default();
+        self.panels.clear_input();
+        self.panels.job = None;
+        self.panels.issued = None;
+        self.panels.grant = None;
+        self.engine.panels = Page::default();
         self.engine.prompt_modal = None;
-        self.engine.screen = self
-            .connections
-            .previous
-            .take()
-            .unwrap_or(ActiveScreen::Board);
+        self.engine.screen = self.panels.previous.take().unwrap_or(ActiveScreen::Board);
         self.engine.restore_focus_by_label();
         self.engine.mark_dirty();
     }
 
     fn hub(&mut self) {
-        self.connections.job = None;
-        self.connections.clear_input();
-        self.connections.issued = None;
-        self.connections.grant = None;
+        self.engine.panels.admin = false;
+        self.panels.job = None;
+        self.panels.clear_input();
+        self.panels.issued = None;
+        self.panels.grant = None;
         let mut p = Page::new("Связь");
         p.home = true;
         p.button("Устройства и сопряжение", DeviceAction::Devices);
@@ -163,9 +183,9 @@ impl NativeSession {
         secondary: Option<(&str, String)>,
         submit: &str,
     ) {
-        self.connections.generation = self.connections.generation.wrapping_add(1);
+        self.panels.generation = self.panels.generation.wrapping_add(1);
         let secret_input = matches!(input, Input::Manual);
-        self.connections.input = Some(input);
+        self.panels.input = Some(input);
         self.engine.capture_focus_return();
         self.engine.prompt_modal = Some(PromptModal {
             kind: PromptKind::Connection { secret_input },
@@ -175,20 +195,24 @@ impl NativeSession {
             submit_label: submit.into(),
             primary_value: value,
             secondary_value: secondary.map(|s| s.1).unwrap_or_default(),
-            text_sync_revision: self.connections.generation,
+            text_sync_revision: self.panels.generation,
             error: None,
         });
         self.engine.focused_node_id = None;
         self.engine.mark_dirty();
     }
 
-    fn report_connection_error(&mut self, err: CommandError) -> CommandError {
-        let message = match err.code {
-            ErrorCode::AccessDenied => "Проверьте права, срок доступа и приглашение",
-            ErrorCode::Unavailable | ErrorCode::OutcomeUnknown => {
-                "Проверьте связь и обновите состояние перед повтором"
+    fn report_panel_error(&mut self, err: CommandError) -> CommandError {
+        let message = if self.engine.panels.admin {
+            error_label(err.code)
+        } else {
+            match err.code {
+                ErrorCode::AccessDenied => "Проверьте права, срок доступа и приглашение",
+                ErrorCode::Unavailable | ErrorCode::OutcomeUnknown => {
+                    "Проверьте связь и обновите состояние перед повтором"
+                }
+                _ => error_label(err.code),
             }
-            _ => error_label(err.code),
         };
         if let Some(m) = self.engine.prompt_modal.as_mut() {
             m.error = Some(message.into())
@@ -197,7 +221,19 @@ impl NativeSession {
         err
     }
 
-    pub(crate) async fn connection_action(
+    pub fn resolve_native_action(&self, action: UiAction) -> UiAction {
+        if let UiAction::PanelRow { generation, index } = action
+            && self.engine.screen == ActiveScreen::Panel
+            && !self.engine.has_modal()
+            && generation == self.engine.panels.generation
+            && let Some(Action::Native(native)) = self.engine.panels.action(index)
+        {
+            return native;
+        }
+        action
+    }
+
+    pub(crate) async fn panel_action(
         &mut self,
         action: UiAction,
         bridge: &dyn HostBridge,
@@ -205,7 +241,13 @@ impl NativeSession {
         if self.engine.has_modal() && !matches!(action, UiAction::SubmitPromptDialog) {
             return Ok(false);
         }
-        if self.key().is_none() {
+        if matches!(action, UiAction::OpenAdministration) {
+            self.settings();
+            return Ok(true);
+        }
+        if self.key().is_none()
+            && (!self.engine.panels.admin || matches!(action, UiAction::OpenConnections))
+        {
             return Err(CommandError {
                 code: ErrorCode::AccessDenied,
             });
@@ -215,20 +257,20 @@ impl NativeSession {
                 self.hub();
                 return Ok(true);
             }
-            UiAction::ConnectionBack => {
-                if self.engine.connections.home {
-                    self.close_connections()
+            UiAction::PanelBack => {
+                if self.engine.panels.home {
+                    self.close_panels()
                 } else {
-                    self.hub()
+                    self.panel_home()
                 }
                 return Ok(true);
             }
-            UiAction::ConnectionRow { generation, index }
-                if self.engine.screen == ActiveScreen::Connections
-                    && generation == self.engine.connections.generation
+            UiAction::PanelRow { generation, index }
+                if self.engine.screen == ActiveScreen::Panel
+                    && generation == self.engine.panels.generation
                     && !self.engine.has_modal() =>
             {
-                let Some(action) = self.engine.connections.action(index) else {
+                let Some(action) = self.engine.panels.action(index) else {
                     return Ok(false);
                 };
                 action
@@ -238,11 +280,13 @@ impl NativeSession {
                     .submit_connection(bridge)
                     .await
                     .map(|_| true)
-                    .map_err(|e| self.report_connection_error(e));
+                    .map_err(|e| self.report_panel_error(e));
             }
             _ => return Ok(false),
         };
         let result = match action {
+            Action::Admin(a) => self.admin_action(a, bridge).await,
+            Action::Native(_) => return Ok(false),
             Action::Access(a) => self.access_action(a, bridge).await,
             Action::Device(a) => self.device_action(a, bridge).await,
             Action::Conflict(a) => self.conflict_action(a).await,
@@ -255,27 +299,25 @@ impl NativeSession {
                 Ok(())
             }
             Action::Cancel => {
-                self.hub();
+                self.panel_home();
                 Ok(())
             }
         };
-        result
-            .map(|_| true)
-            .map_err(|e| self.report_connection_error(e))
+        result.map(|_| true).map_err(|e| self.report_panel_error(e))
     }
 
     async fn submit_connection(&mut self, bridge: &dyn HostBridge) -> Result<()> {
-        let input = self.connections.input.clone().ok_or_else(invalid)?;
+        let input = self.panels.input.clone().ok_or_else(invalid)?;
         let m = self.engine.prompt_modal.as_ref().ok_or_else(invalid)?;
         let value = m.primary_value.clone();
         if matches!(input, Input::Manual)
             && self
-                .connections
+                .panels
                 .offer
                 .as_ref()
                 .is_some_and(|s| s.first() == Some(&b'{'))
         {
-            let text = self.connections.offer.as_ref().ok_or_else(invalid)?.clone();
+            let text = self.panels.offer.as_ref().ok_or_else(invalid)?.clone();
             return self
                 .receive_invitation(std::str::from_utf8(&text).map_err(|_| invalid())?, bridge)
                 .await;
@@ -289,8 +331,8 @@ impl NativeSession {
                     .await?;
             }
             Input::Manual => {
-                self.connections.address = value.trim().into();
-                if self.connections.offer.as_ref().is_none_or(|s| s.is_empty()) {
+                self.panels.address = value.trim().into();
+                if self.panels.offer.as_ref().is_none_or(|s| s.is_empty()) {
                     return Err(invalid());
                 }
                 self.label_prompt();
@@ -303,7 +345,7 @@ impl NativeSession {
             Input::Label => self.prepare_peer(bridge, value.trim()).await?,
         }
         self.engine.prompt_modal = None;
-        self.connections.clear_input();
+        self.panels.clear_input();
         self.engine.mark_dirty();
         Ok(())
     }

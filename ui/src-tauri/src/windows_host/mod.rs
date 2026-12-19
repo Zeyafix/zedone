@@ -12,7 +12,7 @@ use std::{
     fs::File,
     io::{Read, Write},
     path::PathBuf,
-    sync::{Arc, mpsc},
+    sync::Arc,
 };
 
 use windows::{
@@ -30,15 +30,9 @@ use windows::{
     },
     core::{PCWSTR, w},
 };
-use zedone_core::{
-    backup_catalog::BackupFolder,
-    error::{CommandError, ErrorCode},
-    installation_setup::{SetupCommand, SetupPhase},
-    snapshots::MAX_ARCHIVE_BYTES,
-    wire::CommandResponse,
-};
+use zedone_core::snapshots::MAX_ARCHIVE_BYTES;
 use zedone_storage::client_state::ClientStateStore;
-use zedone_ui::{DialogOutcome, HostBridge, HostCredential, HostSessionState, random_command_id};
+use zedone_ui::{DialogOutcome, HostBridge, HostCredential, HostSessionState};
 
 use crate::{Session, Shell, application::Browser, desktop};
 
@@ -80,36 +74,12 @@ impl Browser for NativeWindowOpener {
 
 pub struct ShellHostBridge {
     shell: Arc<Shell>,
-    runtime: tokio::runtime::Handle,
     owner_hwnd: Option<isize>,
 }
 
 impl ShellHostBridge {
-    pub fn new(
-        shell: Arc<Shell>,
-        runtime: tokio::runtime::Handle,
-        owner_hwnd: Option<isize>,
-    ) -> Self {
-        Self {
-            shell,
-            runtime,
-            owner_hwnd,
-        }
-    }
-
-    fn run_on_worker<T, F>(&self, future: F) -> Result<T, CommandError>
-    where
-        T: Send + 'static,
-        F: std::future::Future<Output = T> + Send + 'static,
-    {
-        let (tx, rx) = mpsc::sync_channel(1);
-        self.runtime.spawn(async move {
-            let value = future.await;
-            let _ = tx.send(value);
-        });
-        rx.recv().map_err(|_| CommandError {
-            code: ErrorCode::Unavailable,
-        })
+    pub fn new(shell: Arc<Shell>, owner_hwnd: Option<isize>) -> Self {
+        Self { shell, owner_hwnd }
     }
 }
 
@@ -137,73 +107,16 @@ impl HostBridge for ShellHostBridge {
         self.shell.client_state_store().ok()
     }
 
-    fn bootstrap_local_access(&self) -> Result<HostCredential, CommandError> {
-        let Some(owner) = self.shell.maintenance_session() else {
-            return Err(CommandError {
-                code: ErrorCode::Unavailable,
-            });
-        };
-        let client = self.shell.command_client();
-        let owner_key = owner.key;
-        self.run_on_worker(async move {
-            let view = match client
-                .execute(random_command_id(), SetupCommand::Inspect {}, &owner_key)
-                .await
-            {
-                CommandResponse::Ok(ok) => ok.result,
-                CommandResponse::Error(err) => return Err(err.error),
-            };
-            if view.phase == SetupPhase::Available {
-                match client
-                    .execute(
-                        random_command_id(),
-                        SetupCommand::Initialize {
-                            expected: view.version,
-                            confirmed: true,
-                        },
-                        &owner_key,
-                    )
-                    .await
-                {
-                    CommandResponse::Ok(_) => {}
-                    CommandResponse::Error(err) => return Err(err.error),
-                }
-            } else if view.phase != SetupPhase::Initialized {
-                return Err(CommandError {
-                    code: ErrorCode::Conflict,
-                });
-            }
-            Ok(())
-        })??;
-
-        match self.shell.session() {
-            Session::Configured { credential } => Ok(HostCredential {
-                subject: credential.subject,
-                key: credential.key,
-            }),
-            _ => Err(CommandError {
-                code: ErrorCode::Unavailable,
-            }),
-        }
+    fn owner_key(&self) -> Option<String> {
+        self.shell.maintenance_session().map(|owner| owner.key)
     }
 
-    fn select_backup_folder(&self, key: &str) -> DialogOutcome<BackupFolder> {
-        let path =
-            match dialogs::select_folder(self.owner_hwnd, "ZeDone: выберите папку резервных копий")
-            {
-                Ok(Some(path)) => path,
-                Ok(None) => return DialogOutcome::Cancelled,
-                Err(_) => return DialogOutcome::Unavailable,
-            };
-        let Some(service) = self.shell.current_service() else {
-            return DialogOutcome::Unavailable;
-        };
-        let key = key.to_owned();
-        match self.run_on_worker(async move {
-            service.select_backup_folder(&key, Some(path), true).await
-        }) {
-            Ok(Ok(folder)) => DialogOutcome::Selected(folder),
-            _ => DialogOutcome::Unavailable,
+    fn select_backup_folder(&self) -> DialogOutcome<String> {
+        match dialogs::select_folder(self.owner_hwnd, "ZeDone: выберите папку резервных копий")
+        {
+            Ok(Some(path)) => DialogOutcome::Selected(path),
+            Ok(None) => DialogOutcome::Cancelled,
+            Err(_) => DialogOutcome::Unavailable,
         }
     }
 

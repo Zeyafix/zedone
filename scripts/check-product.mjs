@@ -67,7 +67,7 @@ for (const pkg of packages) {
 async function checkUnsafe(targetArgs = [], extraEnv = {}) {
   const temporary = await mkdtemp(resolve(tmpdir(), "zedone-product-unsafe-"));
   try {
-    for (const name of ["Cargo.toml", "Cargo.lock", "crates", "api"]) await cp(resolve(root, name), resolve(temporary, name), { recursive: true });
+    for (const name of ["Cargo.toml", "Cargo.lock", "crates", "api", "LICENSE", "packaging/legal"]) await cp(resolve(root, name), resolve(temporary, name), { recursive: true });
     await cp(resolve(root, "scripts"), resolve(temporary, "scripts"), { recursive: true });
     await symlink(resolve(root, "node_modules"), resolve(temporary, "node_modules"), process.platform === "win32" ? "junction" : "dir");
     const commentCheck = cargo(["check", "-p", "zedone-core", "--lib", "--all-features", ...targetArgs, ...locked]);

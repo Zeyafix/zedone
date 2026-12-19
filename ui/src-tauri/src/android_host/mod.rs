@@ -17,12 +17,6 @@ use zedone_adapters::{
     maintenance::SecretCleaner,
     secrets::{MAX_SECRET_BYTES, Secret, SecretError, SecretStore, Slot},
 };
-use zedone_core::{
-    backup_catalog::BackupFolder,
-    error::{CommandError, ErrorCode},
-    installation_setup::{SetupCommand, SetupPhase},
-    wire::CommandResponse,
-};
 use zedone_storage::{
     StorageError, StorageResult,
     backup_io::{TreeBackend, TreeReply, TreeRequest, register_tree_backend},
@@ -31,7 +25,7 @@ use zedone_storage::{
 use zedone_ui::{
     ActiveScreen, DialogOutcome, HostBridge, HostCredential, HostSessionState, HostViewState,
     NativeSession, QrDriverEffect, QrPermission, QrPhase, QrScannerMachine, Theme, UiAction,
-    encode_frame, qr_decode, random_command_id, safe_http_url,
+    encode_frame, qr_decode, safe_http_url,
 };
 
 use crate::{Session, Shell, open_shell};
@@ -92,7 +86,13 @@ fn dispatch_effects(effects: Vec<SideEffect>) {
                 kind,
                 suggested_name,
             } => {
-                let _ = jni::host_launch_saf(kind, &suggested_name);
+                if !jni::host_launch_saf(kind, &suggested_name) {
+                    let _ = AndroidNativeHost::with_live(|host| match kind {
+                        SAF_KIND_FOLDER => host.saf_folder_result(2, None),
+                        SAF_KIND_IMPORT => host.saf_import_result(2, 0),
+                        _ => host.saf_export_result(2, None),
+                    });
+                }
             }
             SideEffect::QrEffect { effect, generation } => {
                 jni::host_qr_effect(effect, generation);
@@ -196,17 +196,15 @@ impl TreeBackend for AndroidJniBackupTrees {
 
 struct AndroidBridge {
     shell: Arc<Shell>,
-    runtime: tokio::runtime::Handle,
     devices: Option<Arc<dyn zedone_adapters::device_control::DeviceControl>>,
     pending_clipboard: Mutex<Option<String>>,
     pending_external_url: Mutex<Option<String>>,
 }
 
 impl AndroidBridge {
-    fn new(shell: Arc<Shell>, runtime: tokio::runtime::Handle) -> Self {
+    fn new(shell: Arc<Shell>) -> Self {
         Self {
             shell,
-            runtime,
             devices: None,
             pending_clipboard: Mutex::new(None),
             pending_external_url: Mutex::new(None),
@@ -246,65 +244,11 @@ impl HostBridge for AndroidBridge {
         self.shell.client_state_store().ok()
     }
 
-    fn bootstrap_local_access(&self) -> Result<HostCredential, CommandError> {
-        let Some(owner) = self.shell.maintenance_session() else {
-            return Err(CommandError {
-                code: ErrorCode::Unavailable,
-            });
-        };
-        let client = self.shell.command_client();
-        let owner_key = owner.key;
-        let handle = self.runtime.clone();
-        let (tx, rx) = std_mpsc::sync_channel(1);
-        std::thread::spawn(move || {
-            let res = handle.block_on(async move {
-                let view = match client
-                    .execute(random_command_id(), SetupCommand::Inspect {}, &owner_key)
-                    .await
-                {
-                    CommandResponse::Ok(ok) => ok.result,
-                    CommandResponse::Error(err) => return Err(err.error),
-                };
-                if view.phase == SetupPhase::Available {
-                    match client
-                        .execute(
-                            random_command_id(),
-                            SetupCommand::Initialize {
-                                expected: view.version,
-                                confirmed: true,
-                            },
-                            &owner_key,
-                        )
-                        .await
-                    {
-                        CommandResponse::Ok(_) => {}
-                        CommandResponse::Error(err) => return Err(err.error),
-                    }
-                } else if view.phase != SetupPhase::Initialized {
-                    return Err(CommandError {
-                        code: ErrorCode::Conflict,
-                    });
-                }
-                Ok(())
-            });
-            let _ = tx.send(res);
-        });
-        rx.recv().map_err(|_| CommandError {
-            code: ErrorCode::Unavailable,
-        })??;
-
-        match self.shell.session() {
-            Session::Configured { credential } => Ok(HostCredential {
-                subject: credential.subject,
-                key: credential.key,
-            }),
-            _ => Err(CommandError {
-                code: ErrorCode::Unavailable,
-            }),
-        }
+    fn owner_key(&self) -> Option<String> {
+        self.shell.maintenance_session().map(|owner| owner.key)
     }
 
-    fn select_backup_folder(&self, _key: &str) -> DialogOutcome<BackupFolder> {
+    fn select_backup_folder(&self) -> DialogOutcome<String> {
         DialogOutcome::Unavailable
     }
 
@@ -370,8 +314,9 @@ enum ActorMsg {
     OnBackground(std_mpsc::SyncSender<Reply>),
     OnResume(std_mpsc::SyncSender<Reply>),
     SafFolderResult(i32, Option<String>, std_mpsc::SyncSender<Reply>),
-    SafImportResult(i32, Option<Vec<u8>>, std_mpsc::SyncSender<Reply>),
-    TakePendingExport(std_mpsc::SyncSender<Option<Vec<u8>>>),
+    ImportChunk(usize, Vec<u8>, std_mpsc::SyncSender<bool>),
+    SafImportResult(i32, usize, std_mpsc::SyncSender<Reply>),
+    ExportChunk(usize, std_mpsc::SyncSender<Option<Vec<u8>>>),
     SafExportResult(i32, Option<String>, std_mpsc::SyncSender<Reply>),
     QrPermissionChecked(u64, QrPermission, std_mpsc::SyncSender<Reply>),
     QrPermissionResult(u64, bool, std_mpsc::SyncSender<Reply>),
@@ -386,6 +331,62 @@ enum ActorMsg {
     Shutdown(std_mpsc::SyncSender<()>),
 }
 
+const ARCHIVE_CHUNK: usize = 256 * 1024;
+
+enum ArchiveTransfer {
+    Import {
+        action: UiAction,
+        bytes: Vec<u8>,
+        generation: u64,
+    },
+    Export {
+        bytes: Vec<u8>,
+        offset: usize,
+        generation: u64,
+    },
+}
+
+impl ArchiveTransfer {
+    fn append(&mut self, generation: u64, offset: usize, chunk: Vec<u8>) -> bool {
+        let Self::Import {
+            generation: opened,
+            bytes,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        if generation != *opened
+            || bytes.len() != offset
+            || !(1..=ARCHIVE_CHUNK).contains(&chunk.len())
+            || offset + chunk.len() > zedone_core::snapshots::MAX_ARCHIVE_BYTES
+            || bytes.try_reserve(chunk.len()).is_err()
+        {
+            return false;
+        }
+        bytes.extend_from_slice(&chunk);
+        true
+    }
+
+    fn read(&mut self, generation: u64, expected: usize) -> Option<Vec<u8>> {
+        let Self::Export {
+            generation: opened,
+            bytes,
+            offset,
+        } = self
+        else {
+            return None;
+        };
+        if generation != *opened || *offset != expected {
+            return None;
+        }
+        let end = (*offset + ARCHIVE_CHUNK).min(bytes.len());
+        let chunk = bytes[*offset..end].to_vec();
+        *offset = end;
+        Some(chunk)
+    }
+}
+
 struct ActorState {
     shell: Arc<Shell>,
     directory: PathBuf,
@@ -395,7 +396,8 @@ struct ActorState {
     qr_phase_atomic: Arc<AtomicU8>,
     qr_timeout_task: Option<tokio::task::JoinHandle<()>>,
     tx_self: tokio_mpsc::UnboundedSender<ActorMsg>,
-    pending_export: Option<Vec<u8>>,
+    transfer: Option<ArchiveTransfer>,
+    pending_folder: Option<(UiAction, u64)>,
     legacy_handoff_detected: bool,
     device_control: Option<Arc<Controller<AndroidJniSecrets>>>,
 }
@@ -529,13 +531,31 @@ impl ActorState {
     }
 
     async fn dispatch_action(&mut self, action: UiAction) -> Reply {
+        let action = self.session.resolve_native_action(action);
+        if (self.transfer.is_some() || self.pending_folder.is_some())
+            && matches!(
+                action,
+                UiAction::SelectBackupFolder
+                    | UiAction::SelectMaintenanceFolder { .. }
+                    | UiAction::ImportArchive
+                    | UiAction::RecoverArchive { .. }
+                    | UiAction::ExportArchive
+                    | UiAction::ExportCopy { .. }
+            )
+        {
+            self.session
+                .engine
+                .set_status("Дождитесь завершения работы с файлом");
+            return Reply::frame(self.render_if_dirty());
+        }
         match action {
             UiAction::None => Reply::none(),
-            UiAction::SelectBackupFolder => {
-                if self.session.key().is_none() {
+            UiAction::SelectBackupFolder | UiAction::SelectMaintenanceFolder { .. } => {
+                if matches!(action, UiAction::SelectBackupFolder) && self.session.key().is_none() {
                     self.session.engine.set_status("Доступ отклонён");
                     return Reply::frame(self.render_if_dirty());
                 }
+                self.pending_folder = Some((action, self.shell.generation()));
                 self.session
                     .engine
                     .set_status("Выбор папки резервных копий...");
@@ -547,14 +567,17 @@ impl ActorState {
                     }],
                 )
             }
-            UiAction::ImportArchive => {
+            UiAction::ImportArchive | UiAction::RecoverArchive { .. } => {
                 if self.session.key().is_none() {
                     self.session.engine.set_status("Доступ отклонён");
                     return Reply::frame(self.render_if_dirty());
                 }
-                self.session
-                    .engine
-                    .set_status("Выбор архива для импорта...");
+                self.transfer = Some(ArchiveTransfer::Import {
+                    action,
+                    bytes: Vec::new(),
+                    generation: self.shell.generation(),
+                });
+                self.session.engine.set_status("Выбор архива...");
                 Reply::with_effects(
                     self.render_if_dirty(),
                     vec![SideEffect::LaunchSaf {
@@ -563,22 +586,28 @@ impl ActorState {
                     }],
                 )
             }
-            UiAction::ExportArchive => match self.session.export_active_archive_bytes().await {
-                Ok((suggested, bytes)) => {
-                    self.pending_export = Some(bytes);
-                    self.session
-                        .engine
-                        .set_status("Выбор файла для экспорта...");
-                    Reply::with_effects(
-                        self.render_if_dirty(),
-                        vec![SideEffect::LaunchSaf {
-                            kind: SAF_KIND_EXPORT,
-                            suggested_name: suggested,
-                        }],
-                    )
+            UiAction::ExportArchive | UiAction::ExportCopy { .. } => {
+                match self.session.export_archive(action).await {
+                    Ok((suggested, bytes)) => {
+                        self.transfer = Some(ArchiveTransfer::Export {
+                            bytes,
+                            offset: 0,
+                            generation: self.shell.generation(),
+                        });
+                        self.session
+                            .engine
+                            .set_status("Выбор файла для экспорта...");
+                        Reply::with_effects(
+                            self.render_if_dirty(),
+                            vec![SideEffect::LaunchSaf {
+                                kind: SAF_KIND_EXPORT,
+                                suggested_name: suggested,
+                            }],
+                        )
+                    }
+                    Err(_) => Reply::frame(self.render_if_dirty()),
                 }
-                Err(_) => Reply::frame(self.render_if_dirty()),
-            },
+            }
             UiAction::StartQrScan => {
                 let raw = self.qr.start();
                 let effects = self.convert_qr_effects(raw);
@@ -591,12 +620,16 @@ impl ActorState {
                 self.sync_qr_to_engine();
                 Reply::with_effects(self.render_if_dirty(), effects)
             }
-            UiAction::BootstrapAccess => {
-                let _ = self.bootstrap_local_access_async().await;
-                Reply::frame(self.render_if_dirty())
-            }
             other => {
+                let generation = self.shell.generation();
                 let _ = self.session.apply_action(other, &self.bridge).await;
+                if generation != self.shell.generation()
+                    || self.device_control.is_none() && self.session.key().is_some()
+                {
+                    self.device_control = None;
+                    self.bridge.devices = None;
+                    self.wire_device_secrets();
+                }
                 let mut effects = Vec::new();
                 if let Some(clip) = self.bridge.take_clipboard() {
                     effects.push(SideEffect::CopyClipboard(clip));
@@ -609,113 +642,57 @@ impl ActorState {
         }
     }
 
-    async fn bootstrap_local_access_async(&mut self) -> Result<(), CommandError> {
-        let Some(owner) = self.shell.maintenance_session() else {
-            self.session.engine.set_status("Служба временно недоступна");
-            return Err(CommandError {
-                code: ErrorCode::Unavailable,
-            });
-        };
-        let client = self.shell.command_client();
-        let owner_key = owner.key;
-        let view = match client
-            .execute(random_command_id(), SetupCommand::Inspect {}, &owner_key)
-            .await
-        {
-            CommandResponse::Ok(ok) => ok.result,
-            CommandResponse::Error(err) => {
-                self.session.engine.set_status("Ошибка проверки доступа");
-                return Err(err.error);
-            }
-        };
-        if view.phase == SetupPhase::Available {
-            match client
-                .execute(
-                    random_command_id(),
-                    SetupCommand::Initialize {
-                        expected: view.version,
-                        confirmed: true,
-                    },
-                    &owner_key,
-                )
-                .await
-            {
-                CommandResponse::Ok(_) => {}
-                CommandResponse::Error(err) => {
-                    self.session.engine.set_status("Ошибка настройки доступа");
-                    return Err(err.error);
-                }
-            }
-        } else if view.phase != SetupPhase::Initialized {
-            self.session.engine.set_status("Конфликт настройки доступа");
-            return Err(CommandError {
-                code: ErrorCode::Conflict,
-            });
-        }
-        self.wire_device_secrets();
-        self.session.refresh(&self.bridge).await?;
-        self.session.engine.set_status("Локальный доступ настроен");
-        Ok(())
-    }
-
     async fn handle_saf_folder(&mut self, status: i32, root: Option<String>) -> Reply {
-        if status == 1 {
-            self.session.engine.set_status("Выбор папки отменён");
-            return Reply::frame(self.render_if_dirty());
-        }
-        let (Some(root_uri), Some(key), Some(service)) = (
-            root.filter(|r| !r.is_empty()),
-            self.session.key().map(str::to_owned),
-            self.shell.current_service(),
-        ) else {
-            self.session
+        match (status, self.pending_folder.take(), root) {
+            (1, _, _) => self.session.engine.set_status("Выбор папки отменён"),
+            (0, Some((action, generation)), Some(root))
+                if generation == self.shell.generation() && !root.is_empty() =>
+            {
+                let _ = self.session.accept_folder(action, &self.bridge, root).await;
+            }
+            _ => self
+                .session
                 .engine
-                .set_status("Не удалось выбрать папку резервных копий");
-            return Reply::frame(self.render_if_dirty());
-        };
-        match service
-            .select_backup_folder(&key, Some(root_uri), true)
-            .await
-        {
-            Ok(folder) => {
-                let label = folder.label.clone();
-                self.session
-                    .engine
-                    .set_backup_folder_label(Some(label.clone()));
-                self.session
-                    .engine
-                    .set_status(format!("Папка резервных копий: {label}"));
-            }
-            Err(_) => {
-                self.session
-                    .engine
-                    .set_status("Папка резервных копий недоступна");
-            }
+                .set_status("Не удалось выбрать папку резервных копий"),
         }
         Reply::frame(self.render_if_dirty())
     }
 
-    async fn handle_saf_import(&mut self, status: i32, data: Option<Vec<u8>>) -> Reply {
-        if status == 1 {
-            self.session.engine.set_status("Импорт отменён");
-            return Reply::frame(self.render_if_dirty());
+    async fn handle_saf_import(&mut self, status: i32, total: usize) -> Reply {
+        if !matches!(self.transfer, Some(ArchiveTransfer::Import { .. })) {
+            return Reply::none();
         }
-        if status != 0 {
-            self.session.engine.set_status("Не удалось открыть архив");
-            return Reply::frame(self.render_if_dirty());
+        match (status, self.transfer.take()) {
+            (1, _) => self.session.engine.set_status("Выбор архива отменён"),
+            (
+                0,
+                Some(ArchiveTransfer::Import {
+                    action,
+                    generation,
+                    bytes,
+                }),
+            ) if generation == self.shell.generation() && total > 0 && bytes.len() == total => {
+                let _ = self.session.accept_archive(action, bytes).await;
+            }
+            _ => self
+                .session
+                .engine
+                .set_status("Не удалось прочитать архив целиком"),
         }
-        let Some(bytes) = data else {
-            self.session.engine.set_status("Не удалось открыть архив");
-            return Reply::frame(self.render_if_dirty());
-        };
-        let _ = self.session.import_archive_bytes(&bytes).await;
         Reply::frame(self.render_if_dirty())
     }
 
     fn handle_saf_export(&mut self, status: i32, label: Option<String>) -> Reply {
-        self.pending_export = None;
+        if !matches!(self.transfer, Some(ArchiveTransfer::Export { .. })) {
+            return Reply::none();
+        }
+        let complete = matches!(
+            self.transfer.take(),
+            Some(ArchiveTransfer::Export { bytes, offset, generation })
+                if generation == self.shell.generation() && offset > 0 && offset == bytes.len()
+        );
         match status {
-            0 => {
+            0 if complete => {
                 let target = label.unwrap_or_else(|| "архив".to_owned());
                 self.session
                     .engine
@@ -749,7 +726,7 @@ impl ActorState {
             ActiveScreen::Search => "search",
             ActiveScreen::Trash => "trash",
             ActiveScreen::Tags => "tags",
-            ActiveScreen::Connections => "connections",
+            ActiveScreen::Panel => "connections",
         };
         let modal = if self.qr.is_active() {
             "qr"
@@ -867,11 +844,10 @@ impl AndroidNativeHost {
                     let _ = init_tx.send(None);
                     return;
                 };
-                let handle = rt.handle().clone();
                 rt.block_on(async move {
                     let directory = PathBuf::from(&files_for_thread).join("product");
                     let shell = Arc::new(open_shell(&directory).await);
-                    let bridge = AndroidBridge::new(shell.clone(), handle);
+                    let bridge = AndroidBridge::new(shell.clone());
                     let client_state = shell.client_state_store().ok();
                     let mut session =
                         NativeSession::new(app_title, shell.command_client(), client_state);
@@ -886,7 +862,8 @@ impl AndroidNativeHost {
                         qr_phase_atomic: qr_phase_actor,
                         qr_timeout_task: None,
                         tx_self: tx_actor,
-                        pending_export: None,
+                        transfer: None,
+                        pending_folder: None,
                         legacy_handoff_detected: false,
                         device_control: None,
                     };
@@ -906,7 +883,7 @@ impl AndroidNativeHost {
                                 None => break,
                             },
                             _ = autosave_tick.tick() => {
-                                if actor.session.poll_connections(&actor.bridge).await || (actor.session.engine.editor.is_some()
+                                if actor.session.poll_panels(&actor.bridge).await || (actor.session.engine.editor.is_some()
                                     && actor.session.poll_autosave().await)
                                 {
                                     jni::host_notify_frame();
@@ -1033,8 +1010,17 @@ impl AndroidNativeHost {
                                 let res = actor.handle_saf_import(status, data).await;
                                 let _ = reply.send(res);
                             }
-                            ActorMsg::TakePendingExport(reply) => {
-                                let _ = reply.send(actor.pending_export.take());
+                            ActorMsg::ImportChunk(offset, chunk, reply) => {
+                                let valid = actor.transfer.as_mut().is_some_and(|t| {
+                                    t.append(actor.shell.generation(), offset, chunk)
+                                });
+                                let _ = reply.send(valid);
+                            }
+                            ActorMsg::ExportChunk(offset, reply) => {
+                                let chunk = actor.transfer.as_mut().and_then(|t| {
+                                    t.read(actor.shell.generation(), offset)
+                                });
+                                let _ = reply.send(chunk);
                             }
                             ActorMsg::SafExportResult(status, label, reply) => {
                                 let res = actor.handle_saf_export(status, label);
@@ -1128,7 +1114,7 @@ impl AndroidNativeHost {
         Some(initial_frame)
     }
 
-    pub fn with_live(work: impl FnOnce(LiveHandle) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+    pub fn with_live<T>(work: impl FnOnce(LiveHandle) -> Option<T>) -> Option<T> {
         let handle = {
             let guard = HOST.lock().ok()?;
             let client = guard.as_ref()?;
@@ -1278,16 +1264,22 @@ impl LiveHandle {
         self.roundtrip(|r| ActorMsg::SafFolderResult(status, root, r))
     }
 
-    pub fn saf_import_result(&self, status: i32, data: Option<Vec<u8>>) -> Option<Vec<u8>> {
-        self.roundtrip(|r| ActorMsg::SafImportResult(status, data, r))
+    pub fn import_chunk(&self, offset: usize, chunk: Vec<u8>) -> Option<bool> {
+        let (tx, rx) = std_mpsc::sync_channel(1);
+        self.tx
+            .send(ActorMsg::ImportChunk(offset, chunk, tx))
+            .ok()?;
+        rx.recv().ok()
     }
 
-    pub fn take_pending_export(&self) -> Option<Vec<u8>> {
-        let (rtx, rrx) = std_mpsc::sync_channel(1);
-        if self.tx.send(ActorMsg::TakePendingExport(rtx)).is_err() {
-            return None;
-        }
-        rrx.recv().ok().flatten()
+    pub fn saf_import_result(&self, status: i32, total: usize) -> Option<Vec<u8>> {
+        self.roundtrip(|r| ActorMsg::SafImportResult(status, total, r))
+    }
+
+    pub fn export_chunk(&self, offset: usize) -> Option<Vec<u8>> {
+        let (tx, rx) = std_mpsc::sync_channel(1);
+        self.tx.send(ActorMsg::ExportChunk(offset, tx)).ok()?;
+        rx.recv().ok().flatten()
     }
 
     pub fn saf_export_result(&self, status: i32, label: Option<String>) -> Option<Vec<u8>> {

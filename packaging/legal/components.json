@@ -5,7 +5,7 @@
     "Cargo.lock": "29ac44dcf8de43f4ab23cd020fcce1b23e76a91491067ef3979cd317674a969d",
     "Cargo.toml": "494308d66729f251321e0ed60a2ba2d8c3109d9b387fb4112d73a8fa06255342",
     "crates/core/Cargo.toml": "49907dc78a514a4bcc6e47e7ec9685a91e2e5f12d89c6575edac6a56a9e70674",
-    "crates/storage/Cargo.toml": "27ccca7dec540661b07d78ca7e0002ba0e79e41a9d722b9e26e348cc632d61bd",
+    "crates/storage/Cargo.toml": "40d747dd74b99f5c00c71f6d8529fbcb941d057440aa13a43bb7545e415ee0e2",
     "crates/adapters/Cargo.toml": "f57fafe969491cf21dff9737f022c1c040e32ac780b5c244ac6e94d5b4c49a8b",
     "crates/ui/Cargo.toml": "5c38c1a6f400dfd8a09fea0409f1f0be44dde3a5d22fe8b8448963dc556b3f4e",
     "ui/src-tauri/Cargo.lock": "647365f62e13aedaa2ee173b9b5ccfcede725cb801f4e2ed7b9723e8743e4222",

@@ -28,7 +28,6 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.max
@@ -147,7 +146,10 @@ class MainActivity : Activity() {
         setContentView(rootContainer)
 
         val appLabel = applicationInfo.loadLabel(packageManager)?.toString()?.ifBlank { "ZeDone" } ?: "ZeDone"
-        val dataRoot = File(applicationInfo.dataDir).canonicalFile
+        val probe = probeDirectory?.takeIf {
+            applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        }
+        val dataRoot = (probe ?: File(applicationInfo.dataDir)).canonicalFile
         val legacyWebViewDir = File(dataRoot, "app_webview/Default").absolutePath
         val dataRootPath = dataRoot.absolutePath
 
@@ -458,7 +460,7 @@ class MainActivity : Activity() {
         if (safInFlight) {
             when (kind) {
                 SAF_KIND_FOLDER -> applyEncoded(NativeBridge.nativeSafFolderResult(2, null), "saf_busy")
-                SAF_KIND_IMPORT -> applyEncoded(NativeBridge.nativeSafImportResult(2, null), "saf_busy")
+                SAF_KIND_IMPORT -> applyEncoded(NativeBridge.nativeSafImportResult(2, 0), "saf_busy")
                 SAF_KIND_EXPORT -> applyEncoded(NativeBridge.nativeSafExportResult(2, null), "saf_busy")
             }
             return
@@ -498,7 +500,7 @@ class MainActivity : Activity() {
             safInFlight = false
             when (kind) {
                 SAF_KIND_FOLDER -> applyEncoded(NativeBridge.nativeSafFolderResult(2, null), "saf_err")
-                SAF_KIND_IMPORT -> applyEncoded(NativeBridge.nativeSafImportResult(2, null), "saf_err")
+                SAF_KIND_IMPORT -> applyEncoded(NativeBridge.nativeSafImportResult(2, 0), "saf_err")
                 SAF_KIND_EXPORT -> applyEncoded(NativeBridge.nativeSafExportResult(2, null), "saf_err")
             }
         }
@@ -540,36 +542,30 @@ class MainActivity : Activity() {
             REQ_SAF_IMPORT -> {
                 safInFlight = false
                 if (resultCode != RESULT_OK) {
-                    applyEncoded(NativeBridge.nativeSafImportResult(1, null), "saf_import_cancel")
+                    applyEncoded(NativeBridge.nativeSafImportResult(1, 0), "saf_import_cancel")
                     return
                 }
                 val uri = data?.data
                 ioWorker.execute {
-                    val bytes = try {
+                    val total = try {
                         require(uri != null && uri.scheme == "content")
                         val input = contentResolver.openInputStream(uri) ?: throw java.io.IOException()
                         val transfer = SnapshotTransfer(MAX_ARCHIVE_BYTES, input = input)
-                        val out = ByteArrayOutputStream()
                         try {
                             while (true) {
-                                val chunk = transfer.read(out.size())
-                                if (chunk.archive.isNotEmpty()) {
-                                    out.write(decodeHex(chunk.archive))
-                                }
+                                val offset = transfer.offset
+                                val chunk = transfer.read(offset)
+                                if (chunk.bytes.isNotEmpty()) check(NativeBridge.nativeImportChunk(offset, chunk.bytes))
                                 if (chunk.done) break
                             }
-                            out.toByteArray()
+                            transfer.offset
                         } finally {
                             transfer.close(false)
                         }
                     } catch (_: Exception) {
-                        null
+                        0
                     }
-                    val updated = if (bytes != null) {
-                        NativeBridge.nativeSafImportResult(0, bytes)
-                    } else {
-                        NativeBridge.nativeSafImportResult(2, null)
-                    }
+                    val updated = NativeBridge.nativeSafImportResult(if (total > 0) 0 else 2, total)
                     runOnUiThread {
                         if (!isFinishing && !isDestroyed) {
                             applyEncoded(updated, "saf_import_done")
@@ -580,47 +576,30 @@ class MainActivity : Activity() {
             REQ_SAF_EXPORT -> {
                 safInFlight = false
                 if (resultCode != RESULT_OK) {
-                    NativeBridge.nativeTakePendingExport()
                     applyEncoded(NativeBridge.nativeSafExportResult(1, null), "saf_export_cancel")
                     return
                 }
                 val uri = data?.data
                 ioWorker.execute {
-                    val bytes = NativeBridge.nativeTakePendingExport()
                     val ok = try {
-                        require(uri != null && uri.scheme == "content" && bytes != null && bytes.isNotEmpty() && bytes.size <= MAX_ARCHIVE_BYTES)
-                        val output = contentResolver.openOutputStream(uri, "w") ?: throw java.io.IOException()
+                        require(uri != null && uri.scheme == "content")
+                        var chunk = NativeBridge.nativeExportChunk(0) ?: throw java.io.IOException()
+                        require(chunk.isNotEmpty())
+                        val output = contentResolver.openOutputStream(uri, "wt") ?: throw java.io.IOException()
                         val transfer = SnapshotTransfer(MAX_ARCHIVE_BYTES, output = output)
-                        var committed = false
                         try {
-                            var offset = 0
-                            while (offset < bytes.size) {
-                                val count = minOf(SnapshotTransfer.CHUNK_BYTES, bytes.size - offset)
-                                transfer.write(offset, encodeHex(bytes, offset, count))
-                                offset += count
+                            while (chunk.isNotEmpty()) {
+                                val offset = transfer.write(transfer.offset, chunk)
+                                chunk = NativeBridge.nativeExportChunk(offset) ?: throw java.io.IOException()
                             }
                             transfer.close(true)
-                            committed = true
                             true
-                        } finally {
-                            if (!committed) {
-                                try {
-                                    transfer.close(false)
-                                } catch (_: Exception) {
-                                }
-                                try {
-                                    DocumentsContract.deleteDocument(contentResolver, uri)
-                                } catch (_: Exception) {
-                                }
-                            }
+                        } catch (error: Exception) {
+                            runCatching { transfer.close(false) }
+                            runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }
+                            throw error
                         }
                     } catch (_: Exception) {
-                        if (uri != null) {
-                            try {
-                                DocumentsContract.deleteDocument(contentResolver, uri)
-                            } catch (_: Exception) {
-                            }
-                        }
                         false
                     }
                     val updated = if (ok) {
@@ -710,28 +689,9 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun encodeHex(bytes: ByteArray, start: Int, count: Int): String {
-        val digits = "0123456789abcdef"
-        val chars = CharArray(count * 2)
-        for (i in 0 until count) {
-            val v = bytes[start + i].toInt() and 255
-            chars[i * 2] = digits[v ushr 4]
-            chars[i * 2 + 1] = digits[v and 15]
-        }
-        return String(chars)
-    }
-
-    private fun decodeHex(hex: String): ByteArray {
-        val out = ByteArray(hex.length / 2)
-        for (i in out.indices) {
-            val hi = Character.digit(hex[i * 2], 16)
-            val lo = Character.digit(hex[i * 2 + 1], 16)
-            out[i] = ((hi shl 4) or lo).toByte()
-        }
-        return out
-    }
-
     companion object {
+        @Volatile
+        internal var probeDirectory: File? = null
         private const val TAG = "ZeDoneAndroid"
         private const val MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
         private const val SAF_KIND_FOLDER = 0

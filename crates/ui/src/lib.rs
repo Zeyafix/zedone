@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 
-mod connections;
 pub mod draw;
 pub mod layout;
 pub mod markdown;
+mod panels;
 pub mod qr_decode;
 pub mod qr_scanner;
 pub mod session;
@@ -42,11 +42,7 @@ mod tests {
 
     use zedone_adapters::{CommandClient, Service, maintenance::Maintenance};
     use zedone_core::{
-        backup_catalog::BackupFolder,
-        cards::CreateCard,
-        columns::CreateColumn,
-        error::{CommandError, ErrorCode},
-        spaces::CreateSpace,
+        cards::CreateCard, columns::CreateColumn, error::ErrorCode, spaces::CreateSpace,
         wire::CommandResponse,
     };
     use zedone_storage::{
@@ -60,7 +56,7 @@ mod tests {
     struct MockBridge {
         state: Mutex<HostSessionState>,
         store: Option<ClientStateStore>,
-        backup_outcome: Mutex<DialogOutcome<BackupFolder>>,
+        backup_outcome: Mutex<DialogOutcome<String>>,
         open_outcome: Mutex<DialogOutcome<Vec<u8>>>,
         save_outcome: Mutex<DialogOutcome<String>>,
         saved_bytes: Mutex<Option<Vec<u8>>>,
@@ -76,13 +72,7 @@ mod tests {
             self.store.clone()
         }
 
-        fn bootstrap_local_access(&self) -> Result<HostCredential, CommandError> {
-            Err(CommandError {
-                code: ErrorCode::Unavailable,
-            })
-        }
-
-        fn select_backup_folder(&self, _key: &str) -> DialogOutcome<BackupFolder> {
+        fn select_backup_folder(&self) -> DialogOutcome<String> {
             self.backup_outcome.lock().expect("lock").clone()
         }
 
@@ -264,7 +254,7 @@ mod tests {
                 .await
                 .expect("cancel backup dialog")
         );
-        assert!(session.engine.backup_folder_label.is_none());
+        assert!(session.engine.backup_folder_label.is_some());
 
         *bridge.backup_outcome.lock().expect("lock") = DialogOutcome::Unavailable;
         assert!(
@@ -274,22 +264,20 @@ mod tests {
                 .is_err()
         );
 
-        *bridge.backup_outcome.lock().expect("lock") = DialogOutcome::Selected(BackupFolder {
-            id: "f1".to_owned(),
-            label: "D:\\Backups".to_owned(),
-            writable: true,
-        });
+        let selected = tempfile::tempdir().unwrap();
+        *bridge.backup_outcome.lock().expect("lock") =
+            DialogOutcome::Selected(selected.path().to_string_lossy().into_owned());
         assert!(
             session
                 .apply_action(UiAction::SelectBackupFolder, bridge.as_ref())
                 .await
                 .expect("selected backup folder")
         );
-        assert_eq!(
+        assert_ne!(
             session.engine.backup_folder_label.as_deref(),
-            Some("D:\\Backups")
+            selected.path().to_str()
         );
-
+        assert!(session.engine.status_message.contains("добавлена"));
         assert!(
             session
                 .apply_action(UiAction::ExportArchive, bridge.as_ref())

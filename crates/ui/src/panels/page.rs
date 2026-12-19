@@ -11,6 +11,8 @@ struct Row {
 
 #[derive(Default)]
 pub(crate) struct Page {
+    pub admin: bool,
+    pub check_updates_at: Option<i64>,
     pub title: String,
     pub generation: u64,
     pub scroll: f32,
@@ -182,7 +184,7 @@ impl Page {
                     focusable: button,
                     focused,
                     action: if button {
-                        UiAction::ConnectionRow {
+                        UiAction::PanelRow {
                             generation: self.generation,
                             index,
                         }

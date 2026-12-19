@@ -644,7 +644,6 @@ workspace:
         - automerge
         - flate2
         - getrandom
-        - iana-time-zone
         - jiff
         - rusqlite
         - serde
@@ -656,17 +655,18 @@ workspace:
         - zedone-core
       target_dependencies:
         "cfg(unix)":
+          - iana-time-zone
           - rustix
       integration_tests: []
     zedone-ui:
       path: crates/ui
-      source_files: 16
+      source_files: 21
       modules:
-        - connections
         - draw
         - layout
         - lib
         - markdown
+        - panels
         - qr_decode
         - qr_scanner
         - session
@@ -744,7 +744,7 @@ ui:
     - commands.ts
     - indexeddb-intentions.ts
 policies:
-  comment_policy_files: 523
+  comment_policy_files: 528
   comment_violations: 0
   third_party_components:
     total: 517

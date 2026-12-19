@@ -47,13 +47,13 @@ use windows::{
                 GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW, HICON, IDC_ARROW,
                 IsIconic, IsWindowVisible, KillTimer, LoadCursorW, MSG, PostMessageW,
                 PostQuitMessage, RegisterClassExW, SIZE_MINIMIZED, SW_HIDE, SW_RESTORE, SW_SHOW,
-                SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetTimer,
-                SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE,
-                WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DPICHANGED,
-                WM_ENDSESSION, WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDBLCLK,
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-                WM_NCCREATE, WM_PAINT, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_TIMER, WNDCLASSEXW,
-                WS_OVERLAPPEDWINDOW,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetForegroundWindow,
+                SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
+                WINDOW_EX_STYLE, WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
+                WM_DPICHANGED, WM_ENDSESSION, WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN,
+                WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+                WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_TIMER,
+                WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
             },
         },
     },
@@ -189,7 +189,7 @@ impl LiveWindowHandle {
                 0,
                 width_px,
                 height_px,
-                SWP_NOZORDER | SWP_NOACTIVATE,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
             );
         }
     }
@@ -301,6 +301,7 @@ struct HostFlags {
     pending_hide: bool,
     pending_viewport_sync: bool,
     pending_closing: bool,
+    draining: bool,
     applied_dark_bar: Option<bool>,
 }
 
@@ -448,6 +449,7 @@ impl WindowHost {
             let _ = SetFocus(Some(hwnd));
             let _ = UpdateWindow(hwnd);
         }
+        self.drain_deferred_flags();
     }
 
     fn hide_window(&self) {
@@ -473,6 +475,7 @@ impl WindowHost {
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
+        self.drain_deferred_flags();
     }
 
     fn apply_ui_action(&self, action: UiAction) {
@@ -552,29 +555,46 @@ impl WindowHost {
 
     fn drain_deferred_flags(&self) {
         let mut flags = self.flags.get();
-        if flags.pending_closing {
-            flags.pending_closing = false;
-            self.flags.set(flags);
-            self.handle_closing(true);
+        if flags.draining {
             return;
         }
-        if flags.pending_viewport_sync {
-            flags.pending_viewport_sync = false;
-            self.flags.set(flags);
-            self.sync_viewport_into_engine();
-            flags = self.flags.get();
+        flags.draining = true;
+        self.flags.set(flags);
+        loop {
+            let active_ready = self.active.try_borrow().is_ok_and(|guard| guard.is_some());
+            if !active_ready {
+                break;
+            }
+            let mut flags = self.flags.get();
+            if flags.pending_closing {
+                flags.pending_closing = false;
+                self.flags.set(flags);
+                self.handle_closing(true);
+                continue;
+            }
+            if flags.pending_viewport_sync {
+                flags.pending_viewport_sync = false;
+                self.flags.set(flags);
+                self.sync_viewport_into_engine();
+                continue;
+            }
+            if flags.pending_hide {
+                flags.pending_hide = false;
+                self.flags.set(flags);
+                self.hide_window();
+                continue;
+            }
+            if flags.pending_show {
+                flags.pending_show = false;
+                self.flags.set(flags);
+                self.show_window();
+                continue;
+            }
+            break;
         }
-        if flags.pending_hide {
-            flags.pending_hide = false;
-            self.flags.set(flags);
-            self.hide_window();
-            flags = self.flags.get();
-        }
-        if flags.pending_show {
-            flags.pending_show = false;
-            self.flags.set(flags);
-            self.show_window();
-        }
+        let mut flags = self.flags.get();
+        flags.draining = false;
+        self.flags.set(flags);
     }
 
     fn handle_ready(&self) {
@@ -601,8 +621,7 @@ impl WindowHost {
             }
         };
 
-        let bridge =
-            ShellHostBridge::new(app.shell.clone(), runtime.clone(), Some(hwnd.0 as isize));
+        let bridge = ShellHostBridge::new(app.shell.clone(), Some(hwnd.0 as isize));
         let client_state = app.shell.client_state_store().ok();
         let mut session = {
             let _entered = runtime.enter();
@@ -637,10 +656,7 @@ impl WindowHost {
             let _ = SetTimer(Some(hwnd), TIMER_AUTOSAVE, 500, None);
         }
         self.sync_ui(true);
-
-        if self.flags.get().pending_show {
-            self.show_window();
-        }
+        self.drain_deferred_flags();
 
         if let Some(hook) = self.cross.ready_hook.lock().ok().and_then(|mut g| g.take()) {
             std::thread::spawn(move || hook(hook_handle));
@@ -739,6 +755,7 @@ impl WindowHost {
         if changed {
             self.sync_ui(false);
         }
+        self.drain_deferred_flags();
     }
 
     fn editor_text_changed(&self, is_description: bool, text: String) {
@@ -758,6 +775,7 @@ impl WindowHost {
         if changed {
             self.sync_ui(false);
         }
+        self.drain_deferred_flags();
     }
 
     fn handle_back(&self) {
@@ -782,6 +800,7 @@ impl WindowHost {
             self.sync_ui(false);
             self.sync_focus_for_editor(had_editor);
         }
+        self.drain_deferred_flags();
     }
 
     fn poll_autosave(&self) {
@@ -793,8 +812,8 @@ impl WindowHost {
                 return;
             };
             let handle = active.runtime.clone();
-            if active.session.engine.screen == zedone_ui::ActiveScreen::Connections {
-                handle.block_on(active.session.poll_connections(&active.bridge))
+            if active.session.engine.screen == zedone_ui::ActiveScreen::Panel {
+                handle.block_on(active.session.poll_panels(&active.bridge))
             } else if active.session.engine.editor.is_some() {
                 handle.block_on(active.session.poll_autosave())
             } else {
@@ -804,6 +823,7 @@ impl WindowHost {
         if updated {
             self.sync_ui(false);
         }
+        self.drain_deferred_flags();
     }
 
     fn submit_single_line_input(&self) {

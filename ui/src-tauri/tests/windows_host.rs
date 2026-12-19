@@ -16,7 +16,6 @@ use zedone_core::{
     backup_catalog::InspectBackupFolders,
     cards::{CreateCard, EditCard, ListCards, TrashCard},
     columns::CreateColumn,
-    error::ErrorCode,
     spaces::CreateSpace,
     wire::CommandResponse,
 };
@@ -32,8 +31,7 @@ use zedone_shell::{
 };
 use zedone_storage::client_state::{ClientStateStore, EditorDraft};
 use zedone_ui::{
-    DialogOutcome, HostBridge, HostCredential, HostSessionState, NativeSession, Theme, UiAction,
-    random_command_id,
+    DialogOutcome, HostBridge, HostSessionState, NativeSession, Theme, UiAction, random_command_id,
 };
 
 struct SecretsCleanupGuard {
@@ -577,7 +575,7 @@ fn desktop_binary_second_launch_no_browser_agent_endpoints_and_clean_shutdown() 
 struct SimulatedDialogBridge {
     state: HostSessionState,
     store: ClientStateStore,
-    folder_outcome: DialogOutcome<zedone_core::backup_catalog::BackupFolder>,
+    folder_outcome: DialogOutcome<String>,
     open_outcome: DialogOutcome<Vec<u8>>,
     save_outcome: DialogOutcome<String>,
 }
@@ -591,16 +589,7 @@ impl HostBridge for SimulatedDialogBridge {
         Some(self.store.clone())
     }
 
-    fn bootstrap_local_access(&self) -> Result<HostCredential, zedone_core::error::CommandError> {
-        Err(zedone_core::error::CommandError {
-            code: ErrorCode::Unavailable,
-        })
-    }
-
-    fn select_backup_folder(
-        &self,
-        _key: &str,
-    ) -> DialogOutcome<zedone_core::backup_catalog::BackupFolder> {
+    fn select_backup_folder(&self) -> DialogOutcome<String> {
         self.folder_outcome.clone()
     }
 
@@ -639,16 +628,21 @@ async fn native_com_dialogs_persisted_backup_paths_secrets_and_restart_discovery
         )
         .await,
     );
-    let bridge = zedone_shell::windows_host::ShellHostBridge::new(
-        shell.clone(),
-        tokio::runtime::Handle::current(),
-        None,
-    );
-    let cred = tokio::task::spawn_blocking(move || bridge.bootstrap_local_access())
+    let bridge = zedone_shell::windows_host::ShellHostBridge::new(shell.clone(), None);
+    let mut setup = zedone_ui::NativeSession::new("ZeDone", shell.command_client(), None);
+    setup
+        .apply_action(zedone_ui::UiAction::BootstrapAccess, &bridge)
         .await
-        .unwrap()
         .unwrap();
+    let zedone_ui::HostSessionState::Configured {
+        credential: cred, ..
+    } = bridge.session_state()
+    else {
+        panic!("bootstrap")
+    };
     assert!(dir.path().join("local-session.json").is_file());
+    setup.shutdown().await;
+    drop(bridge);
 
     let client = shell.command_client();
     let space = "a".repeat(32);
@@ -1173,6 +1167,12 @@ fn native_windows_219_scenarios_virtualization_and_agent_parity() {
                 }));
 
                 for (button, expected) in [
+                    ("Настройки", "Лицензии и авторство"),
+                    ("Лицензии и авторство", "Сторонние компоненты"),
+                    ("Назад", "Обновления"),
+                    ("Резервные копии и восстановление", "Папки и каталог копий"),
+                    ("Назад", "Очистка установки"),
+                    ("Назад", "Список пространств"),
                     ("Доступ, устройства и конфликты", "Устройства и сопряжение"),
                     ("Устройства и сопряжение", "Начать приём подключений"),
                     ("Назад", "Ключи доступа"),
@@ -1213,5 +1213,292 @@ fn native_windows_219_scenarios_virtualization_and_agent_parity() {
         );
         let hook_res = err_rx.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(hook_res.is_ok(), "{hook_res:?}");
+    }
+}
+
+async fn press_setting(session: &mut NativeSession, bridge: &dyn HostBridge, label: &str) {
+    for _ in 0..50 {
+        let frame = session.engine.render_now();
+        if let Some(node) = frame
+            .semantics
+            .iter()
+            .find(|n| n.focusable && n.label == label)
+        {
+            assert!(
+                session
+                    .apply_action(node.action.clone(), bridge)
+                    .await
+                    .unwrap_or_else(|e| panic!("{label}: {e:?}"))
+            );
+            return;
+        }
+        if !session.engine.scroll_by(0., 280., 100., 200.) {
+            panic!(
+                "missing {label} in {:?}",
+                frame.semantics.iter().map(|n| &n.label).collect::<Vec<_>>()
+            );
+        }
+    }
+    panic!("missing {label}");
+}
+
+#[tokio::test]
+async fn native_setup_maintenance_retry_and_cancelled_cleanup_keep_the_same_installation() {
+    let dir = tempfile::tempdir().unwrap();
+    let backups = tempfile::tempdir().unwrap();
+    let _cleanup = SecretsCleanupGuard {
+        directory: dir.path().to_owned(),
+    };
+    let shell = std::sync::Arc::new(
+        zedone_shell::open_shell_with_backup_default(
+            dir.path(),
+            Some(std::fs::canonicalize(backups.path()).unwrap()),
+        )
+        .await,
+    );
+    let bridge = zedone_shell::windows_host::ShellHostBridge::new(shell.clone(), None);
+    let mut session = NativeSession::new("ZeDone", shell.command_client(), None);
+    session.engine.set_viewport(360., 640.);
+    session.refresh(&bridge).await.unwrap();
+    let file = dir.path().join("local-session.json");
+    std::fs::File::create_new(&file).unwrap();
+    assert!(
+        session
+            .apply_action(UiAction::BootstrapAccess, &bridge)
+            .await
+            .is_err()
+    );
+    assert!(session.key().is_none());
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), 0);
+    std::fs::remove_file(&file).unwrap();
+    for label in ["Проверить ещё раз", "Создать администратора"]
+    {
+        press_setting(&mut session, &bridge, label).await;
+    }
+    let credential = std::fs::read(&file).unwrap();
+    let key = session.key().unwrap().to_owned();
+    let space = "6".repeat(32);
+    assert!(matches!(
+        session
+            .client()
+            .execute(
+                random_command_id(),
+                CreateSpace {
+                    space: space.clone(),
+                    name: "До очистки".into()
+                },
+                &key
+            )
+            .await,
+        CommandResponse::Ok(_)
+    ));
+    session.refresh(&bridge).await.unwrap();
+    for label in [
+        "Настройки",
+        "Обслуживание базы",
+        "Перейти в служебный режим",
+        "Подтвердить",
+    ] {
+        press_setting(&mut session, &bridge, label).await;
+    }
+    assert!(shell.current_service().is_none());
+    assert!(session.key().is_none());
+    assert!(session.engine.spaces.is_empty());
+    for label in [
+        "Повторить запуск базы",
+        "Назад",
+        "Очистка установки",
+        "Только рабочие данные",
+    ] {
+        press_setting(&mut session, &bridge, label).await;
+    }
+    assert!(dir.path().join("zedone.sqlite").is_file());
+    for label in [
+        "Понимаю риск потери последней копии и подтверждаю состав",
+        "Вернуться к составу",
+        "Отменить подготовку очистки",
+    ] {
+        press_setting(&mut session, &bridge, label).await;
+    }
+    assert_eq!(session.space_id(), Some(space.as_str()));
+    assert_eq!(session.engine.space_name, "До очистки");
+    assert_eq!(
+        std::fs::read(dir.path().join("local-session.json")).unwrap(),
+        credential
+    );
+    session.shutdown().await;
+    shell.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn interrupted_full_recovery_and_rollback_wait_for_owner_after_restart() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use zedone_core::{
+        maintenance::{MaintenanceCommand, RecoveryPhase},
+        spaces::SpaceStore,
+    };
+    use zedone_storage::{
+        Storage, access::PendingAccess, migration_backup::BackupLimits, snapshot::SnapshotLimits,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let _cleanup = SecretsCleanupGuard {
+        directory: dir.path().to_owned(),
+    };
+    let path = dir.path().join("zedone.sqlite");
+    let backups = dir.path().join("zedone.sqlite.backups");
+    std::fs::create_dir(&backups).unwrap();
+    let db = Storage::open(&path).await.unwrap();
+    let owner = PendingAccess::generate().unwrap();
+    let old_key: String = owner
+        .credential()
+        .0
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    db.transact(move |tx| {
+        tx.bootstrap_access(&owner)?;
+        tx.create_space(&"1".repeat(32), "Архив до сбоя", owner.subject())?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let bundle = db
+        .prepare_migration_backup(
+            backups,
+            123,
+            BackupLimits {
+                max_database_bytes: 1024 * 1024,
+                max_spaces: 10,
+                max_total_snapshot_bytes: 1024 * 1024,
+                snapshot: SnapshotLimits {
+                    max_bytes: 1024 * 1024,
+                    max_changes: 1000,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    drop(bundle);
+    db.shutdown().await.unwrap();
+    let damaged = b"damaged installation";
+    std::fs::write(&path, damaged).unwrap();
+    let mut expected = damaged.to_vec();
+    for pass in 0..3 {
+        let shell = std::sync::Arc::new(zedone_shell::open_shell(dir.path()).await);
+        let bridge = zedone_shell::windows_host::ShellHostBridge::new(shell.clone(), None);
+        let mut session = NativeSession::new("ZeDone", shell.command_client(), None);
+        session.engine.set_viewport(440., 840.);
+        session.refresh(&bridge).await.unwrap();
+        assert!(session.key().is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), expected);
+        let owner_key = bridge.owner_key().unwrap();
+        for label in ["Настройки", "Обслуживание базы"] {
+            press_setting(&mut session, &bridge, label).await;
+        }
+        if pass != 0 {
+            let label = if pass == 1 {
+                "Продолжить восстановление"
+            } else {
+                "Продолжить возврат состояния"
+            };
+            press_setting(&mut session, &bridge, label).await;
+            assert_eq!(std::fs::read(&path).unwrap(), expected);
+            press_setting(&mut session, &bridge, "Подтвердить").await;
+            assert!(shell.current_service().is_none());
+        }
+        if pass != 1 {
+            assert_eq!(std::fs::read(&path).unwrap(), damaged);
+            let label = session
+                .engine
+                .render_now()
+                .semantics
+                .into_iter()
+                .find(|n| n.label.starts_with("Проверить копию ·"))
+                .unwrap()
+                .label;
+            press_setting(&mut session, &bridge, &label).await;
+            if pass == 0 {
+                press_setting(&mut session, &bridge, "Отменить подготовку").await;
+                assert_eq!(std::fs::read(&path).unwrap(), damaged);
+                press_setting(&mut session, &bridge, &label).await;
+            }
+            press_setting(&mut session, &bridge, "Восстановить базу").await;
+        } else {
+            press_setting(&mut session, &bridge, "Вернуть проблемное состояние").await;
+        }
+        if pass != 2 {
+            expected = std::fs::read(&path).unwrap();
+            let lock = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(3)
+                .open(&path)
+                .unwrap();
+            let confirm = session
+                .engine
+                .render_now()
+                .semantics
+                .into_iter()
+                .find(|n| n.label == "Подтвердить")
+                .unwrap()
+                .action;
+            assert!(session.apply_action(confirm, &bridge).await.is_err());
+            drop(lock);
+            let CommandResponse::Ok(view) = session
+                .client()
+                .execute(
+                    random_command_id(),
+                    MaintenanceCommand::Inspect {},
+                    &owner_key,
+                )
+                .await
+            else {
+                panic!()
+            };
+            assert_eq!(
+                view.result.plan.unwrap().phase,
+                if pass == 0 {
+                    RecoveryPhase::Applying
+                } else {
+                    RecoveryPhase::Reverting
+                }
+            );
+            assert!(!view.result.normal_ready);
+            assert_eq!(std::fs::read(&path).unwrap(), expected);
+            assert!(
+                session
+                    .engine
+                    .render_now()
+                    .semantics
+                    .iter()
+                    .any(|n| n.label.starts_with("Продолжить "))
+            );
+        } else {
+            press_setting(&mut session, &bridge, "Подтвердить").await;
+            press_setting(&mut session, &bridge, "Повторить запуск базы").await;
+            assert_eq!(session.engine.space_name, "Архив до сбоя");
+            assert_eq!(session.space_id(), Some("11111111111111111111111111111111"));
+            assert_ne!(session.key().unwrap(), old_key);
+            let CommandResponse::Error(denied) = session
+                .client()
+                .execute(
+                    random_command_id(),
+                    zedone_core::spaces::ListSpaces {
+                        include_trashed: false,
+                        include_contents: None,
+                    },
+                    &old_key,
+                )
+                .await
+            else {
+                panic!()
+            };
+            assert_eq!(
+                denied.error.code,
+                zedone_core::error::ErrorCode::AccessDenied
+            );
+        }
+        session.shutdown().await;
+        shell.shutdown().await.unwrap();
     }
 }

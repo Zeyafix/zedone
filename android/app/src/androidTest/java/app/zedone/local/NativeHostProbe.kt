@@ -5,6 +5,9 @@ import android.app.Instrumentation
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
@@ -12,7 +15,7 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.UUID
 
-fun verifyNativeHost(instrumentation: Instrumentation) {
+fun verifyNativeHost(instrumentation: Instrumentation, folderProbe: String?) {
     fun <T> main(work: () -> T): T {
         var out: Result<T>? = null
         instrumentation.runOnMainSync { out = runCatching(work) }
@@ -44,7 +47,84 @@ fun verifyNativeHost(instrumentation: Instrumentation) {
         check(clicked) { "TalkBack node not found or failed click: $labelPrefix" }
     }
 
+    fun waitFor(description: String, timeout: Long = 15000, ready: () -> Boolean) {
+        val end = SystemClock.uptimeMillis() + timeout
+        while (SystemClock.uptimeMillis() < end) {
+            if (ready()) return
+            SystemClock.sleep(50)
+        }
+        error("Timeout waiting for $description, status ${snapshot().optString("status_message")}")
+    }
+
+    fun hasButton(activity: MainActivity, label: String) = main {
+        activity.boardView.frame!!.semantics.any { it.clickable && it.label.startsWith(label) }
+    }
+
+    fun exerciseFolder(activity: MainActivity, name: String) {
+        require(name.matches(Regex("ZeDone-227-[0-9a-f]{12}")))
+        val resolver = activity.contentResolver
+        val previous = resolver.persistedUriPermissions.map { it.uri }.toSet()
+        fun grant() = resolver.persistedUriPermissions.singleOrNull {
+            it.uri !in previous && it.uri.authority == "com.android.externalstorage.documents" &&
+                DocumentsContract.getTreeDocumentId(it.uri).substringAfterLast('/').substringAfterLast(':') == name
+        }
+        fun release() {
+            val permission = checkNotNull(grant())
+            resolver.releasePersistableUriPermission(
+                permission.uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+            check(grant() == null)
+        }
+        val count = snapshot().getInt("space_count")
+        clickSemantic(activity, "Настройки")
+        clickSemantic(activity, "Резервные копии")
+        clickSemantic(activity, "Папки и каталог")
+        clickSemantic(activity, "Добавить папку по умолчанию")
+        val location = snapshot().getString("backup_folder")
+        fun openFolder() {
+            repeat(8) {
+                val label = main {
+                    activity.boardView.frame!!.semantics.singleOrNull {
+                        it.clickable && it.label.startsWith("Открыть · ") && it.label.endsWith(name)
+                    }?.label
+                }
+                if (label != null) {
+                    clickSemantic(activity, label)
+                    return
+                }
+                main { activity.applyEncoded(NativeBridge.nativeScroll(0f, 160f, 120f, 240f), "probe_folder") }
+            }
+            error("Missing folder $name")
+        }
+        try {
+            for (button in listOf("Добавить папку", "Выбрать папку заново")) {
+                clickSemantic(activity, button)
+                waitFor("grant for $name", 300000) {
+                    grant() != null && snapshot().getString("status_message").contains(name)
+                }
+                openFolder()
+                check(hasButton(activity, "Вернуться к папкам"))
+                check(!hasButton(activity, "Повторить чтение"))
+                clickSemantic(activity, "Вернуться к папкам")
+                release()
+                openFolder()
+                check(hasButton(activity, "Выбрать папку заново"))
+                check(snapshot().getInt("space_count") == count)
+                check(snapshot().getString("backup_folder") == location)
+            }
+            clickSemantic(activity, "Вернуться к папкам")
+            clickSemantic(activity, "Назад")
+            clickSemantic(activity, "Назад")
+        } finally {
+            if (grant() != null) release()
+        }
+    }
+
     val result = Bundle()
+    val directory = java.io.File(instrumentation.targetContext.cacheDir, "native-probe-${UUID.randomUUID()}")
+    check(directory.mkdir())
+    MainActivity.probeDirectory = directory
     var stage = "launch"
     try {
         var activity = instrumentation.startActivitySync(
@@ -56,10 +136,16 @@ fun verifyNativeHost(instrumentation: Instrumentation) {
 
         stage = "bootstrap-and-board"
         var snap = snapshot()
-        if (snap.getString("view_state") == "unconfigured") {
-            clickSemantic(activity, "Создать администратора")
-            snap = snapshot()
-        }
+        check(snap.getString("view_state") == "unconfigured")
+        val credentials = java.io.File(directory, "product/local-session.json")
+        check(credentials.createNewFile())
+        clickSemantic(activity, "Создать администратора")
+        check(credentials.length() == 0L)
+        check(hasButton(activity, "Проверить ещё раз"))
+        check(credentials.delete())
+        clickSemantic(activity, "Проверить ещё раз")
+        clickSemantic(activity, "Создать администратора")
+        snap = snapshot()
         check(snap.getString("view_state") == "board") { "Expected board view, got ${snap.getString("view_state")}" }
 
         if (snap.getInt("space_count") == 0) {
@@ -92,6 +178,12 @@ fun verifyNativeHost(instrumentation: Instrumentation) {
             }
         }
         check(snap.getInt("card_count") >= 1) { "Expected seeded card on board" }
+
+        if (folderProbe != null) {
+            stage = "native-folder-permission-loss"
+            exerciseFolder(activity, folderProbe)
+            result.putString("zedone_native_folder", "passed")
+        }
 
         stage = "talkback-open-and-edit"
         val cardLabel = main {
@@ -285,8 +377,8 @@ fun verifyNativeHost(instrumentation: Instrumentation) {
         stage = "saf-cancel-and-invalid-archive"
         main {
             activity.applyEncoded(NativeBridge.nativeSafFolderResult(1, null), "saf_folder_cancel")
-            activity.applyEncoded(NativeBridge.nativeSafImportResult(1, null), "saf_import_cancel")
-            activity.applyEncoded(NativeBridge.nativeSafImportResult(0, "invalid".toByteArray()), "saf_import_bad")
+            activity.applyEncoded(NativeBridge.nativeSafImportResult(1, 0), "saf_import_cancel")
+            activity.applyEncoded(NativeBridge.nativeSafImportResult(0, 7), "saf_import_bad")
             activity.applyEncoded(NativeBridge.nativeSafExportResult(1, null), "saf_export_cancel")
         }
         snap = snapshot()
@@ -308,6 +400,33 @@ fun verifyNativeHost(instrumentation: Instrumentation) {
         } finally {
             runCatching { NativeBridge.hostSecretAccess("remove", ns, ProtectedSecrets.SLOT, null) }
         }
+
+        stage = "native-administration"
+        clickSemantic(activity, "Настройки")
+        clickSemantic(activity, "Резервные копии и восстановление")
+        clickSemantic(activity, "Папки и каталог копий")
+        clickSemantic(activity, "Назад")
+        clickSemantic(activity, "Лицензии и авторство")
+        clickSemantic(activity, "Сторонние компоненты")
+        clickSemantic(activity, "Назад")
+        clickSemantic(activity, "Обновления")
+        clickSemantic(activity, "Назад")
+        clickSemantic(activity, "Обслуживание базы")
+        clickSemantic(activity, "Перейти в служебный режим")
+        clickSemantic(activity, "Подтвердить")
+        check(snapshot().getString("view_state") == "unavailable")
+        clickSemantic(activity, "Повторить запуск базы")
+        check(snapshot().getString("view_state") == "board")
+        clickSemantic(activity, "Назад")
+        clickSemantic(activity, "Очистка установки")
+        val original = credentials.readBytes()
+        clickSemantic(activity, "Только рабочие данные")
+        check(snapshot().getString("view_state") == "unavailable")
+        clickSemantic(activity, "Отменить подготовку очистки")
+        check(original.contentEquals(credentials.readBytes()))
+        clickSemantic(activity, "Назад")
+        clickSemantic(activity, "Назад")
+        check(snapshot().getString("view_state") == "board")
 
         stage = "native-connections"
         clickSemantic(activity, "Доступ, устройства и конфликты")
@@ -350,10 +469,84 @@ fun verifyNativeHost(instrumentation: Instrumentation) {
         main { activity.applyEncoded(NativeBridge.nativeQrPermissionResult(999L, false), "qr_perm_deny_stale") }
         check(snapshot().getString("qr_phase") == "idle") { "Stale permission denial corrupted phase" }
 
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            stage = "archive-roundtrip"
+            if (snapshot().getString("screen") == "connections") clickSemantic(activity, "Назад")
+            val resolver = activity.contentResolver
+            val document = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, android.content.ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "ZeDone-${UUID.randomUUID()}.zedspace")
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }))
+            fun pick(button: String, create: Boolean = false, cancel: Boolean = false) {
+                val filter = IntentFilter(if (create) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    addDataType("*/*")
+                }
+                val response = if (cancel) Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+                    else Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(document))
+                val monitor = instrumentation.addMonitor(filter, response, true)
+                try {
+                    clickSemantic(activity, button)
+                    waitFor("document picker $button") { monitor.hits == 1 }
+                } finally {
+                    instrumentation.removeMonitor(monitor)
+                }
+            }
+            try {
+                val previousCount = snapshot().getInt("space_count")
+                pick("Экспортировать архив", create = true)
+                waitFor("export") { snapshot().getString("status_message").startsWith("Экспортировано") }
+                val saved = checkNotNull(resolver.openInputStream(document)).use { it.readBytes() }
+                check(saved.isNotEmpty())
+                pick("Импортировать архив", cancel = true)
+                waitFor("cancel") { snapshot().getString("status_message").contains("отменён") }
+                check(snapshot().getInt("space_count") == previousCount)
+                checkNotNull(resolver.openOutputStream(document, "wt")).use { it.write(saved.copyOf(12)) }
+                pick("Импортировать архив")
+                waitFor("invalid archive") { snapshot().getString("status_message").startsWith("Некорректные") }
+                check(snapshot().getInt("space_count") == previousCount)
+                checkNotNull(resolver.openOutputStream(document, "wt")).use { it.write(saved) }
+                pick("Импортировать архив")
+                waitFor("reimport") { snapshot().getInt("space_count") == previousCount + 1 }
+                stage = "missing-space-recovery"
+                NativeBridge.nativeDebugResetHost()
+                MainActivity.probeDirectory = java.io.File(directory, "reinstalled").also { check(it.mkdir()) }
+                val monitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
+                try {
+                    main { activity.recreate() }
+                    activity = monitor.waitForActivityWithTimeout(10000L) as MainActivity
+                } finally {
+                    instrumentation.removeMonitor(monitor)
+                }
+                waitForFrame(activity)
+                clickSemantic(activity, "Создать администратора")
+                check(snapshot().getInt("space_count") == 0)
+                clickSemantic(activity, "Настройки")
+                clickSemantic(activity, "Резервные копии")
+                pick("Восстановить отсутствующее")
+                waitFor("recovery confirmation") { hasButton(activity, "Восстановить пространство") }
+                clickSemantic(activity, "Отмена")
+                check(snapshot().getInt("space_count") == 0)
+                pick("Восстановить отсутствующее")
+                waitFor("second recovery confirmation") { hasButton(activity, "Восстановить пространство") }
+                clickSemantic(activity, "Восстановить пространство")
+                check(snapshot().getInt("space_count") == 1)
+                result.putString("zedone_archive_roundtrip", "passed")
+            } finally {
+                resolver.delete(document, null, null)
+            }
+        }
         result.putString("zedone_native_host", "passed")
         result.putLong("command_count", snap.getLong("command_count"))
+        NativeBridge.nativeDebugResetHost()
+        MainActivity.probeDirectory = null
+        check(directory.deleteRecursively())
         instrumentation.finish(Activity.RESULT_OK, result)
     } catch (error: Throwable) {
+        NativeBridge.nativeDebugResetHost()
+        MainActivity.probeDirectory = null
+        directory.deleteRecursively()
         result.putString("zedone_native_host", "failed")
         result.putString("stage", stage)
         result.putString("failure", error.toString())

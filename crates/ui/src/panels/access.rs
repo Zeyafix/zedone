@@ -99,7 +99,7 @@ impl NativeSession {
                 break;
             }
         }
-        self.connections.issued = None;
+        self.panels.issued = None;
         self.show_page(p);
         Ok(())
     }
@@ -118,7 +118,7 @@ impl NativeSession {
             p.note("Ключ отозван")
         } else {
             p.note(expiry(g.until));
-            if s.subject == self.connections.subject {
+            if s.subject == self.panels.subject {
                 p.note("Ключ текущего сеанса")
             } else {
                 p.button("Заменить ключ и права", AccessAction::Replace(s.clone()));
@@ -140,7 +140,7 @@ impl NativeSession {
     }
 
     fn grant_page(&mut self) -> Result<()> {
-        let g = self.connections.grant.as_ref().ok_or_else(invalid)?;
+        let g = self.panels.grant.as_ref().ok_or_else(invalid)?;
         let mut p = Page::new("Настройка прав");
         let (label, question) = if let Some(peer) = &g.pair {
             p.note(format!("{} · {}", peer.label, peer.request));
@@ -199,7 +199,7 @@ impl NativeSession {
     }
 
     async fn save_grant(&mut self) -> Result<()> {
-        let g = self.connections.grant.as_ref().ok_or_else(invalid)?;
+        let g = self.panels.grant.as_ref().ok_or_else(invalid)?;
         let scope = g.scope();
         let expires_at_unix_ms = g.until;
         if let Some(peer) = &g.pair {
@@ -245,8 +245,8 @@ impl NativeSession {
         );
         p.button("Скопировать ключ", AccessAction::Copy);
         p.button("Готово", AccessAction::List);
-        self.connections.grant = None;
-        self.connections.issued = Some((snapshot, key));
+        self.panels.grant = None;
+        self.panels.issued = Some((snapshot, key));
         self.show_page(p);
         Ok(())
     }
@@ -268,17 +268,17 @@ impl NativeSession {
                 .await?;
                 return self.access_list().await;
             }
-            Issue => self.connections.grant = Some(Grant::default()),
+            Issue => self.panels.grant = Some(Grant::default()),
             Pair(peer) => {
-                self.connections.grant = Some(Grant {
+                self.panels.grant = Some(Grant {
                     pair: Some(peer),
                     ..Default::default()
                 })
             }
-            Replace(s) => self.connections.grant = Some(Grant::from_snapshot(&s)),
+            Replace(s) => self.panels.grant = Some(Grant::from_snapshot(&s)),
             Save => return self.save_grant().await,
             Copy => {
-                let (issued, key) = self.connections.issued.as_ref().ok_or_else(invalid)?;
+                let (issued, key) = self.panels.issued.as_ref().ok_or_else(invalid)?;
                 let s = self
                     .command(InspectAccess {
                         subject: issued.subject.clone(),
@@ -299,7 +299,7 @@ impl NativeSession {
                 return Ok(());
             }
             other => {
-                let g = self.connections.grant.as_mut().ok_or_else(invalid)?;
+                let g = self.panels.grant.as_mut().ok_or_else(invalid)?;
                 match other {
                     Admin => g.admin = !g.admin,
                     Expiry => {

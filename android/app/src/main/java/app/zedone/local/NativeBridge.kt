@@ -124,13 +124,19 @@ object NativeBridge {
 
     @JvmStatic
     fun hostLaunchSaf(kind: Int, suggestedName: String): Boolean {
-        val activity = activeActivity ?: return false
-        mainHandler.post {
-            if (activeActivity === activity && !activity.isFinishing && !activity.isDestroyed) {
+        if (activeActivity == null) return false
+        return mainHandler.post {
+            val activity = activeActivity
+            if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
                 activity.launchSafPicker(kind, suggestedName)
+            } else {
+                when (kind) {
+                    0 -> nativeSafFolderResult(2, null)
+                    1 -> nativeSafImportResult(2, 0)
+                    2 -> nativeSafExportResult(2, null)
+                }
             }
         }
-        return true
     }
 
     @JvmStatic
@@ -207,10 +213,13 @@ object NativeBridge {
     external fun nativeSafFolderResult(status: Int, root: String?): ByteArray?
 
     @JvmStatic
-    external fun nativeSafImportResult(status: Int, data: ByteArray?): ByteArray?
+    external fun nativeImportChunk(offset: Int, data: ByteArray): Boolean
 
     @JvmStatic
-    external fun nativeTakePendingExport(): ByteArray?
+    external fun nativeSafImportResult(status: Int, total: Int): ByteArray?
+
+    @JvmStatic
+    external fun nativeExportChunk(offset: Int): ByteArray?
 
     @JvmStatic
     external fun nativeSafExportResult(status: Int, label: String?): ByteArray?

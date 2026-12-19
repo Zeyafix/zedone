@@ -19,7 +19,7 @@ internal class SnapshotTransfer(
     private var ended = false
     private var closed = false
 
-    data class Chunk(val archive: String, val offset: Int, val done: Boolean)
+    data class Chunk(val bytes: ByteArray, val done: Boolean)
 
     fun read(expected: Int): Chunk {
         check(!closed && input != null && !ended && expected == offset)
@@ -35,28 +35,13 @@ internal class SnapshotTransfer(
             count += size
         }
         if (count > limit - offset || count + offset == 0) throw InvalidSnapshot()
-        val digits = "0123456789abcdef"
-        val hex = CharArray(count * 2)
-        for (i in 0 until count) {
-            val byte = buffer[i].toInt() and 255
-            hex[i * 2] = digits[byte ushr 4]
-            hex[i * 2 + 1] = digits[byte and 15]
-        }
         offset += count
-        return Chunk(String(hex), offset, ended)
+        return Chunk(if (count == buffer.size) buffer else buffer.copyOf(count), ended)
     }
 
-    fun write(expected: Int, archive: String): Int {
+    fun write(expected: Int, bytes: ByteArray): Int {
         check(!closed && output != null && expected == offset)
-        require(archive.isNotEmpty() && archive.length % 2 == 0 && archive.length <= CHUNK_BYTES * 2)
-        require(archive.length / 2 <= limit - offset)
-        val bytes = ByteArray(archive.length / 2)
-        for (i in bytes.indices) {
-            val high = "0123456789abcdef".indexOf(archive[i * 2])
-            val low = "0123456789abcdef".indexOf(archive[i * 2 + 1])
-            require(high >= 0 && low >= 0)
-            bytes[i] = ((high shl 4) or low).toByte()
-        }
+        require(bytes.size in 1..CHUNK_BYTES && bytes.size <= limit - offset)
         output.write(bytes)
         offset += bytes.size
         return offset

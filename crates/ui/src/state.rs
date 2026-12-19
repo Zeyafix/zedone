@@ -10,7 +10,7 @@ use zedone_core::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveScreen {
-    Connections,
+    Panel,
     SpacesList,
     Board,
     Search,

@@ -8,11 +8,9 @@ use std::{
 
 use zedone_adapters::{CommandClient, Service, maintenance::Maintenance};
 use zedone_core::{
-    backup_catalog::BackupFolder,
     cards::{CreateCard, EditCard, ReadCard, TrashCard},
     cleanup::TrashSelection,
     columns::CreateColumn,
-    error::{CommandError, ErrorCode},
     spaces::{CreateSpace, ReadSpace, SpaceState},
     tags::CreateTag,
     wire::CommandResponse,
@@ -64,13 +62,7 @@ impl HostBridge for TestBridge {
         self.store.clone()
     }
 
-    fn bootstrap_local_access(&self) -> Result<HostCredential, CommandError> {
-        Err(CommandError {
-            code: ErrorCode::Unavailable,
-        })
-    }
-
-    fn select_backup_folder(&self, _key: &str) -> DialogOutcome<BackupFolder> {
+    fn select_backup_folder(&self) -> DialogOutcome<String> {
         DialogOutcome::Cancelled
     }
 
@@ -96,6 +88,7 @@ impl HostBridge for TestBridge {
 }
 
 struct TestEnv {
+    storage: Storage,
     _dir: tempfile::TempDir,
     key: String,
     client: CommandClient,
@@ -120,7 +113,7 @@ async fn setup_env() -> TestEnv {
         .transact(move |ctx| ctx.bootstrap_access(&access))
         .await
         .expect("bootstrap");
-    let service = Service::new(storage);
+    let service = Service::new(storage.clone());
     let maintenance = Maintenance::open(db_path.clone(), Some(service.clone()), None)
         .await
         .expect("maintenance");
@@ -139,6 +132,7 @@ async fn setup_env() -> TestEnv {
         store.clone(),
     ));
     TestEnv {
+        storage,
         _dir: dir,
         key,
         client,
@@ -1263,11 +1257,21 @@ async fn emit_native_ui_impact_json() {
             .expect("connections");
         let connections = summarize_frame(&session.engine.render_now());
         session
-            .apply_action(UiAction::ConnectionBack, env.bridge.as_ref())
+            .apply_action(UiAction::PanelBack, env.bridge.as_ref())
             .await
             .expect("return from connections");
 
+        session
+            .apply_action(UiAction::OpenAdministration, env.bridge.as_ref())
+            .await
+            .unwrap();
+        let settings = summarize_frame(&session.engine.render_now());
+        session
+            .apply_action(UiAction::PanelBack, env.bridge.as_ref())
+            .await
+            .unwrap();
         for (name, val) in [
+            ("settings", settings),
             ("connections", connections),
             ("spaces_list", spaces_list),
             ("board", board),
@@ -1357,4 +1361,671 @@ async fn emit_native_ui_impact_json() {
 
     session.shutdown().await;
     env.maintenance.shutdown().await.expect("shutdown");
+}
+
+fn panel_button(session: &mut NativeSession, prefix: &str) -> UiAction {
+    session.engine.scroll_by(0., -100000., 140., 240.);
+    loop {
+        let frame = session.engine.render_now();
+        if let Some(node) = frame
+            .semantics
+            .iter()
+            .find(|n| n.focusable && n.label.starts_with(prefix))
+        {
+            return session.resolve_native_action(node.action.clone());
+        }
+        if !session.engine.scroll_by(0., 200., 140., 240.) {
+            panic!(
+                "missing {prefix} in {:?}",
+                frame.semantics.iter().map(|n| &n.label).collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+async fn press(session: &mut NativeSession, env: &TestEnv, labels: &[&str]) {
+    for label in labels {
+        let action = panel_button(session, label);
+        assert!(
+            session
+                .apply_action(action, env.bridge.as_ref())
+                .await
+                .unwrap_or_else(|e| panic!("{label} {e:?}"))
+        );
+    }
+}
+
+async fn admin_board(env: &TestEnv, space: &str) -> NativeSession {
+    assert!(matches!(
+        env.client
+            .execute(
+                fixed_cmd_id(1),
+                CreateSpace {
+                    space: space.into(),
+                    name: "Исходное".into()
+                },
+                &env.key
+            )
+            .await,
+        CommandResponse::Ok(_)
+    ));
+    let mut session = NativeSession::new("ZeDone", env.client.clone(), Some(env.store.clone()));
+    session.engine.set_viewport(360., 590.);
+    session.refresh(env.bridge.as_ref()).await.unwrap();
+    session
+}
+
+#[tokio::test]
+async fn missing_recovery_preserves_identity_and_rejects_corruption_duplicate_and_stale_confirmation()
+ {
+    use zedone_core::{error::ErrorCode, recovery::InspectRecovery};
+    let source = setup_env().await;
+    let original = fixed_id(0xaa, 1);
+    let mut a = admin_board(&source, &original).await;
+    let (_, archive) = a.export_active_archive_bytes().await.unwrap();
+    let env = setup_env().await;
+    let other = fixed_id(0xbb, 1);
+    let mut b = admin_board(&env, &other).await;
+    press(&mut b, &env, &["Настройки", "Резервные копии"]).await;
+    let missing = panel_button(&mut b, "Восстановить отсутствующее");
+    assert!(
+        b.accept_archive(missing.clone(), vec![0; 64])
+            .await
+            .is_err()
+    );
+    assert_eq!(b.space_id(), Some(other.as_str()));
+    b.accept_archive(missing.clone(), archive.clone())
+        .await
+        .unwrap();
+    let stale = panel_button(&mut b, "Восстановить пространство");
+    press(&mut b, &env, &["Отмена"]).await;
+    assert!(!b.apply_action(stale, env.bridge.as_ref()).await.unwrap());
+    assert_eq!(b.engine.spaces.len(), 1);
+    b.accept_archive(missing.clone(), archive.clone())
+        .await
+        .unwrap();
+    press(&mut b, &env, &["Восстановить пространство"]).await;
+    assert_eq!(b.space_id(), Some(original.as_str()));
+    assert_eq!(b.engine.spaces.len(), 2);
+    assert_eq!(
+        b.accept_archive(missing, archive.clone())
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::StaleState
+    );
+    press(&mut b, &env, &["Настройки", "Резервные копии"]).await;
+    let restore = panel_button(&mut b, "Восстановить текущее");
+    b.accept_archive(restore.clone(), vec![0; 64])
+        .await
+        .unwrap();
+    let replace = panel_button(&mut b, "Заменить содержимое");
+    assert!(b.apply_action(replace, env.bridge.as_ref()).await.is_err());
+    press(&mut b, &env, &["Отмена"]).await;
+    b.accept_archive(restore.clone(), archive.clone())
+        .await
+        .unwrap();
+    assert!(matches!(
+        env.client
+            .execute(
+                fixed_cmd_id(2),
+                CreateColumn {
+                    space: original.clone(),
+                    column: fixed_id(0xcc, 1),
+                    name: "Изменение агента".into()
+                },
+                &env.key
+            )
+            .await,
+        CommandResponse::Ok(_)
+    ));
+    let replace = panel_button(&mut b, "Заменить содержимое");
+    assert_eq!(
+        b.apply_action(replace, env.bridge.as_ref())
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::StaleState
+    );
+    press(&mut b, &env, &["Отмена"]).await;
+    b.accept_archive(restore, archive.clone()).await.unwrap();
+    press(&mut b, &env, &["Заменить содержимое"]).await;
+    assert!(b.engine.columns.is_empty());
+    let CommandResponse::Ok(state) = env
+        .client
+        .execute(
+            fixed_cmd_id(3),
+            InspectRecovery {
+                space: original.clone(),
+            },
+            &env.key,
+        )
+        .await
+    else {
+        panic!()
+    };
+    assert!(state.result.paused && state.result.backup.is_some());
+    press(
+        &mut b,
+        &env,
+        &[
+            "Настройки",
+            "Резервные копии",
+            "Ежедневные",
+            "Вернуть состояние",
+            "Заменить содержимое",
+        ],
+    )
+    .await;
+    assert_eq!(b.engine.columns[0].name, "Изменение агента");
+    press(
+        &mut b,
+        &env,
+        &[
+            "Настройки",
+            "Резервные копии",
+            "Ежедневные",
+            "Возобновить синхронизацию",
+            "Подтвердить",
+        ],
+    )
+    .await;
+    let CommandResponse::Ok(state) = env
+        .client
+        .execute(
+            fixed_cmd_id(4),
+            InspectRecovery { space: original },
+            &env.key,
+        )
+        .await
+    else {
+        panic!()
+    };
+    assert!(!state.result.paused);
+    b.accept_archive(UiAction::ImportArchive, archive)
+        .await
+        .unwrap();
+    assert_eq!(b.engine.spaces.len(), 3);
+    b.shutdown().await;
+    env.maintenance.shutdown().await.unwrap();
+    a.shutdown().await;
+    source.maintenance.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn settings_read_authoritative_update_channel_and_offline_failure_without_network() {
+    use zedone_core::updates::{UpdateChannel, UpdateCommand, UpdateFailure};
+    let env = setup_env().await;
+    let mut session = admin_board(&env, &fixed_id(0xaa, 1)).await;
+    press(
+        &mut session,
+        &env,
+        &[
+            "Настройки",
+            "Обновления",
+            "Выбрать Nightly",
+            "Отключить автоматическую проверку",
+            "Проверить сейчас",
+        ],
+    )
+    .await;
+    let attempt = env.storage.update_tick().await.unwrap().unwrap();
+    env.storage
+        .update_finish(attempt, Err((UpdateFailure::Network, 0)))
+        .await
+        .unwrap();
+    press(&mut session, &env, &["Обновить сведения"]).await;
+    assert!(
+        session
+            .engine
+            .render_now()
+            .semantics
+            .iter()
+            .any(|n| n.label.contains("Нет связи с сервером"))
+    );
+    let CommandResponse::Ok(view) = env
+        .client
+        .execute(fixed_cmd_id(2), UpdateCommand::Inspect {}, &env.key)
+        .await
+    else {
+        panic!()
+    };
+    assert!(!view.result.automatic);
+    assert_eq!(view.result.channel, UpdateChannel::Nightly);
+    assert_eq!(view.result.failure, Some(UpdateFailure::Network));
+    press(
+        &mut session,
+        &env,
+        &[
+            "Выбрать стабильный",
+            "Включить автоматическую",
+            "Назад",
+            "Лицензии и авторство",
+            "Сторонние компоненты",
+            "cargo:adler2",
+        ],
+    )
+    .await;
+    assert!(
+        session
+            .engine
+            .render_now()
+            .semantics
+            .iter()
+            .any(|n| n.label.starts_with("Source: "))
+    );
+    assert!(env.bridge.opened_urls.lock().unwrap().is_empty());
+    session.shutdown().await;
+    env.maintenance.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn daily_backup_cancellation_and_deletion_are_visible_in_command_api() {
+    use zedone_core::backups::InspectDailyBackups;
+    let env = setup_env().await;
+    let space = fixed_id(0xaa, 1);
+    let mut session = admin_board(&env, &space).await;
+    env.storage.daily_tick(true).await.unwrap();
+    press(
+        &mut session,
+        &env,
+        &[
+            "Настройки",
+            "Резервные копии",
+            "Ежедневные",
+            "Удалить ежедневную",
+            "Отмена",
+        ],
+    )
+    .await;
+    let CommandResponse::Ok(view) = env
+        .client
+        .execute(
+            fixed_cmd_id(2),
+            InspectDailyBackups {
+                space: space.clone(),
+            },
+            &env.key,
+        )
+        .await
+    else {
+        panic!()
+    };
+    assert_eq!(view.result.copies.len(), 1);
+    press(
+        &mut session,
+        &env,
+        &[
+            "Резервные копии",
+            "Ежедневные",
+            "Удалить ежедневную",
+            "Подтвердить",
+        ],
+    )
+    .await;
+    let CommandResponse::Ok(view) = env
+        .client
+        .execute(fixed_cmd_id(3), InspectDailyBackups { space }, &env.key)
+        .await
+    else {
+        panic!()
+    };
+    assert!(view.result.copies.is_empty());
+    session.shutdown().await;
+    env.maintenance.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn registering_a_folder_requires_a_separate_move_and_catalog_export_keeps_the_archive() {
+    use zedone_core::backup_catalog::{InspectBackupFolders, InspectBackupLocation};
+    let env = setup_env().await;
+    let mut session = admin_board(&env, &fixed_id(0xaa, 1)).await;
+    env.storage.daily_tick(true).await.unwrap();
+    let destination = tempfile::tempdir().unwrap();
+    let root = destination.path().to_string_lossy().into_owned();
+    press(
+        &mut session,
+        &env,
+        &["Настройки", "Резервные копии", "Папки и каталог"],
+    )
+    .await;
+    session
+        .accept_folder(UiAction::SelectBackupFolder, env.bridge.as_ref(), root)
+        .await
+        .unwrap();
+    let CommandResponse::Ok(view) = env
+        .client
+        .execute(fixed_cmd_id(2), InspectBackupLocation {}, &env.key)
+        .await
+    else {
+        panic!()
+    };
+    assert!(view.result.is_default);
+    let CommandResponse::Ok(folders) = env
+        .client
+        .execute(fixed_cmd_id(3), InspectBackupFolders {}, &env.key)
+        .await
+    else {
+        panic!()
+    };
+    let label = &folders
+        .result
+        .folders
+        .iter()
+        .find(|f| f.label != view.result.folder)
+        .unwrap()
+        .label;
+    let transfer = format!("Перенести копии в «{label}»");
+    press(
+        &mut session,
+        &env,
+        &[
+            &transfer,
+            "Отмена",
+            &transfer,
+            "Перенести существующие",
+            "Подтвердить",
+        ],
+    )
+    .await;
+    assert_eq!(session.engine.backup_folder_label.as_ref(), Some(label));
+    press(&mut session, &env, &[&format!("Открыть · {label}")]).await;
+    let export = panel_button(&mut session, "Сохранить копию в файл");
+    let (_, bytes) = session.export_archive(export).await.unwrap();
+    assert!(!bytes.is_empty());
+    press(
+        &mut session,
+        &env,
+        &[
+            "Проверить восстановление",
+            "Отмена",
+            "Папки и каталог",
+            &format!("Перенести копии в «{}»", view.result.folder),
+            "Перенести существующие",
+            "Подтвердить",
+            &format!("Забыть папку «{label}»"),
+            "Подтвердить",
+        ],
+    )
+    .await;
+    let CommandResponse::Ok(after) = env
+        .client
+        .execute(fixed_cmd_id(4), InspectBackupLocation {}, &env.key)
+        .await
+    else {
+        panic!()
+    };
+    assert!(after.result.is_default);
+    assert_eq!(after.result.folder, view.result.folder);
+    let CommandResponse::Ok(folders) = env
+        .client
+        .execute(fixed_cmd_id(5), InspectBackupFolders {}, &env.key)
+        .await
+    else {
+        panic!()
+    };
+    assert!(folders.result.folders.iter().all(|f| f.label != *label));
+    session.shutdown().await;
+    env.maintenance.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn catalog_retries_missing_folder_without_moving_backups() {
+    use zedone_core::backup_catalog::{InspectBackupFolders, InspectBackupLocation};
+    let env = setup_env().await;
+    let mut session = admin_board(&env, &fixed_id(0xaa, 1)).await;
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("detachable");
+    std::fs::create_dir(&folder).unwrap();
+    press(
+        &mut session,
+        &env,
+        &["Настройки", "Резервные копии", "Папки и каталог"],
+    )
+    .await;
+    session
+        .accept_folder(
+            UiAction::SelectBackupFolder,
+            env.bridge.as_ref(),
+            folder.to_string_lossy().into_owned(),
+        )
+        .await
+        .unwrap();
+    let CommandResponse::Ok(before) = env
+        .client
+        .execute(fixed_cmd_id(2), InspectBackupLocation {}, &env.key)
+        .await
+    else {
+        panic!()
+    };
+    let CommandResponse::Ok(folders) = env
+        .client
+        .execute(fixed_cmd_id(3), InspectBackupFolders {}, &env.key)
+        .await
+    else {
+        panic!()
+    };
+    let target = folders
+        .result
+        .folders
+        .iter()
+        .find(|f| f.label != before.result.folder)
+        .unwrap();
+    std::fs::remove_dir(&folder).unwrap();
+    press(
+        &mut session,
+        &env,
+        &[&format!("Открыть · {}", target.label), "Повторить чтение"],
+    )
+    .await;
+    assert_eq!(
+        panel_button(&mut session, "Выбрать папку заново"),
+        UiAction::SelectBackupFolder
+    );
+    std::fs::create_dir(&folder).unwrap();
+    press(&mut session, &env, &["Повторить чтение"]).await;
+    assert!(
+        session
+            .engine
+            .render_now()
+            .semantics
+            .iter()
+            .any(|n| n.label.contains("Доступных копий нет"))
+    );
+    let CommandResponse::Ok(after) = env
+        .client
+        .execute(fixed_cmd_id(4), InspectBackupLocation {}, &env.key)
+        .await
+    else {
+        panic!()
+    };
+    assert_eq!(before.result.version, after.result.version);
+    assert!(after.result.is_default);
+}
+
+#[tokio::test]
+async fn cached_releases_follow_the_channel_selected_in_settings_and_the_command_api() {
+    use zedone_core::updates::{UpdateChannel, UpdateCommand, UpdateRelease};
+    use zedone_storage::updates::UpdateFeed;
+    let env = setup_env().await;
+    let mut session = admin_board(&env, &fixed_id(0xaa, 1)).await;
+    press(
+        &mut session,
+        &env,
+        &["Настройки", "Обновления", "Проверить сейчас"],
+    )
+    .await;
+    let release = |version: &str, channel| UpdateRelease {
+        version: version.into(),
+        channel,
+        url: format!("https://github.com/Zeyafix/zedone/releases/tag/v{version}"),
+    };
+    let stable = release("1.2.0.1", UpdateChannel::Stable);
+    let nightly = release("1.3.0.1", UpdateChannel::Nightly);
+    let attempt = env.storage.update_tick().await.unwrap().unwrap();
+    env.storage
+        .update_finish(
+            attempt,
+            Ok(UpdateFeed {
+                stable: Some(stable.clone()),
+                nightly: Some(nightly.clone()),
+                etag: None,
+                unchanged: false,
+            }),
+        )
+        .await
+        .unwrap();
+    for (id, button, expected) in [
+        (2, "Обновить сведения", &stable),
+        (3, "Выбрать Nightly", &nightly),
+        (4, "Выбрать стабильный канал", &stable),
+    ] {
+        press(
+            &mut session,
+            &env,
+            &[button, &format!("Открыть выпуск {}", expected.version)],
+        )
+        .await;
+        let CommandResponse::Ok(view) = env
+            .client
+            .execute(fixed_cmd_id(id), UpdateCommand::Inspect {}, &env.key)
+            .await
+        else {
+            panic!()
+        };
+        assert_eq!(view.result.channel, expected.channel);
+        assert_eq!(view.result.release.unwrap().url, expected.url);
+        assert_eq!(
+            env.bridge.opened_urls.lock().unwrap().last(),
+            Some(&expected.url)
+        );
+    }
+}
+
+#[tokio::test]
+async fn historical_fixtures_and_large_archives_preserve_spaces_and_agree_with_command_api() {
+    use zedone_core::{cards::ListCards, error::ErrorCode};
+
+    const HISTORICAL_DB: &[u8] = include_bytes!("../../storage/tests/fixtures/schema-v1.sqlite");
+    const HISTORICAL_SNAPSHOT: &[u8] = include_bytes!("../../storage/tests/fixtures/space-v1.bin");
+
+    let isolated = tempfile::tempdir().unwrap();
+    let db_path = isolated.path().join("zedone.sqlite");
+    std::fs::write(&db_path, HISTORICAL_DB).unwrap();
+    let storage = Storage::open(&db_path).await.unwrap();
+    storage
+        .read(|ctx| {
+            assert!(ctx.recorded(b"old-command")?.is_some());
+            assert!(ctx.document("Историческое ../ 空間").is_ok());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    storage.shutdown().await.unwrap();
+
+    let env = setup_env().await;
+    let source_space = fixed_id(0xee, 1);
+    let source_col = fixed_id(0xee, 2);
+    let mut session = admin_board(&env, &source_space).await;
+    assert!(matches!(
+        env.client
+            .execute(
+                fixed_cmd_id(10),
+                CreateColumn {
+                    space: source_space.clone(),
+                    column: source_col.clone(),
+                    name: "Большой архив".into(),
+                },
+                &env.key,
+            )
+            .await,
+        CommandResponse::Ok(_)
+    ));
+    let long_body = (0..60)
+        .map(|line| format!("Строка {line:02} исторической проверки"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for index in 0..80u32 {
+        assert!(matches!(
+            env.client
+                .execute(
+                    fixed_cmd_id(100 + index),
+                    CreateCard {
+                        space: source_space.clone(),
+                        column: source_col.clone(),
+                        card: fixed_id(0xef, index + 1),
+                        title: format!("Архивная карточка {index:03}"),
+                        description: long_body.clone(),
+                    },
+                    &env.key,
+                )
+                .await,
+            CommandResponse::Ok(_)
+        ));
+    }
+    session.refresh(env.bridge.as_ref()).await.unwrap();
+    assert_eq!(session.engine.cards.len(), 80);
+
+    let (_, large_archive) = session.export_active_archive_bytes().await.unwrap();
+    assert!(large_archive.len() > 16 * 1024);
+
+    assert!(
+        session
+            .accept_archive(UiAction::ImportArchive, HISTORICAL_SNAPSHOT.to_vec())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        session
+            .accept_archive(
+                UiAction::RecoverArchive { target: None },
+                HISTORICAL_SNAPSHOT.to_vec(),
+            )
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidRequest
+    );
+    assert_eq!(session.engine.spaces.len(), 1);
+    assert_eq!(session.engine.cards.len(), 80);
+
+    let mut truncated = large_archive.clone();
+    truncated.truncate(truncated.len() / 2);
+    assert!(
+        session
+            .accept_archive(UiAction::ImportArchive, truncated)
+            .await
+            .is_err()
+    );
+    assert_eq!(session.engine.spaces.len(), 1);
+
+    assert!(
+        session
+            .accept_archive(UiAction::ImportArchive, large_archive)
+            .await
+            .unwrap()
+    );
+    assert_eq!(session.engine.spaces.len(), 2);
+    let imported_space = session.space_id().unwrap().to_owned();
+    assert_ne!(imported_space, source_space);
+    assert_eq!(session.engine.cards.len(), 80);
+
+    let CommandResponse::Ok(listed) = env
+        .client
+        .execute(
+            fixed_cmd_id(500),
+            ListCards {
+                space: imported_space,
+                include_trashed: false,
+            },
+            &env.key,
+        )
+        .await
+    else {
+        panic!("expected command API card list");
+    };
+    assert_eq!(listed.result.cards.len(), 80);
+
+    session.shutdown().await;
+    env.maintenance.shutdown().await.unwrap();
 }

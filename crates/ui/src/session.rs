@@ -7,7 +7,7 @@ use tokio::sync::watch;
 
 use zedone_adapters::CommandClient;
 use zedone_core::{
-    backup_catalog::{BackupFolder, InspectBackupFolders},
+    backup_catalog::InspectBackupLocation,
     card_history::{AutosaveCard, BeginCardEditing, FinishCardEditing, RestoreCardText},
     cards::{
         CreateCard, EditCard, ReadCard, ReadCardHistory, RestoreCard, SetCardCompleted, TrashCard,
@@ -66,8 +66,10 @@ pub enum DialogOutcome<T> {
 pub trait HostBridge: Send + Sync {
     fn session_state(&self) -> HostSessionState;
     fn client_state_store(&self) -> Option<ClientStateStore>;
-    fn bootstrap_local_access(&self) -> Result<HostCredential, CommandError>;
-    fn select_backup_folder(&self, key: &str) -> DialogOutcome<BackupFolder>;
+    fn owner_key(&self) -> Option<String> {
+        None
+    }
+    fn select_backup_folder(&self) -> DialogOutcome<String>;
     fn open_archive_file(&self) -> DialogOutcome<Vec<u8>>;
     fn save_archive_file(&self, suggested_name: &str, bytes: &[u8]) -> DialogOutcome<String>;
     fn request_hide_window(&self);
@@ -98,7 +100,7 @@ pub struct ActionTelemetry {
 }
 
 pub struct NativeSession {
-    pub(crate) connections: crate::connections::Connections,
+    pub(crate) panels: crate::panels::Panels,
     client: CommandClient,
     client_state: Option<ClientStateStore>,
     scope: Option<ClientScope>,
@@ -195,7 +197,7 @@ impl NativeSession {
             })
         });
         Self {
-            connections: Default::default(),
+            panels: Default::default(),
             client,
             client_state,
             scope: None,
@@ -237,13 +239,14 @@ impl NativeSession {
             self.client_state = bridge.client_state_store();
         }
         let state = bridge.session_state();
-        if !matches!(&state,HostSessionState::Configured{credential,scope} if self.key.as_ref()==Some(&credential.key) && self.scope.as_ref()==scope.as_ref() && self.connections.subject==credential.subject)
+        if !matches!(&state,HostSessionState::Configured{credential,scope} if self.key.as_ref()==Some(&credential.key) && self.scope.as_ref()==scope.as_ref() && self.panels.subject==credential.subject)
         {
-            self.close_connections();
+            self.close_panels();
         }
         match state {
             HostSessionState::Unconfigured => {
                 self.key = None;
+                self.engine.set_backup_folder_label(None);
                 self.scope = None;
                 self.space_id = None;
                 self.engine.set_spaces(Vec::new(), None);
@@ -254,7 +257,10 @@ impl NativeSession {
             }
             HostSessionState::Unavailable { reason } => {
                 self.key = None;
+                self.engine.set_backup_folder_label(None);
                 self.scope = None;
+                self.space_id = None;
+                self.engine.set_spaces(Vec::new(), None);
                 self.engine.set_view_state(HostViewState::Unavailable {
                     reason: reason.clone(),
                 });
@@ -262,17 +268,17 @@ impl NativeSession {
                 return Ok(());
             }
             HostSessionState::Configured { credential, scope } => {
-                self.connections.subject = credential.subject;
+                self.panels.subject = credential.subject;
                 self.key = Some(credential.key);
                 self.scope = scope;
                 self.engine.set_view_state(HostViewState::Board);
             }
         }
         if let Err(e) = self.reload_spaces_and_board().await {
-            self.close_connections();
+            self.close_panels();
             return Err(e);
         }
-        if self.engine.screen == ActiveScreen::Connections {
+        if self.engine.screen == ActiveScreen::Panel {
             return Ok(());
         }
         self.refresh_backup_label().await;
@@ -281,23 +287,12 @@ impl NativeSession {
     }
 
     async fn refresh_backup_label(&mut self) {
-        let Some(key) = self.key.clone() else {
-            return;
-        };
-        if let CommandResponse::Ok(ok) = self
-            .client
-            .execute(random_command_id(), InspectBackupFolders {}, &key)
+        let label = self
+            .command(InspectBackupLocation {})
             .await
-        {
-            let label = ok
-                .result
-                .folders
-                .iter()
-                .find(|f| f.writable)
-                .or_else(|| ok.result.folders.first())
-                .map(|f| f.label.clone());
-            self.engine.set_backup_folder_label(label);
-        }
+            .ok()
+            .map(|location| location.folder);
+        self.engine.set_backup_folder_label(label);
     }
 
     pub async fn reload_spaces_and_board(&mut self) -> Result<u64, CommandError> {
@@ -587,7 +582,7 @@ impl NativeSession {
             return self.apply_action(UiAction::CancelEditor, bridge).await;
         }
         match self.engine.screen {
-            ActiveScreen::Connections => self.apply_action(UiAction::ConnectionBack, bridge).await,
+            ActiveScreen::Panel => self.apply_action(UiAction::PanelBack, bridge).await,
             ActiveScreen::Search => self.apply_action(UiAction::CloseSearch, bridge).await,
             ActiveScreen::Trash => self.apply_action(UiAction::CloseTrash, bridge).await,
             ActiveScreen::Tags => self.apply_action(UiAction::CloseTags, bridge).await,
@@ -605,10 +600,12 @@ impl NativeSession {
         action: UiAction,
         bridge: &dyn HostBridge,
     ) -> Result<bool, CommandError> {
+        let action = self.resolve_native_action(action);
         match action {
-            UiAction::OpenConnections
-            | UiAction::ConnectionBack
-            | UiAction::ConnectionRow { .. } => self.connection_action(action, bridge).await,
+            UiAction::OpenAdministration
+            | UiAction::OpenConnections
+            | UiAction::PanelBack
+            | UiAction::PanelRow { .. } => self.panel_action(action, bridge).await,
             UiAction::None => Ok(false),
             UiAction::ToggleTheme => {
                 self.engine.toggle_theme();
@@ -628,9 +625,14 @@ impl NativeSession {
                 bridge.request_hide_window();
                 Ok(true)
             }
-            UiAction::BootstrapAccess => match bridge.bootstrap_local_access() {
+            UiAction::BootstrapAccess => match self.bootstrap(bridge).await {
                 Ok(_) => {
                     self.refresh(bridge).await?;
+                    if self.key().is_none() {
+                        return Err(CommandError {
+                            code: ErrorCode::Unavailable,
+                        });
+                    }
                     self.engine.set_status("Локальный доступ настроен");
                     Ok(true)
                 }
@@ -1316,19 +1318,10 @@ impl NativeSession {
                 self.open_clear_history(card_id).await?;
                 Ok(true)
             }
-            UiAction::SelectBackupFolder => {
-                let Some(key) = self.key.clone() else {
-                    self.engine.set_status(error_label(ErrorCode::AccessDenied));
-                    return Err(CommandError {
-                        code: ErrorCode::AccessDenied,
-                    });
-                };
-                match bridge.select_backup_folder(&key) {
-                    DialogOutcome::Selected(folder) => {
-                        let label = folder.label.clone();
-                        self.engine.set_backup_folder_label(Some(label.clone()));
-                        self.engine
-                            .set_status(format!("Папка резервных копий: {label}"));
+            UiAction::SelectBackupFolder | UiAction::SelectMaintenanceFolder { .. } => {
+                match bridge.select_backup_folder() {
+                    DialogOutcome::Selected(root) => {
+                        self.accept_folder(action, bridge, root).await?;
                         Ok(true)
                     }
                     DialogOutcome::Cancelled => {
@@ -1344,50 +1337,9 @@ impl NativeSession {
                     }
                 }
             }
-            UiAction::ImportArchive => {
-                let Some(key) = self.key.clone() else {
-                    self.engine.set_status(error_label(ErrorCode::AccessDenied));
-                    return Err(CommandError {
-                        code: ErrorCode::AccessDenied,
-                    });
-                };
+            UiAction::ImportArchive | UiAction::RecoverArchive { .. } => {
                 match bridge.open_archive_file() {
-                    DialogOutcome::Selected(bytes) => {
-                        if bytes.is_empty() || bytes.len() > MAX_ARCHIVE_BYTES {
-                            self.engine.set_status("Архив пустой или превышает лимит");
-                            return Err(CommandError {
-                                code: ErrorCode::InvalidRequest,
-                            });
-                        }
-                        let started = Instant::now();
-                        match self
-                            .client
-                            .execute(
-                                random_command_id(),
-                                ImportSpace {
-                                    archive: Some(hex_bytes(&bytes)),
-                                    upload: None,
-                                },
-                                &key,
-                            )
-                            .await
-                        {
-                            CommandResponse::Ok(ok) => {
-                                let elapsed_us = u64::try_from(started.elapsed().as_micros())
-                                    .unwrap_or(u64::MAX);
-                                self.record_command("space.import", elapsed_us);
-                                self.space_id = Some(ok.result.space);
-                                self.engine.screen = ActiveScreen::Board;
-                                self.reload_spaces_and_board().await?;
-                                self.engine.set_status("Пространство импортировано");
-                                Ok(true)
-                            }
-                            CommandResponse::Error(err) => {
-                                self.engine.set_status(error_label(err.error.code));
-                                Err(err.error)
-                            }
-                        }
-                    }
+                    DialogOutcome::Selected(bytes) => self.accept_archive(action, bytes).await,
                     DialogOutcome::Cancelled => {
                         self.engine.set_status("Импорт отменён");
                         Ok(true)
@@ -1400,39 +1352,8 @@ impl NativeSession {
                     }
                 }
             }
-            UiAction::ExportArchive => {
-                let (Some(key), Some(space_id)) = (self.key.clone(), self.space_id.clone()) else {
-                    self.engine
-                        .set_status("Нет активного пространства для экспорта");
-                    return Ok(false);
-                };
-                let started = Instant::now();
-                let archive_hex = match self
-                    .client
-                    .execute(
-                        random_command_id(),
-                        ExportSpace {
-                            space: space_id.clone(),
-                        },
-                        &key,
-                    )
-                    .await
-                {
-                    CommandResponse::Ok(ok) => ok.result.archive,
-                    CommandResponse::Error(err) => {
-                        self.engine.set_status(error_label(err.error.code));
-                        return Err(err.error);
-                    }
-                };
-                let elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
-                self.record_command("space.export", elapsed_us);
-                let Some(bytes) = decode_hex_archive(&archive_hex) else {
-                    self.engine.set_status("Ошибка формирования архива");
-                    return Err(CommandError {
-                        code: ErrorCode::Unavailable,
-                    });
-                };
-                let suggested = format!("{}.zedspace", self.engine.space_name);
+            UiAction::ExportArchive | UiAction::ExportCopy { .. } => {
+                let (suggested, bytes) = self.export_archive(action).await?;
                 match bridge.save_archive_file(&suggested, &bytes) {
                     DialogOutcome::Selected(path) => {
                         self.engine.set_status(format!("Экспортировано: {path}"));
@@ -1589,13 +1510,13 @@ impl NativeSession {
                     .as_ref()
                     .is_some_and(|m| matches!(m.kind, PromptKind::Connection { .. }))
                 {
-                    return self.connection_action(action, bridge).await;
+                    return self.panel_action(action, bridge).await;
                 }
                 self.submit_prompt_dialog().await?;
                 Ok(true)
             }
             UiAction::CancelPromptDialog => {
-                self.connections.clear_input();
+                self.panels.clear_input();
                 self.engine.prompt_modal = None;
                 self.engine.restore_focus_by_label();
                 Ok(true)
@@ -1678,6 +1599,15 @@ impl NativeSession {
         }
     }
 
+    pub(crate) async fn open_recovered_space(&mut self, space: String) -> Result<(), CommandError> {
+        self.close_panels();
+        self.space_id = Some(space);
+        self.engine.screen = ActiveScreen::Board;
+        self.reload_spaces_and_board().await?;
+        self.engine.set_status("Пространство восстановлено");
+        Ok(())
+    }
+
     pub async fn import_archive_bytes(&mut self, bytes: &[u8]) -> Result<bool, CommandError> {
         let Some(key) = self.key.clone() else {
             self.engine.set_status(error_label(ErrorCode::AccessDenied));
@@ -1708,6 +1638,7 @@ impl NativeSession {
                 let elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
                 self.record_command("space.import", elapsed_us);
                 self.space_id = Some(ok.result.space);
+                self.close_panels();
                 self.engine.screen = ActiveScreen::Board;
                 self.reload_spaces_and_board().await?;
                 self.engine.set_status("Пространство импортировано");
@@ -1717,6 +1648,36 @@ impl NativeSession {
                 self.engine.set_status(error_label(err.error.code));
                 Err(err.error)
             }
+        }
+    }
+
+    pub async fn export_archive(
+        &mut self,
+        action: UiAction,
+    ) -> Result<(String, Vec<u8>), CommandError> {
+        match action {
+            UiAction::ExportArchive => self.export_active_archive_bytes().await,
+            UiAction::ExportCopy {
+                folder,
+                copy,
+                expected,
+            } => {
+                let archive = self
+                    .command(zedone_core::backup_catalog::CatalogRead {
+                        folder,
+                        copy,
+                        expected,
+                    })
+                    .await
+                    .inspect_err(|e| self.engine.set_status(error_label(e.code)))?;
+                let bytes = decode_hex_archive(&archive.archive).ok_or(CommandError {
+                    code: ErrorCode::InvalidRequest,
+                })?;
+                Ok(("ZeDone.zedspace".into(), bytes))
+            }
+            _ => Err(CommandError {
+                code: ErrorCode::InvalidRequest,
+            }),
         }
     }
 
@@ -1787,7 +1748,7 @@ impl NativeSession {
             && modal.has_secondary()
         {
             if matches!(modal.kind, PromptKind::Connection { secret_input: true })
-                && self.connections.accept_code(&text)
+                && self.panels.accept_code(&text)
             {
                 modal.secondary_value.clear();
                 modal.error = None;
@@ -1822,7 +1783,7 @@ impl NativeSession {
     }
 
     pub fn persist_on_hide(&mut self) {
-        self.protect_connections();
+        self.protect_panels();
         let _ = self.draft_tx.send(None);
         self.persist_active_draft();
     }

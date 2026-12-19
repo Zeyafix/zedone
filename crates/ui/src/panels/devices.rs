@@ -130,7 +130,7 @@ impl NativeSession {
                 CommandResponse::Error(e) => Err(e.error),
             }
         });
-        self.connections.job = Some(Job { request, task });
+        self.panels.job = Some(Job { request, task });
         let mut p = Page::new("Подключение");
         p.note("Ожидаем ответ устройства. При прерывании уже сохранённые изменения останутся на устройстве.");
         p.button("Прервать ожидание", Action::Cancel);
@@ -138,10 +138,10 @@ impl NativeSession {
         Ok(())
     }
 
-    pub async fn poll_connections(&mut self, bridge: &dyn HostBridge) -> bool {
+    pub(super) async fn poll_devices(&mut self, bridge: &dyn HostBridge) -> bool {
         if self
             .engine
-            .connections
+            .panels
             .qr
             .as_ref()
             .is_some_and(|(_, t)| *t <= now())
@@ -151,14 +151,14 @@ impl NativeSession {
             return true;
         }
         if !self
-            .connections
+            .panels
             .job
             .as_ref()
             .is_some_and(|j| j.task.is_finished())
         {
             return false;
         }
-        let Some(mut job) = self.connections.job.take() else {
+        let Some(mut job) = self.panels.job.take() else {
             return false;
         };
         let result = match (&mut job.task).await.unwrap_or_else(|_| Err(unavailable())) {
@@ -353,10 +353,10 @@ impl NativeSession {
         let decoded: Invitation = self
             .host(bridge, "session.decode_qr", json!({"text":text}))
             .await
-            .map_err(|e| self.report_connection_error(e))?;
+            .map_err(|e| self.report_panel_error(e))?;
         self.hub();
-        self.connections.address = decoded.address;
-        self.connections.offer = Some(Secret::new(decoded.offer.into_bytes()));
+        self.panels.address = decoded.address;
+        self.panels.offer = Some(Secret::new(decoded.offer.into_bytes()));
         self.label_prompt();
         Ok(())
     }
@@ -364,7 +364,7 @@ impl NativeSession {
         self.prompt(
             Input::Label,
             "Сопряжение",
-            &format!("Имя для {}", self.connections.address),
+            &format!("Имя для {}", self.panels.address),
             String::new(),
             None,
             "Отправить запрос",
@@ -375,13 +375,13 @@ impl NativeSession {
         bridge: &dyn HostBridge,
         label: &str,
     ) -> Result<()> {
-        let code = std::str::from_utf8(self.connections.offer.as_ref().ok_or_else(invalid)?)
+        let code = std::str::from_utf8(self.panels.offer.as_ref().ok_or_else(invalid)?)
             .map_err(|_| invalid())?;
         let _: Remote = self
             .host(
                 bridge,
                 "session.prepare",
-                json!({"address":self.connections.address,"offer":code,"label":label}),
+                json!({"address":self.panels.address,"offer":code,"label":label}),
             )
             .await?;
         self.network(bridge, Request::new("session.submit", json!({})))

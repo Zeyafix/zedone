@@ -247,7 +247,7 @@ pub struct UiEngine {
     pub app_title: String,
     pub view_state: HostViewState,
     pub screen: ActiveScreen,
-    pub(crate) connections: crate::connections::Page,
+    pub(crate) panels: crate::panels::Page,
     pub spaces: Vec<SpaceSummary>,
     pub spaces_show_trash: bool,
     pub spaces_scroll_y: f32,
@@ -297,7 +297,7 @@ impl UiEngine {
             app_title: app_title.into(),
             view_state: HostViewState::Board,
             screen: ActiveScreen::Board,
-            connections: Default::default(),
+            panels: Default::default(),
             spaces: Vec::new(),
             spaces_show_trash: false,
             spaces_scroll_y: 0.0,
@@ -569,9 +569,9 @@ impl UiEngine {
 
     pub fn topbar_height(&self) -> f32 {
         if !matches!(self.view_state, HostViewState::Board) {
-            return TOPBAR_HEIGHT;
+            return 96.;
         }
-        if self.screen != ActiveScreen::Connections && self.viewport_width < 780.0 {
+        if self.screen != ActiveScreen::Panel && self.viewport_width < 780.0 {
             132.0
         } else {
             96.0
@@ -671,7 +671,7 @@ impl UiEngine {
     }
 
     pub fn scroll_by(&mut self, dx: f32, dy: f32, pointer_x: f32, pointer_y: f32) -> bool {
-        if !matches!(self.view_state, HostViewState::Board) {
+        if self.screen != ActiveScreen::Panel && !matches!(self.view_state, HostViewState::Board) {
             return false;
         }
         if let Some(history) = self.history_modal.as_mut() {
@@ -689,13 +689,12 @@ impl UiEngine {
             return false;
         }
         match self.screen {
-            ActiveScreen::Connections => {
-                let next =
-                    (self.connections.scroll + dy).clamp(0., self.connections.max_scroll(self));
-                if next == self.connections.scroll {
+            ActiveScreen::Panel => {
+                let next = (self.panels.scroll + dy).clamp(0., self.panels.max_scroll(self));
+                if next == self.panels.scroll {
                     return false;
                 }
-                self.connections.scroll = next;
+                self.panels.scroll = next;
                 self.mark_dirty();
                 return true;
             }
@@ -825,17 +824,17 @@ impl UiEngine {
         let Some(frame) = &self.last_frame else {
             return false;
         };
-        if self.screen == ActiveScreen::Connections
+        if self.screen == ActiveScreen::Panel
             && !self.has_modal()
             && let Some(current) = frame
                 .semantics
                 .iter()
                 .find(|node| Some(node.id) == self.focused_node_id)
-            && let UiAction::ConnectionRow { generation, index } = current.action
-            && generation == self.connections.generation
-            && let Some((next, scroll)) = self.connections.focus_scroll(self, index, forward)
+            && let UiAction::PanelRow { generation, index } = current.action
+            && generation == self.panels.generation
+            && let Some((next, scroll)) = self.panels.focus_scroll(self, index, forward)
         {
-            self.connections.scroll = scroll;
+            self.panels.scroll = scroll;
             self.focused_node_id = Some(current.id - index as u32 + next);
             self.mark_dirty();
             return true;
@@ -1027,7 +1026,7 @@ impl UiEngine {
             });
         placed_buttons.extend(top_row);
 
-        if matches!(self.view_state, HostViewState::Board) {
+        if matches!(self.view_state, HostViewState::Board) || self.screen == ActiveScreen::Panel {
             let has_space = self.active_space_id.is_some();
             let mut primary_row: Vec<(String, String, f32, bool, UiAction)> = vec![(
                 if compact_toolbar {
@@ -1100,11 +1099,16 @@ impl UiEngine {
                     UiAction::OpenConnections,
                 ),
                 (
-                    "Копии".to_owned(),
-                    "Выбрать папку резервных копий".to_owned(),
-                    64.0,
+                    if compact_toolbar {
+                        "Настр."
+                    } else {
+                        "Настройки"
+                    }
+                    .to_owned(),
+                    "Настройки".to_owned(),
+                    92.0,
                     false,
-                    UiAction::SelectBackupFolder,
+                    UiAction::OpenAdministration,
                 ),
                 (
                     "Импорт".to_owned(),
@@ -1124,14 +1128,14 @@ impl UiEngine {
                 ));
             }
 
-            if self.screen == ActiveScreen::Connections {
+            if self.screen == ActiveScreen::Panel {
                 primary_row = vec![
                     (
                         "Назад".into(),
                         "Назад".into(),
                         84.,
                         false,
-                        UiAction::ConnectionBack,
+                        UiAction::PanelBack,
                     ),
                     (
                         "Связь".into(),
@@ -1153,9 +1157,19 @@ impl UiEngine {
                         UiAction::StartQrScan,
                     ),
                 ];
+                if self.panels.admin {
+                    primary_row.truncate(1);
+                    primary_row.push((
+                        "Настройки".into(),
+                        "Настройки".into(),
+                        108.,
+                        true,
+                        UiAction::OpenAdministration,
+                    ));
+                }
                 host_row.clear();
             }
-            if compact_toolbar && self.screen != ActiveScreen::Connections {
+            if compact_toolbar && self.screen != ActiveScreen::Panel {
                 place_distributed_row(
                     &mut placed_buttons,
                     primary_row,
@@ -1186,6 +1200,14 @@ impl UiEngine {
                     btn_gap,
                 );
             }
+        } else {
+            placed_buttons.push((
+                Rect::new(BOARD_PADDING, TOPBAR_HEIGHT + 4., 120., 32.),
+                "Настройки".into(),
+                "Настройки".into(),
+                false,
+                UiAction::OpenAdministration,
+            ));
         }
 
         let title_rect = Rect::new(
@@ -1197,11 +1219,9 @@ impl UiEngine {
         let subtitle_rect = Rect::new(BOARD_PADDING, 31.0, title_rect.width, 20.0);
 
         let heading_text = match &self.view_state {
+            _ if self.screen == ActiveScreen::Panel => self.panels.title.clone(),
             HostViewState::Unconfigured => format!("{} · Настройка", self.app_title),
             HostViewState::Unavailable { .. } => format!("{} · Обслуживание", self.app_title),
-            HostViewState::Board if self.screen == ActiveScreen::Connections => {
-                self.connections.title.clone()
-            }
             HostViewState::Board if self.screen == ActiveScreen::SpacesList => {
                 format!("{} · Пространства", self.app_title)
             }
@@ -1217,7 +1237,7 @@ impl UiEngine {
         });
         let status_copy = if !self.status_message.is_empty() {
             self.status_message.clone()
-        } else if self.screen == ActiveScreen::Connections {
+        } else if self.screen == ActiveScreen::Panel {
             self.app_title.clone()
         } else if let Some(folder) = &self.backup_folder_label {
             format!("{} · Копии: {folder}", self.theme.label())
@@ -1275,7 +1295,12 @@ impl UiEngine {
         let mut visible_cards = 0usize;
         let mut editor_overlay: Option<EditorOverlay> = None;
 
-        match &self.view_state {
+        let content = if self.screen == ActiveScreen::Panel {
+            &HostViewState::Board
+        } else {
+            &self.view_state
+        };
+        match content {
             HostViewState::Unconfigured => {
                 self.render_unconfigured(
                     root_id,
@@ -1298,7 +1323,7 @@ impl UiEngine {
                 );
             }
             HostViewState::Board => match self.screen {
-                ActiveScreen::Connections => {
+                ActiveScreen::Panel => {
                     let mut ctx = RenderCtx {
                         palette,
                         commands: &mut commands,
@@ -1308,7 +1333,7 @@ impl UiEngine {
                         interactive: base_interactive,
                         font_scale: self.font_scale,
                     };
-                    self.connections.render(self, root_id, &mut ctx);
+                    self.panels.render(self, root_id, &mut ctx);
                 }
                 ActiveScreen::SpacesList => {
                     let mut ctx = RenderCtx {

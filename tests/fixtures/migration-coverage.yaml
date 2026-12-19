@@ -1,0 +1,66 @@
+schema_version: 1
+platforms: [windows, android]
+checks:
+  - Compare UI and agent command results on identical isolated fixtures.
+  - Exercise native input and OS integrations on both platforms in addition to shared Rust state tests.
+  - Use the Windows host and Android Device separately. Browser touch emulation cannot establish Android parity.
+gaps:
+  - Native screen reader, IME, lifecycle and recovery checks remain to be implemented under issues 223, 224 and 228.
+  - Draft transfer and interrupted upgrades require legacy installations under issues 221 and 230.
+flows:
+  shell:
+    issue: 223
+    ui_scripts: [browser, diagnostics, main-slices, android-ci, android-scenarios, native-controls, native-input, input-diagnostics, accessibility]
+    commands: [installation.setup, installation.cleanup, maintenance.execute, updates.execute]
+    screens: [settings_static]
+    android_probes: [PluginLifecycleProbe, InstallationCleanupProbe]
+    native_check: Start, close and reopen the UI, navigate by keyboard or touch, restore focus after Back, verify denied setup and agent use with the window closed.
+  spaces:
+    issue: 225
+    ui_scripts: [workspace, workspace-touch, moves, column-positions, name-conflicts, position-conflicts, container-deletion]
+    commands: [space.create, space.list, space.read, space.rename, space.trash, space.restore, space.resolve_deletion, space.resolve_name, column.create, column.inspect_positions, column.list, column.move, column.read, column.rename, column.resolve_deletion, column.resolve_name, column.resolve_position, column.restore, column.trash]
+    screens: [spaces_list, board]
+    android_probes: []
+    native_check: Create, rename, reorder and restore spaces and columns, resolve concurrent names and positions, cancel a drag and verify command results.
+  editor:
+    issue: 225
+    ui_scripts: [cards, editor, markdown, card-deletion, placement-conflicts, text-conflicts, field-conflicts]
+    commands: [card.autosave, card.begin_editing, card.create, card.edit, card.finish_editing, card.inspect_placements, card.list, card.move, card.read, card.resolve_deletion, card.resolve_placement, card.resolve_text, card.restore, card.set_completed, card.trash]
+    screens: [card_editor]
+    android_probes: []
+    native_check: Open and cancel editing, recover an unsaved draft after restart, replay a lost acknowledgement once, verify safe Markdown, IME selection, move back and undo completion.
+  tags_search:
+    issue: 225
+    ui_scripts: [tags, tag-collisions, tag-conflicts, search, search-conflicts]
+    commands: [tag.create, tag.delete, tag.list, tag.read, tag.rename, tag.resolve_deletion, tag.resolve_names, card.inspect_tags, card.resolve_tag, card.set_tag, card.search]
+    screens: [search]
+    android_probes: []
+    native_check: Assign and remove tags, resolve collisions and verify Cyrillic search results before and after clearing the search.
+  history:
+    issue: 225
+    ui_scripts: [history, history-cleanup, trash]
+    commands: [card.history, card.restore_text, history.inspect, history.clear, trash.inspect, trash.purge, trash.resolve_purge]
+    screens: [trash]
+    android_probes: []
+    native_check: Restore text and trashed objects, cancel destructive cleanup, verify confirmation and the existing post-purge recovery boundary.
+  access_sync:
+    issue: 226
+    ui_scripts: [pairing, qr-input, exchange]
+    commands: [access.inspect, access.issue, access.list, access.replace, access.revoke, invitation.cancel, invitation.create, invitation.inspect, invitation.list, pairing.cancel, pairing.confirm, pairing.inspect, pairing.list, pairing.reject, pairing.unlink, sync.catalog, sync.inspect, sync.pause, sync.pull, sync.push, sync.select]
+    screens: [conflicts]
+    android_probes: [SecretStoreInstrumentation]
+    native_check: Pair, reject, unlink and reconnect, deny revoked credentials, pause and resume sync, resolve each conflict and verify convergence after retry.
+  recovery:
+    issue: 227
+    ui_scripts: [space-transfer, backups, backup-catalog, large-import, recovery, reinstallation]
+    commands: [space.export, space.import, archive.upload.abort, archive.upload.write, backups.catalog, backups.catalog.delete, backups.catalog.read, backups.folder.forget, backups.folders, backups.location.change, backups.location.cleanup, backups.location.inspect, space.backups.delete, space.backups.inspect, space.backups.read, space.backups.retry, space.recovery.inspect, space.recovery.inspect_missing, space.recovery.pause, space.recovery.read_backup, space.recovery.restore, space.recovery.restore_missing]
+    screens: []
+    android_probes: [BackupFolderProbe, SnapshotStreamsProbe]
+    native_check: Export and import, abort transfers, revoke folder access, reopen backups and recover missing data. Verify invalid archives leave existing spaces unchanged.
+  administration:
+    issue: 227
+    ui_scripts: [setup, maintenance, installation-cleanup, updates, licenses]
+    commands: [installation.setup, installation.cleanup, maintenance.execute, updates.execute]
+    screens: []
+    android_probes: []
+    native_check: Cancel setup and cleanup, reinstall, retry offline update checks and verify local attribution without network.

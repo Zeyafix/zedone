@@ -1,5 +1,7 @@
 import { test, expect } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { sampleCard } from "../scripts/migration-workload.mjs";
+import { summary } from "../scripts/bench-windows.mjs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -14,6 +16,34 @@ import {
 } from "../scripts/impact.mjs";
 
 const root = resolve(import.meta.dir, "..");
+
+test("migration plans cover the current commands, UI suites, screens and Android probes", () => {
+  const yaml = path => Bun.YAML.parse(readFileSync(resolve(root, path), "utf8"));
+  const flows = Object.values(yaml("tests/fixtures/migration-coverage.yaml").flows);
+  const quality = yaml("impact/quality.yaml");
+  const inventory = key => [...new Set(flows.flatMap(flow => flow[key]))].sort();
+  expect(inventory("commands")).toEqual(Object.keys(quality.api.commands).map(path => path.split("/").at(-1)).sort());
+  expect(inventory("ui_scripts").map(id => `check-ui-${id}.mjs`).sort()).toEqual(quality.test_suites.ui_scenario_scripts.sort());
+  expect(inventory("screens")).toEqual(Object.keys(yaml("impact/ui-states.yaml").screens).sort());
+  const probes = readdirSync(resolve(root, "ui/src-tauri/gen/android/app/src/androidTest/java/app/zedone/local"));
+  expect(inventory("android_probes").map(id => `${id}.kt`).sort()).toEqual(probes.filter(file => file.endsWith(".kt")).sort());
+});
+
+test("P09 k1 keeps the archived card distribution, edit count and UTF-8 payload", () => {
+  const cards = Array.from({ length: 1000 }, (_, i) => sampleCard(i));
+  expect(cards.filter(card => card.trash)).toHaveLength(100);
+  expect(cards.filter(card => card.edits === 10)).toHaveLength(200);
+  expect(cards.filter(card => card.description.split("\n").length === 200)).toHaveLength(100);
+  expect(cards.reduce((sum, card) => sum + Buffer.byteLength(card.description), 0)).toBe(4787000);
+  expect(new Set(cards.map(card => card.column)).size).toBe(10);
+});
+
+test("benchmark summaries reject incomplete observations and retain the measured range", () => {
+  expect(summary([12, 1, 8])).toEqual({ min: 1, median: 8, max: 12 });
+  expect(summary([2, 4]).median).toBe(3);
+  expect(() => summary([])).toThrow();
+  expect(() => summary([NaN])).toThrow();
+});
 
 test("canonical YAML serializer round-trips all snapshot data shapes", () => {
   const sample = {

@@ -710,7 +710,7 @@ ui:
     - commands.ts
     - indexeddb-intentions.ts
 policies:
-  comment_policy_files: 460
+  comment_policy_files: 462
   comment_violations: 0
   third_party_components:
     total: 521
@@ -731,6 +731,7 @@ test_suites:
     - snapshot-files.test.ts
     - source-comments.test.mjs
   behavioral_yaml_fixtures:
+    - migration-coverage.yaml
     - source-comments-impact.yaml
   ui_scenario_scripts:
     - check-ui-accessibility.mjs

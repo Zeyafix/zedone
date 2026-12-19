@@ -503,12 +503,13 @@ workspace:
   crates:
     zedone-adapters:
       path: crates/adapters
-      source_files: 31
+      source_files: 32
       modules:
         - backups
         - channel
         - device_control
         - device_host
+        - dispatch
         - exchange
         - http
         - ipc
@@ -545,6 +546,7 @@ workspace:
         - commands.rs
         - installation_cleanup.rs
         - installation_setup.rs
+        - local_dispatch.rs
         - maintenance.rs
     zedone-core:
       path: crates/core
@@ -710,7 +712,7 @@ ui:
     - commands.ts
     - indexeddb-intentions.ts
 policies:
-  comment_policy_files: 462
+  comment_policy_files: 465
   comment_violations: 0
   third_party_components:
     total: 521

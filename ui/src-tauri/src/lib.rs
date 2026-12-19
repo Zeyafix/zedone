@@ -160,14 +160,15 @@ impl Shell {
             None
         }
     }
+    pub fn command_client(&self) -> zedone_adapters::CommandClient {
+        zedone_adapters::CommandClient::new(self.service.clone(), self.maintenance.clone())
+    }
+
     pub async fn dispatch_json(&self, operation: &str, body: &[u8], key: &str) -> String {
-        if matches!(
-            operation,
-            "maintenance.execute" | "installation.cleanup" | "installation.setup"
-        ) && let Some(value) = &self.maintenance
+        if zedone_adapters::is_maintenance_command(operation)
+            && let Some(value) = &self.maintenance
         {
-            return serde_json::to_string(&value.dispatch(operation, body, key).await)
-                .expect("serializable response");
+            return value.dispatch_json(operation, body, key).await;
         }
         if let Some(service) = self.current_service() {
             return service.dispatch_json(operation, body, key).await;
@@ -188,10 +189,8 @@ impl Shell {
         body: &[u8],
         key: &str,
     ) -> zedone_core::wire::CommandResponse<serde_json::Value> {
-        if matches!(
-            operation,
-            "maintenance.execute" | "installation.cleanup" | "installation.setup"
-        ) && let Some(value) = &self.maintenance
+        if zedone_adapters::is_maintenance_command(operation)
+            && let Some(value) = &self.maintenance
         {
             return value.dispatch(operation, body, key).await;
         }

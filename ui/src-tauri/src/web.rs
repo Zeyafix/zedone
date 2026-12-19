@@ -213,8 +213,20 @@ async fn backup_folder(
         let service = shell.current_service().ok_or(CommandError {
             code: ErrorCode::Unavailable,
         })?;
-        let check=serde_json::to_vec(&serde_json::json!({"id":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"operation":"backups.folders","parameters":{}})).map_err(|_|CommandError{code:ErrorCode::Unavailable})?;
-        if !matches!(service.dispatch("backups.folders",&check,key).await,CommandResponse::Ok(_)) {return Err(CommandError{code:ErrorCode::AccessDenied});}
+        if !matches!(
+            service
+                .execute(
+                    [1; 16],
+                    zedone_core::backup_catalog::InspectBackupFolders {},
+                    key,
+                )
+                .await,
+            CommandResponse::Ok(_)
+        ) {
+            return Err(CommandError {
+                code: ErrorCode::AccessDenied,
+            });
+        }
         let reply = crate::backup_folders::choose(&service, key, selection).await?;
         Ok(zedone_core::replay::Execution {
             result: serde_json::to_value(reply).map_err(|_| CommandError {

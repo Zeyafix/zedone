@@ -10,7 +10,7 @@ use zedone_core::{
     error::{CommandError, ErrorCode},
     maintenance::{MaintenanceCommand, MaintenanceView},
     replay::Execution,
-    wire::{CommandResponse, decode_request},
+    wire::{CommandRequest, CommandResponse},
 };
 use zedone_storage::{
     Storage,
@@ -199,40 +199,32 @@ impl Maintenance {
         body: &[u8],
         key: &str,
     ) -> CommandResponse<serde_json::Value> {
-        if operation == "installation.setup" {
-            return self.dispatch_setup(body, key).await;
-        }
-        if operation == "installation.cleanup" {
-            return self.dispatch_cleanup(body, key).await;
-        }
-        if operation != "maintenance.execute" || body.len() > crate::MAX_REQUEST_BYTES {
-            return Err(CommandError {
-                code: ErrorCode::InvalidRequest,
-            })
-            .into();
-        }
-        let request = match decode_request::<MaintenanceCommand>(body) {
-            Ok(r) => r,
-            Err(e) => return Err(e).into(),
-        };
+        self.dispatch_as::<crate::ToValue>(operation, body, key)
+            .await
+    }
+
+    pub async fn dispatch_json(
+        self: &Arc<Self>,
+        operation: &str,
+        body: &[u8],
+        key: &str,
+    ) -> String {
+        self.dispatch_as::<crate::ToJson>(operation, body, key)
+            .await
+    }
+
+    pub(crate) async fn execute_maintenance(
+        self: &Arc<Self>,
+        request: CommandRequest<MaintenanceCommand>,
+        key: &str,
+    ) -> Result<Execution<MaintenanceView>, CommandError> {
         let value = self.clone();
         let key = key.to_owned();
-        let result =
-            tokio::spawn(async move { value.run(key, request.id, request.parameters).await })
-                .await
-                .unwrap_or(Err(CommandError {
-                    code: ErrorCode::OutcomeUnknown,
-                }));
-        result
-            .and_then(|e| {
-                Ok(Execution {
-                    result: serde_json::to_value(e.result).map_err(|_| CommandError {
-                        code: ErrorCode::Unavailable,
-                    })?,
-                    replayed: e.replayed,
-                })
-            })
-            .into()
+        tokio::spawn(async move { value.run(key, request.id, request.parameters).await })
+            .await
+            .unwrap_or(Err(CommandError {
+                code: ErrorCode::OutcomeUnknown,
+            }))
     }
     async fn run(
         &self,

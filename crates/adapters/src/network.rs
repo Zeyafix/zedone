@@ -55,10 +55,7 @@ pub async fn local_command_for(
     key: &str,
     body: &[u8],
 ) -> Result<CommandResponse<serde_json::Value>, ErrorCode> {
-    if !matches!(
-        operation,
-        "maintenance.execute" | "installation.cleanup" | "installation.setup"
-    ) {
+    if !crate::is_maintenance_command(operation) {
         return Err(ErrorCode::InvalidRequest);
     }
     let address: SocketAddr = endpoint

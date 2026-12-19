@@ -142,11 +142,8 @@ async fn command(state: HttpState, request: Request, operation: &str) -> Respons
         received.notify();
     }
     if let Some(maintenance) = state.maintenance {
-        if matches!(
-            operation,
-            "maintenance.execute" | "installation.cleanup" | "installation.setup"
-        ) {
-            return respond(maintenance.dispatch(operation, &body, key).await);
+        if crate::is_maintenance_command(operation) {
+            return respond_json(maintenance.dispatch_json(operation, &body, key).await);
         }
         if let Some(service) = maintenance.service() {
             return respond_json(service.dispatch_json_owned(operation, body, key).await);

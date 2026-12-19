@@ -1,4 +1,7 @@
-use crate::style::{Color, Palette, TextRole, Theme};
+use crate::{
+    qr_scanner::QrPhase,
+    style::{Color, Palette, TextRole, Theme},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -101,6 +104,9 @@ pub enum UiAction {
     CancelEditor,
     EditorUndo,
     EditorRedo,
+    CopyEditorText,
+    StartQrScan,
+    CancelQrScan,
     FocusNext,
     FocusPrev,
     ActivateFocused,
@@ -153,6 +159,14 @@ pub struct FrameTelemetry {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct QrOverlay {
+    pub preview_rect: Rect,
+    pub phase: QrPhase,
+    pub blocked: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
     pub width: f32,
     pub height: f32,
@@ -161,5 +175,6 @@ pub struct Frame {
     pub commands: Vec<DrawCommand>,
     pub semantics: Vec<SemanticNode>,
     pub editor: Option<EditorOverlay>,
+    pub qr_overlay: Option<QrOverlay>,
     pub telemetry: FrameTelemetry,
 }

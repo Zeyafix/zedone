@@ -1,17 +1,23 @@
 pub mod draw;
 pub mod layout;
+pub mod qr_decode;
+pub mod qr_scanner;
 pub mod session;
 pub mod style;
+pub mod wire;
 
 pub use draw::{
-    DrawCommand, EditorOverlay, Frame, FrameTelemetry, Rect, SemanticNode, SemanticRole, UiAction,
+    DrawCommand, EditorOverlay, Frame, FrameTelemetry, QrOverlay, Rect, SemanticNode, SemanticRole,
+    UiAction,
 };
 pub use layout::{CardItem, ColumnItem, EditorState, HostViewState, SpaceSummary, UiEngine};
+pub use qr_scanner::{QrDriverEffect, QrPermission, QrPhase, QrScannerMachine, QrScannerState};
 pub use session::{
     ActionTelemetry, DialogOutcome, HostBridge, HostCredential, HostSessionState, NativeSession,
     random_command_id,
 };
 pub use style::{Color, Palette, TextRole, Theme};
+pub use wire::encode_frame;
 
 #[cfg(test)]
 mod tests {

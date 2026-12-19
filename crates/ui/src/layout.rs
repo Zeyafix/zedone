@@ -4,9 +4,10 @@ use zedone_core::replay::StateVersion;
 
 use crate::{
     draw::{
-        DrawCommand, EditorOverlay, Frame, FrameTelemetry, Rect, SemanticNode, SemanticRole,
-        UiAction,
+        DrawCommand, EditorOverlay, Frame, FrameTelemetry, QrOverlay, Rect, SemanticNode,
+        SemanticRole, UiAction,
     },
+    qr_scanner::{QrPhase, QrScannerState},
     style::{Palette, TextRole, Theme},
 };
 
@@ -196,8 +197,10 @@ pub struct UiEngine {
     pub viewport_width: f32,
     pub viewport_height: f32,
     pub editor: Option<EditorState>,
+    pub qr_scanner: Option<QrScannerState>,
     pub status_message: String,
     pub focused_node_id: Option<u32>,
+    pub show_hide_button: bool,
     dirty: bool,
     frame_seq: u64,
     idle_skips: u64,
@@ -227,8 +230,10 @@ impl UiEngine {
             viewport_width: 1280.0,
             viewport_height: 800.0,
             editor: None,
+            qr_scanner: None,
             status_message: String::new(),
             focused_node_id: None,
+            show_hide_button: true,
             dirty: true,
             frame_seq: 0,
             idle_skips: 0,
@@ -308,6 +313,15 @@ impl UiEngine {
         self.mark_dirty();
     }
 
+    pub fn set_qr_scanner(&mut self, state: Option<QrScannerState>) {
+        let active = state.filter(|s| s.phase != QrPhase::Idle);
+        if self.qr_scanner != active {
+            self.qr_scanner = active;
+            self.focused_node_id = None;
+            self.mark_dirty();
+        }
+    }
+
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
     }
@@ -328,11 +342,20 @@ impl UiEngine {
         self.last_frame.as_ref()
     }
 
-    fn content_top(&self) -> f32 {
-        if matches!(self.view_state, HostViewState::Board) && !self.spaces.is_empty() {
-            TOPBAR_HEIGHT + SPACES_BAR_HEIGHT
+    pub fn topbar_height(&self) -> f32 {
+        if self.viewport_width < 720.0 && matches!(self.view_state, HostViewState::Board) {
+            104.0
         } else {
             TOPBAR_HEIGHT
+        }
+    }
+
+    fn content_top(&self) -> f32 {
+        let topbar = self.topbar_height();
+        if matches!(self.view_state, HostViewState::Board) && !self.spaces.is_empty() {
+            topbar + SPACES_BAR_HEIGHT
+        } else {
+            topbar
         }
     }
 
@@ -403,7 +426,10 @@ impl UiEngine {
     }
 
     pub fn scroll_by(&mut self, dx: f32, dy: f32, pointer_x: f32, pointer_y: f32) -> bool {
-        if self.editor.is_some() || !matches!(self.view_state, HostViewState::Board) {
+        if self.editor.is_some()
+            || self.qr_scanner.is_some()
+            || !matches!(self.view_state, HostViewState::Board)
+        {
             return false;
         }
         let mut changed = false;
@@ -443,6 +469,7 @@ impl UiEngine {
 
     pub fn scroll_column(&mut self, column_index: usize, delta: f32) -> bool {
         if self.editor.is_some()
+            || self.qr_scanner.is_some()
             || !matches!(self.view_state, HostViewState::Board)
             || column_index >= self.column_scroll_y.len()
         {
@@ -595,7 +622,10 @@ impl UiEngine {
             radius: 0.0,
         });
 
-        let toolbar_rect = Rect::new(0.0, 0.0, self.viewport_width, TOPBAR_HEIGHT);
+        let topbar_h = self.topbar_height();
+        let compact_toolbar =
+            self.viewport_width < 720.0 && matches!(self.view_state, HostViewState::Board);
+        let toolbar_rect = Rect::new(0.0, 0.0, self.viewport_width, topbar_h);
         let toolbar_id = alloc_id(&mut next_id);
         commands.push(DrawCommand::FillRect {
             rect: toolbar_rect,
@@ -603,7 +633,7 @@ impl UiEngine {
             radius: 0.0,
         });
         commands.push(DrawCommand::FillRect {
-            rect: Rect::new(0.0, TOPBAR_HEIGHT - 1.0, self.viewport_width, 1.0),
+            rect: Rect::new(0.0, topbar_h - 1.0, self.viewport_width, 1.0),
             color: palette.border,
             radius: 0.0,
         });
@@ -619,29 +649,35 @@ impl UiEngine {
             action: UiAction::None,
         });
 
-        let board_interactive = self.editor.is_none();
-        let mut toolbar_actions: Vec<(&str, String, f32, UiAction)> = Vec::new();
+        let board_interactive = self.editor.is_none() && self.qr_scanner.is_none();
+        let mut board_actions: Vec<(&str, String, f32, UiAction)> = Vec::new();
         if matches!(self.view_state, HostViewState::Board) {
-            toolbar_actions.push((
+            board_actions.push((
                 "Обновить",
                 "Обновить пространство".to_owned(),
                 88.0,
                 UiAction::Refresh,
             ));
-            toolbar_actions.push((
+            board_actions.push((
+                "QR",
+                "Сканировать QR".to_owned(),
+                48.0,
+                UiAction::StartQrScan,
+            ));
+            board_actions.push((
                 "Копии",
                 "Выбрать папку резервных копий".to_owned(),
                 74.0,
                 UiAction::SelectBackupFolder,
             ));
-            toolbar_actions.push((
+            board_actions.push((
                 "Импорт",
                 "Импортировать архив пространства".to_owned(),
                 78.0,
                 UiAction::ImportArchive,
             ));
             if self.active_space_id.is_some() {
-                toolbar_actions.push((
+                board_actions.push((
                     "Экспорт",
                     "Экспортировать архив пространства".to_owned(),
                     82.0,
@@ -649,43 +685,95 @@ impl UiEngine {
                 ));
             }
         }
-        toolbar_actions.push((
+        let mut utility_actions: Vec<(&str, String, f32, UiAction)> = vec![(
             self.theme.toggle_label(),
             format!("Переключить тему: {}", self.theme.toggle_label()),
             84.0,
             UiAction::ToggleTheme,
-        ));
-        toolbar_actions.push((
-            "Скрыть",
-            "Скрыть окно в трей".to_owned(),
-            78.0,
-            UiAction::HideWindow,
-        ));
+        )];
+        if self.show_hide_button {
+            utility_actions.push((
+                "Скрыть",
+                "Скрыть окно в трей".to_owned(),
+                78.0,
+                UiAction::HideWindow,
+            ));
+        }
 
         let btn_gap = 6.0;
         let btn_y = (TOPBAR_HEIGHT - BUTTON_HEIGHT) * 0.5;
-        let mut cursor_right = self.viewport_width - BOARD_PADDING;
         let mut placed_buttons = Vec::new();
-        for (caption, a11y_label, width, action) in toolbar_actions.into_iter().rev() {
-            let next_left = cursor_right - width;
-            if next_left < BOARD_PADDING + 140.0 && !placed_buttons.is_empty() {
-                break;
+        let title_max_x;
+        if compact_toolbar {
+            let mut cursor_right = self.viewport_width - BOARD_PADDING;
+            let mut top_row = Vec::new();
+            for (caption, a11y_label, width, action) in utility_actions.into_iter().rev() {
+                let next_left = cursor_right - width;
+                top_row.push((
+                    Rect::new(next_left.max(BOARD_PADDING), btn_y, width, BUTTON_HEIGHT),
+                    caption,
+                    a11y_label,
+                    action,
+                ));
+                cursor_right = next_left - btn_gap;
             }
-            placed_buttons.push((
-                Rect::new(next_left.max(BOARD_PADDING), btn_y, width, BUTTON_HEIGHT),
-                caption,
-                a11y_label,
-                action,
-            ));
-            cursor_right = next_left - btn_gap;
-        }
-        placed_buttons.reverse();
+            top_row.reverse();
+            title_max_x = top_row
+                .first()
+                .map_or(self.viewport_width - BOARD_PADDING, |(r, _, _, _)| {
+                    r.x - 10.0
+                });
+            placed_buttons.extend(top_row);
 
-        let title_max_x = placed_buttons
-            .first()
-            .map_or(self.viewport_width - BOARD_PADDING, |(r, _, _, _)| {
-                r.x - 12.0
-            });
+            let count = board_actions.len();
+            if count > 0 {
+                let row2_y = TOPBAR_HEIGHT + 2.0;
+                let row2_h = 34.0;
+                let total_gap = btn_gap * (count.saturating_sub(1) as f32);
+                let avail_w = (self.viewport_width - BOARD_PADDING * 2.0 - total_gap).max(120.0);
+                let total_weight: f32 = board_actions.iter().map(|(_, _, w, _)| *w).sum();
+                let mut x = BOARD_PADDING;
+                for (idx, (caption, a11y_label, weight, action)) in
+                    board_actions.into_iter().enumerate()
+                {
+                    let width = if idx + 1 == count {
+                        (self.viewport_width - BOARD_PADDING - x).max(40.0)
+                    } else {
+                        (avail_w * (weight / total_weight)).floor().max(40.0)
+                    };
+                    placed_buttons.push((
+                        Rect::new(x, row2_y, width, row2_h),
+                        caption,
+                        a11y_label,
+                        action,
+                    ));
+                    x += width + btn_gap;
+                }
+            }
+        } else {
+            let mut toolbar_actions = board_actions;
+            toolbar_actions.extend(utility_actions);
+            let mut cursor_right = self.viewport_width - BOARD_PADDING;
+            for (caption, a11y_label, width, action) in toolbar_actions.into_iter().rev() {
+                let next_left = cursor_right - width;
+                if next_left < BOARD_PADDING + 140.0 && !placed_buttons.is_empty() {
+                    break;
+                }
+                placed_buttons.push((
+                    Rect::new(next_left.max(BOARD_PADDING), btn_y, width, BUTTON_HEIGHT),
+                    caption,
+                    a11y_label,
+                    action,
+                ));
+                cursor_right = next_left - btn_gap;
+            }
+            placed_buttons.reverse();
+            title_max_x = placed_buttons
+                .first()
+                .map_or(self.viewport_width - BOARD_PADDING, |(r, _, _, _)| {
+                    r.x - 12.0
+                });
+        }
         let title_rect = Rect::new(
             BOARD_PADDING,
             8.0,
@@ -762,7 +850,7 @@ impl UiEngine {
                 let panel_h = 200.0;
                 let panel_rect = Rect::new(
                     (self.viewport_width - panel_w) * 0.5,
-                    TOPBAR_HEIGHT + 48.0,
+                    topbar_h + 48.0,
                     panel_w,
                     panel_h,
                 );
@@ -830,7 +918,7 @@ impl UiEngine {
                 let panel_h = 200.0;
                 let panel_rect = Rect::new(
                     (self.viewport_width - panel_w) * 0.5,
-                    TOPBAR_HEIGHT + 48.0,
+                    topbar_h + 48.0,
                     panel_w,
                     panel_h,
                 );
@@ -901,7 +989,7 @@ impl UiEngine {
             HostViewState::Board => {
                 if !self.spaces.is_empty() {
                     let strip_rect =
-                        Rect::new(0.0, TOPBAR_HEIGHT, self.viewport_width, SPACES_BAR_HEIGHT);
+                        Rect::new(0.0, topbar_h, self.viewport_width, SPACES_BAR_HEIGHT);
                     commands.push(DrawCommand::FillRect {
                         rect: strip_rect,
                         color: palette.surface,
@@ -910,7 +998,7 @@ impl UiEngine {
                     commands.push(DrawCommand::FillRect {
                         rect: Rect::new(
                             0.0,
-                            TOPBAR_HEIGHT + SPACES_BAR_HEIGHT - 1.0,
+                            topbar_h + SPACES_BAR_HEIGHT - 1.0,
                             self.viewport_width,
                             1.0,
                         ),
@@ -924,7 +1012,7 @@ impl UiEngine {
                         if tab_x + tab_w > self.viewport_width - BOARD_PADDING {
                             break;
                         }
-                        let tab_rect = Rect::new(tab_x, TOPBAR_HEIGHT + 5.0, tab_w, 30.0);
+                        let tab_rect = Rect::new(tab_x, topbar_h + 5.0, tab_w, 30.0);
                         let active = self.active_space_id.as_deref() == Some(space.id.as_str());
                         let tab_id = alloc_id(&mut next_id);
                         let focused = board_interactive && self.focused_node_id == Some(tab_id);
@@ -1298,7 +1386,7 @@ impl UiEngine {
 
         let editor_overlay = self.editor.as_ref().map(|editor| {
             let dialog_w = (self.viewport_width - 32.0).clamp(280.0, 660.0);
-            let dialog_h = (self.viewport_height - 48.0).clamp(320.0, 620.0);
+            let dialog_h = (self.viewport_height - 24.0).clamp(260.0, 620.0);
             let dialog_x = (self.viewport_width - dialog_w) * 0.5;
             let dialog_y = (self.viewport_height - dialog_h) * 0.5;
             let dialog_rect = Rect::new(dialog_x, dialog_y, dialog_w, dialog_h);
@@ -1336,8 +1424,14 @@ impl UiEngine {
             let pad = 16.0;
             let inner_w = dialog_w - pad * 2.0;
             let header_y = dialog_y + 14.0;
+            let copy_w = 104.0_f32.min(inner_w * 0.36);
             commands.push(DrawCommand::Text {
-                rect: Rect::new(dialog_x + pad, header_y, inner_w, 26.0),
+                rect: Rect::new(
+                    dialog_x + pad,
+                    header_y,
+                    (inner_w - copy_w - 8.0).max(80.0),
+                    26.0,
+                ),
                 text: if editor.is_dirty() {
                     "Редактор карточки · не сохранено".to_owned()
                 } else {
@@ -1346,6 +1440,34 @@ impl UiEngine {
                 color: palette.ink,
                 role: TextRole::ColumnHeading,
                 max_lines: 1,
+            });
+            let copy_rect = Rect::new(
+                dialog_x + pad + inner_w - copy_w,
+                header_y - 4.0,
+                copy_w,
+                32.0,
+            );
+            let copy_id = alloc_id(&mut next_id);
+            let copy_focused = self.focused_node_id == Some(copy_id);
+            draw_button(
+                &mut commands,
+                copy_rect,
+                "Копировать",
+                palette,
+                false,
+                false,
+                copy_focused,
+            );
+            semantics.push(SemanticNode {
+                id: copy_id,
+                parent_id: dialog_id,
+                role: SemanticRole::Button,
+                label: "Копировать текст карточки".to_owned(),
+                value: String::new(),
+                rect: copy_rect,
+                focusable: true,
+                focused: copy_focused,
+                action: UiAction::CopyEditorText,
             });
 
             let title_label_y = header_y + 32.0;
@@ -1393,11 +1515,11 @@ impl UiEngine {
                 max_lines: 1,
             });
 
-            let action_btn_h = 44.0;
-            let footer_h = action_btn_h + 16.0;
-            let move_row_h = if self.columns.len() > 1 { 40.0 } else { 0.0 };
+            let action_btn_h = if dialog_h < 340.0 { 38.0 } else { 44.0 };
+            let footer_h = action_btn_h + 14.0;
+            let move_row_h = if self.columns.len() > 1 { 38.0 } else { 0.0 };
             let desc_top = desc_label_y + 20.0;
-            let desc_h = (dialog_rect.bottom() - footer_h - move_row_h - desc_top - 12.0).max(80.0);
+            let desc_h = (dialog_rect.bottom() - footer_h - move_row_h - desc_top - 10.0).max(48.0);
             let description_rect = Rect::new(dialog_x + pad, desc_top, inner_w, desc_h);
             commands.push(DrawCommand::FillRect {
                 rect: description_rect,
@@ -1575,6 +1697,111 @@ impl UiEngine {
             }
         });
 
+        let qr_overlay = self.qr_scanner.as_ref().map(|qr| {
+            let dialog_w = (self.viewport_width - 32.0).clamp(280.0, 520.0);
+            let dialog_h = (self.viewport_height - 64.0).clamp(320.0, 520.0);
+            let dialog_x = (self.viewport_width - dialog_w) * 0.5;
+            let dialog_y = (self.viewport_height - dialog_h) * 0.5;
+            let dialog_rect = Rect::new(dialog_x, dialog_y, dialog_w, dialog_h);
+
+            commands.push(DrawCommand::FillRect {
+                rect: root_rect,
+                color: palette.scrim,
+                radius: 0.0,
+            });
+            commands.push(DrawCommand::FillRect {
+                rect: dialog_rect,
+                color: palette.surface,
+                radius: 8.0,
+            });
+            commands.push(DrawCommand::StrokeRect {
+                rect: dialog_rect,
+                color: palette.border,
+                width: 1.5,
+                radius: 8.0,
+            });
+
+            let dialog_id = alloc_id(&mut next_id);
+            semantics.push(SemanticNode {
+                id: dialog_id,
+                parent_id: root_id,
+                role: SemanticRole::Dialog,
+                label: "Сканер QR".to_owned(),
+                value: qr.message.clone(),
+                rect: dialog_rect,
+                focusable: false,
+                focused: false,
+                action: UiAction::None,
+            });
+
+            let pad = 16.0;
+            let inner_w = dialog_w - pad * 2.0;
+            commands.push(DrawCommand::Text {
+                rect: Rect::new(dialog_x + pad, dialog_y + 14.0, inner_w, 26.0),
+                text: "Сканирование QR".to_owned(),
+                color: palette.ink,
+                role: TextRole::ColumnHeading,
+                max_lines: 1,
+            });
+            commands.push(DrawCommand::Text {
+                rect: Rect::new(dialog_x + pad, dialog_y + 46.0, inner_w, 42.0),
+                text: qr.message.clone(),
+                color: palette.muted,
+                role: TextRole::CardBody,
+                max_lines: 2,
+            });
+            let cancel_h = 44.0;
+            let cancel_rect = Rect::new(
+                dialog_x + pad,
+                dialog_rect.bottom() - cancel_h - 14.0,
+                inner_w,
+                cancel_h,
+            );
+            let preview_top = dialog_y + 96.0;
+            let preview_h = (cancel_rect.y - preview_top - 12.0).max(96.0);
+            let preview_rect = Rect::new(dialog_x + pad, preview_top, inner_w, preview_h);
+            commands.push(DrawCommand::FillRect {
+                rect: preview_rect,
+                color: palette.canvas,
+                radius: 6.0,
+            });
+            commands.push(DrawCommand::StrokeRect {
+                rect: preview_rect,
+                color: palette.accent,
+                width: 1.5,
+                radius: 6.0,
+            });
+            let cancel_id = alloc_id(&mut next_id);
+            let cancel_focused = self.focused_node_id == Some(cancel_id);
+            draw_button(
+                &mut commands,
+                cancel_rect,
+                "Отмена сканирования",
+                palette,
+                false,
+                false,
+                cancel_focused,
+            );
+            semantics.push(SemanticNode {
+                id: cancel_id,
+                parent_id: dialog_id,
+                role: SemanticRole::Button,
+                label: "Отмена сканирования".to_owned(),
+                value: String::new(),
+                rect: cancel_rect,
+                focusable: true,
+                focused: cancel_focused,
+                action: UiAction::CancelQrScan,
+            });
+
+            QrOverlay {
+                preview_rect,
+                phase: qr.phase,
+                blocked: qr.blocked,
+                message: qr.message.clone(),
+            }
+        });
+
         self.frame_seq = self.frame_seq.saturating_add(1);
         let layout_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
         let telemetry = FrameTelemetry {
@@ -1596,6 +1823,7 @@ impl UiEngine {
             commands,
             semantics,
             editor: editor_overlay,
+            qr_overlay,
             telemetry,
         };
         self.last_frame = Some(frame.clone());

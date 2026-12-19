@@ -59,6 +59,15 @@ pub trait HostBridge: Send + Sync {
     fn open_archive_file(&self) -> DialogOutcome<Vec<u8>>;
     fn save_archive_file(&self, suggested_name: &str, bytes: &[u8]) -> DialogOutcome<String>;
     fn request_hide_window(&self);
+    fn copy_to_clipboard(&self, _text: &str) -> bool {
+        false
+    }
+    fn request_start_qr_scan(&self) -> bool {
+        false
+    }
+    fn request_cancel_qr_scan(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -660,7 +669,111 @@ impl NativeSession {
                 }
                 Ok(false)
             }
+            UiAction::CopyEditorText => {
+                if let Some(editor) = &self.engine.editor {
+                    let combined = if editor.description.is_empty() {
+                        editor.title.clone()
+                    } else {
+                        format!("{}\n{}", editor.title, editor.description)
+                    };
+                    if bridge.copy_to_clipboard(&combined) {
+                        self.engine.set_status("Текст скопирован в буфер");
+                    } else {
+                        self.engine.set_status("Буфер обмена недоступен");
+                    }
+                    return Ok(true);
+                }
+                Ok(false)
+            }
+            UiAction::StartQrScan => {
+                if bridge.request_start_qr_scan() {
+                    Ok(true)
+                } else {
+                    self.engine
+                        .set_status("Камера недоступна на этом устройстве");
+                    Ok(true)
+                }
+            }
+            UiAction::CancelQrScan => {
+                let _ = bridge.request_cancel_qr_scan();
+                self.engine.set_qr_scanner(None);
+                self.engine.set_status("Сканирование отменено");
+                Ok(true)
+            }
         }
+    }
+
+    pub async fn import_archive_bytes(&mut self, bytes: &[u8]) -> Result<bool, CommandError> {
+        let Some(key) = self.key.clone() else {
+            self.engine.set_status(error_label(ErrorCode::AccessDenied));
+            return Err(CommandError {
+                code: ErrorCode::AccessDenied,
+            });
+        };
+        if bytes.is_empty() || bytes.len() > MAX_ARCHIVE_BYTES {
+            self.engine.set_status("Архив пустой или превышает лимит");
+            return Err(CommandError {
+                code: ErrorCode::InvalidRequest,
+            });
+        }
+        let started = Instant::now();
+        match self
+            .client
+            .execute(
+                random_command_id(),
+                ImportSpace {
+                    archive: Some(hex_bytes(bytes)),
+                    upload: None,
+                },
+                &key,
+            )
+            .await
+        {
+            CommandResponse::Ok(ok) => {
+                let elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+                self.record_command("space.import", elapsed_us);
+                self.space_id = Some(ok.result.space);
+                self.reload_spaces_and_board().await?;
+                self.engine.set_status("Пространство импортировано");
+                Ok(true)
+            }
+            CommandResponse::Error(err) => {
+                self.engine.set_status(error_label(err.error.code));
+                Err(err.error)
+            }
+        }
+    }
+
+    pub async fn export_active_archive_bytes(&mut self) -> Result<(String, Vec<u8>), CommandError> {
+        let (Some(key), Some(space_id)) = (self.key.clone(), self.space_id.clone()) else {
+            self.engine
+                .set_status("Нет активного пространства для экспорта");
+            return Err(CommandError {
+                code: ErrorCode::NotFound,
+            });
+        };
+        let started = Instant::now();
+        let archive_hex = match self
+            .client
+            .execute(random_command_id(), ExportSpace { space: space_id }, &key)
+            .await
+        {
+            CommandResponse::Ok(ok) => ok.result.archive,
+            CommandResponse::Error(err) => {
+                self.engine.set_status(error_label(err.error.code));
+                return Err(err.error);
+            }
+        };
+        let elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+        self.record_command("space.export", elapsed_us);
+        let Some(bytes) = decode_hex_archive(&archive_hex) else {
+            self.engine.set_status("Ошибка формирования архива");
+            return Err(CommandError {
+                code: ErrorCode::Unavailable,
+            });
+        };
+        let suggested = format!("{}.zedspace", self.engine.space_name);
+        Ok((suggested, bytes))
     }
 
     pub fn update_editor_title(&mut self, title: String) -> bool {

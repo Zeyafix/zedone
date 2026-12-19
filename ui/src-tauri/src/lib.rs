@@ -1,21 +1,33 @@
 #![deny(unsafe_code)]
 
-#[cfg(all(target_os = "android", not(feature = "android-shell")))]
-compile_error!("Android builds require --features android-shell; use scripts/build-ui-android.mjs");
+#[cfg(all(
+    target_os = "android",
+    not(any(feature = "android-shell", feature = "native-android"))
+))]
+compile_error!("Android builds require --features android-shell or --features native-android");
+
+#[cfg(all(
+    target_os = "android",
+    feature = "android-shell",
+    feature = "native-android"
+))]
+compile_error!("Enable either android-shell or native-android, not both");
 
 use serde::{Deserialize, Serialize};
 use std::{io::Read, path::Path};
 use zedone_adapters::Service;
 
+#[cfg(all(target_os = "android", feature = "native-android"))]
+pub mod android_host;
 #[cfg(not(target_os = "android"))]
 pub mod application;
 pub mod backup_folders;
 pub mod client_state;
 #[cfg(not(target_os = "android"))]
 pub mod desktop;
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "android-shell"))]
 pub mod devices;
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "android-shell"))]
 mod files;
 #[cfg(not(target_os = "android"))]
 mod http_address;
@@ -23,9 +35,13 @@ mod http_address;
 pub mod installation;
 #[cfg(not(target_os = "android"))]
 pub mod instance;
-#[cfg(all(target_os = "android", feature = "pairing-acceptance"))]
+#[cfg(all(
+    target_os = "android",
+    feature = "android-shell",
+    feature = "pairing-acceptance"
+))]
 mod pairing_acceptance;
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "android-shell"))]
 pub mod secrets;
 #[cfg(windows)]
 pub mod tray;
@@ -326,13 +342,13 @@ pub fn register_cleanup_secrets(
     }
 }
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "android-shell"))]
 #[tauri::command]
 fn shell_session(state: tauri::State<'_, Shell>) -> Session {
     state.session()
 }
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "android-shell"))]
 #[tauri::command]
 fn maintenance_session(
     state: tauri::State<'_, Shell>,
@@ -340,7 +356,7 @@ fn maintenance_session(
     state.maintenance_session()
 }
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "android-shell"))]
 #[tauri::command]
 async fn zedone_command(
     state: tauri::State<'_, Shell>,
@@ -358,7 +374,7 @@ async fn zedone_command(
     ))
 }
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "android-shell"))]
 #[tauri::command]
 async fn client_state_status(
     state: tauri::State<'_, Shell>,
@@ -370,7 +386,7 @@ async fn client_state_status(
     Ok(state.client_state_status(&credential).await.into())
 }
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "android-shell"))]
 #[tauri::command]
 async fn client_state_import(
     state: tauri::State<'_, Shell>,
@@ -386,7 +402,7 @@ async fn client_state_import(
         .into())
 }
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "android-shell"))]
 #[tauri::command]
 async fn client_state_verify(
     state: tauri::State<'_, Shell>,
@@ -399,7 +415,7 @@ async fn client_state_verify(
     Ok(state.client_state_verify(&credential, request).await.into())
 }
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "android-shell"))]
 #[tauri::command]
 async fn client_state_mark_cleaned(
     state: tauri::State<'_, Shell>,
@@ -415,7 +431,7 @@ async fn client_state_mark_cleaned(
         .into())
 }
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "android-shell"))]
 #[tauri::command]
 async fn client_state_record_unavailable(
     state: tauri::State<'_, Shell>,
@@ -431,7 +447,7 @@ async fn client_state_record_unavailable(
         .into())
 }
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "android-shell"))]
 #[tauri::command]
 async fn client_state_record_skip(
     state: tauri::State<'_, Shell>,
@@ -447,7 +463,7 @@ async fn client_state_record_skip(
         .into())
 }
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "android-shell"))]
 #[tauri::command]
 async fn client_state_export(
     state: tauri::State<'_, Shell>,
@@ -460,7 +476,7 @@ async fn client_state_export(
     Ok(state.client_state_export(&credential, request).await.into())
 }
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "android-shell"))]
 #[allow(unsafe_code)]
 mod entry_point {
     #[tauri::mobile_entry_point]

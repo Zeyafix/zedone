@@ -10,7 +10,7 @@
     "crates/ui/Cargo.toml": "5c38c1a6f400dfd8a09fea0409f1f0be44dde3a5d22fe8b8448963dc556b3f4e",
     "ui/src-tauri/Cargo.lock": "647365f62e13aedaa2ee173b9b5ccfcede725cb801f4e2ed7b9723e8743e4222",
     "package.json": "2ce027a7e30f44cb208a1b012bc52d6e7d646c170247b0e7b534e8009f73a5b6",
-    "ui/src-tauri/Cargo.toml": "7ab7106cebfa16d0be5b23d1a0a078bb95d87d0c8be6112fec2280495a80d268",
+    "ui/src-tauri/Cargo.toml": "4803d1cf33a8b39abb1f7b88df624915b8b6464dd5c06c54b2a56de95049d7d0",
     "ui/src-tauri/gen/android/app/build.gradle.kts": "505a63795c8fb0ce5d18c2a8652a90736a4b93fe152fa262113fa8714ea62ecd",
     "ui/src-tauri/gen/android/build.gradle.kts": "0800d765e1f130ce20ac3a77de289d2e35db13559b1593d250c62d1f6462a52a",
     "patches/vue-draggable-plus@0.6.1.patch": "eb0cfce832b36afba919e2374523faf026038f29748e642a4506b7cb8eabda44"

@@ -1,5 +1,9 @@
 {
   "paths": [
+    "android/app/src/main/java", "android/app/src/main/res",
+    "android/app/src/main/AndroidManifest.xml", "android/app/src/androidTest",
+    "android/app/build.gradle.kts", "android/app/proguard-rules.pro",
+    "android/build.gradle.kts", "android/settings.gradle.kts",
     "api", "client", "crates", "packaging", "scripts", "tests",
     "ui/src", "ui/index.html", "ui/vite.config.mjs", "ui/src-tauri/build.rs",
     "ui/src-tauri/src", "ui/src-tauri/tests", "ui/src-tauri/examples",

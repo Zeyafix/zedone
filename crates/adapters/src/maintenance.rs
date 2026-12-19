@@ -179,6 +179,18 @@ impl Maintenance {
             .setup_delivery_pending()
             .map_err(CommandError::from)
     }
+    pub fn database_path(&self) -> &std::path::Path {
+        &self.path
+    }
+    pub fn installation_identity(&self) -> Result<String, CommandError> {
+        self.engine
+            .lock()
+            .map_err(|_| CommandError {
+                code: ErrorCode::Unavailable,
+            })?
+            .installation_identity()
+            .map_err(CommandError::from)
+    }
     pub fn local_session(&self) -> Result<LocalSession, CommandError> {
         self.engine
             .lock()

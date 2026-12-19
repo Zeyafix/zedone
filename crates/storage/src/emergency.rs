@@ -296,6 +296,14 @@ impl Emergency {
     fn store(&self, state: &State) -> StorageResult<()> {
         save(&self.directory.join("state.json"), state)
     }
+    pub fn installation_identity(&self) -> StorageResult<String> {
+        let _lock = self.control_lock()?;
+        let state = self.load()?;
+        if !valid_id(&state.identity) {
+            return Err(StorageError::InvalidDatabase);
+        }
+        Ok(state.identity)
+    }
     pub fn owner_session(&self) -> StorageResult<LocalSession> {
         let session: LocalSession = read(&self.directory.join("owner.json"))?;
         if !valid_id(&session.subject) {

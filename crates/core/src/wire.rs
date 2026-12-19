@@ -4,10 +4,35 @@ use utoipa::ToSchema;
 use crate::{
     command::{Command, CommandResult},
     error::{CommandError, ErrorCode},
+    recovery,
     replay::{CommandId, Execution},
+    snapshots, sync,
 };
 
 pub const COMMAND_RESPONSE_TIMEOUT_MS: u64 = 60_000;
+pub const MAX_REQUEST_BYTES: usize = 64 * 1024;
+pub const MAX_EXCHANGE_BYTES: usize = 3 * 1024 * 1024;
+pub const MAX_ARCHIVE_UPLOAD_JSON_BYTES: usize =
+    snapshots::MAX_ARCHIVE_UPLOAD_CHUNK_BYTES * 2 + MAX_REQUEST_BYTES;
+pub const MAX_ARCHIVE_JSON_BYTES: usize = snapshots::MAX_ARCHIVE_BYTES * 2 + MAX_REQUEST_BYTES;
+
+pub fn request_limit(operation: &str) -> usize {
+    if matches!(
+        operation,
+        snapshots::ImportSpace::NAME
+            | recovery::RestoreSnapshot::NAME
+            | recovery::missing::InspectMissingRecovery::NAME
+            | recovery::missing::RestoreMissingSnapshot::NAME
+    ) {
+        MAX_ARCHIVE_JSON_BYTES
+    } else if operation == snapshots::WriteArchiveUpload::NAME {
+        MAX_ARCHIVE_UPLOAD_JSON_BYTES
+    } else if operation == sync::PushSync::NAME {
+        MAX_EXCHANGE_BYTES
+    } else {
+        MAX_REQUEST_BYTES
+    }
+}
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]

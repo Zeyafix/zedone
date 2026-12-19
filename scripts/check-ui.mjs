@@ -20,6 +20,7 @@ assert.equal(node.stdout.toString().trim(), `v${nodeVersion}`, "vue-tsc Node run
 console.log(`vue-tsc runtime Node ${nodeVersion}; repository baseline ${versions.node}`);
 if (mode !== "--conflicts") {
   run([process.execPath, "scripts/check-indexeddb-intentions.mjs"]);
+  run([process.execPath, "test", resolve(root, "tests/client-state-handoff.test.ts")]);
   run([process.execPath, "test", resolve(root, "tests/android-package.test.mjs")]);
   run([process.execPath, "test", resolve(root, "tests/pairing-readiness-diagnostics.test.mjs")]);
   run([process.execPath, "test", resolve(root, "tests/qr-scanner.test.ts")]);

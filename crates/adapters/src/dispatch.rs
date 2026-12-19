@@ -886,6 +886,43 @@ impl CommandClient {
             .into(),
         }
     }
+
+    pub async fn dispatch_wire(
+        &self,
+        operation: &str,
+        body: &[u8],
+        key: &str,
+    ) -> CommandResponse<serde_json::Value> {
+        let outcome = tokio::time::timeout(self.timeout, async {
+            if is_maintenance_command(operation) {
+                if let Some(maintenance) = &self.maintenance {
+                    maintenance.dispatch(operation, body, key).await
+                } else if self.service.is_some() {
+                    Err(invalid()).into()
+                } else {
+                    Err(CommandError {
+                        code: ErrorCode::Unavailable,
+                    })
+                    .into()
+                }
+            } else if let Some(service) = self.active_service() {
+                service.dispatch(operation, body, key).await
+            } else {
+                Err(CommandError {
+                    code: ErrorCode::Unavailable,
+                })
+                .into()
+            }
+        })
+        .await;
+        match outcome {
+            Ok(response) => response,
+            Err(_) => Err(CommandError {
+                code: ErrorCode::OutcomeUnknown,
+            })
+            .into(),
+        }
+    }
 }
 
 #[cfg(test)]

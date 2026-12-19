@@ -503,10 +503,11 @@ workspace:
   crates:
     zedone-adapters:
       path: crates/adapters
-      source_files: 32
+      source_files: 33
       modules:
         - backups
         - channel
+        - client_state
         - device_control
         - device_host
         - dispatch
@@ -543,6 +544,7 @@ workspace:
           - keyring-core
           - windows-native-keyring-store
       integration_tests:
+        - client_state_handoff.rs
         - commands.rs
         - installation_cleanup.rs
         - installation_setup.rs
@@ -599,7 +601,7 @@ workspace:
         - contract.rs
     zedone-storage:
       path: crates/storage
-      source_files: 118
+      source_files: 119
       modules:
         - access
         - access_session
@@ -609,6 +611,7 @@ workspace:
         - card_history
         - cards
         - cleanup
+        - client_state
         - clock
         - columns
         - daily_backup
@@ -709,10 +712,11 @@ ui:
     - updates-api.ts
     - workspace-api.ts
   client_modules:
+    - client-state-handoff.ts
     - commands.ts
     - indexeddb-intentions.ts
 policies:
-  comment_policy_files: 465
+  comment_policy_files: 472
   comment_violations: 0
   third_party_components:
     total: 521
@@ -723,6 +727,7 @@ test_suites:
   bun_tests:
     - android-package.test.mjs
     - ci-routing.test.mjs
+    - client-state-handoff.test.ts
     - commands.test.ts
     - delivery-artifacts.test.mjs
     - impact.test.mjs

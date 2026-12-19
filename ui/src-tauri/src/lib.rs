@@ -10,6 +10,7 @@ use zedone_adapters::Service;
 #[cfg(not(target_os = "android"))]
 pub mod application;
 pub mod backup_folders;
+pub mod client_state;
 #[cfg(not(target_os = "android"))]
 pub mod desktop;
 #[cfg(target_os = "android")]
@@ -356,6 +357,108 @@ async fn zedone_command(
 }
 
 #[cfg(target_os = "android")]
+#[tauri::command]
+async fn client_state_status(
+    state: tauri::State<'_, Shell>,
+    credential: String,
+) -> Result<
+    crate::client_state::BridgeReply<crate::client_state::StatusReply>,
+    crate::client_state::BridgeError,
+> {
+    Ok(state.client_state_status(&credential).await.into())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn client_state_import(
+    state: tauri::State<'_, Shell>,
+    bundle_json: String,
+    credential: String,
+) -> Result<
+    crate::client_state::BridgeReply<zedone_storage::client_state::ImportReceipt>,
+    crate::client_state::BridgeError,
+> {
+    Ok(state
+        .client_state_import(&credential, bundle_json.into_bytes())
+        .await
+        .into())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn client_state_verify(
+    state: tauri::State<'_, Shell>,
+    request: crate::client_state::VerifyRequest,
+    credential: String,
+) -> Result<
+    crate::client_state::BridgeReply<zedone_storage::client_state::ImportVerification>,
+    crate::client_state::BridgeError,
+> {
+    Ok(state.client_state_verify(&credential, request).await.into())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn client_state_mark_cleaned(
+    state: tauri::State<'_, Shell>,
+    request: crate::client_state::VerifyRequest,
+    credential: String,
+) -> Result<
+    crate::client_state::BridgeReply<zedone_storage::client_state::ImportVerification>,
+    crate::client_state::BridgeError,
+> {
+    Ok(state
+        .client_state_mark_cleaned(&credential, request)
+        .await
+        .into())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn client_state_record_unavailable(
+    state: tauri::State<'_, Shell>,
+    request: crate::client_state::UnavailableRequest,
+    credential: String,
+) -> Result<
+    crate::client_state::BridgeReply<zedone_storage::client_state::HandoffStatus>,
+    crate::client_state::BridgeError,
+> {
+    Ok(state
+        .client_state_record_unavailable(&credential, request)
+        .await
+        .into())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn client_state_record_skip(
+    state: tauri::State<'_, Shell>,
+    request: crate::client_state::SkipRequest,
+    credential: String,
+) -> Result<
+    crate::client_state::BridgeReply<zedone_storage::client_state::HandoffStatus>,
+    crate::client_state::BridgeError,
+> {
+    Ok(state
+        .client_state_record_skip(&credential, request)
+        .await
+        .into())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn client_state_export(
+    state: tauri::State<'_, Shell>,
+    request: crate::client_state::ExportRequest,
+    credential: String,
+) -> Result<
+    crate::client_state::BridgeReply<zedone_storage::client_state::ClientStateBundle>,
+    crate::client_state::BridgeError,
+> {
+    Ok(state.client_state_export(&credential, request).await.into())
+}
+
+#[cfg(target_os = "android")]
 #[allow(unsafe_code)]
 mod entry_point {
     #[tauri::mobile_entry_point]
@@ -399,6 +502,13 @@ mod entry_point {
                 super::shell_session,
                 super::maintenance_session,
                 super::zedone_command,
+                super::client_state_status,
+                super::client_state_import,
+                super::client_state_verify,
+                super::client_state_mark_cleaned,
+                super::client_state_record_unavailable,
+                super::client_state_record_skip,
+                super::client_state_export,
                 super::files::snapshot_file_open,
                 super::files::snapshot_file_save,
                 super::files::snapshot_file_read,

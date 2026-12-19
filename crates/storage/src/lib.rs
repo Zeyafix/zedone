@@ -6,6 +6,7 @@ pub mod backup_io;
 mod card_history;
 mod cards;
 mod cleanup;
+pub mod client_state;
 mod clock;
 mod columns;
 pub mod daily_backup;

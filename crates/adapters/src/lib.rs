@@ -1,5 +1,7 @@
 mod backups;
 pub mod channel;
+pub mod client_state;
+pub use client_state::{DraftCommitOutcome, LocalClientState, PendingDelivery, ResumedDraft};
 pub mod device_control;
 pub mod device_host;
 mod exchange;
@@ -18,39 +20,17 @@ pub use dispatch::{
     is_maintenance_command,
 };
 
+pub use zedone_core::wire::{
+    MAX_ARCHIVE_JSON_BYTES, MAX_ARCHIVE_UPLOAD_JSON_BYTES, MAX_EXCHANGE_BYTES, MAX_REQUEST_BYTES,
+    request_limit,
+};
 use zedone_core::{
-    command::Command,
     error::{CommandError, ErrorCode},
-    recovery,
     replay::Execution,
-    snapshots, sync,
+    snapshots,
     wire::CommandResponse,
 };
 use zedone_storage::Storage;
-
-pub const MAX_REQUEST_BYTES: usize = 64 * 1024;
-pub const MAX_EXCHANGE_BYTES: usize = 3 * 1024 * 1024;
-pub const MAX_ARCHIVE_UPLOAD_JSON_BYTES: usize =
-    snapshots::MAX_ARCHIVE_UPLOAD_CHUNK_BYTES * 2 + MAX_REQUEST_BYTES;
-pub const MAX_ARCHIVE_JSON_BYTES: usize = snapshots::MAX_ARCHIVE_BYTES * 2 + MAX_REQUEST_BYTES;
-
-pub fn request_limit(operation: &str) -> usize {
-    if matches!(
-        operation,
-        snapshots::ImportSpace::NAME
-            | recovery::RestoreSnapshot::NAME
-            | recovery::missing::InspectMissingRecovery::NAME
-            | recovery::missing::RestoreMissingSnapshot::NAME
-    ) {
-        MAX_ARCHIVE_JSON_BYTES
-    } else if operation == snapshots::WriteArchiveUpload::NAME {
-        MAX_ARCHIVE_UPLOAD_JSON_BYTES
-    } else if operation == sync::PushSync::NAME {
-        MAX_EXCHANGE_BYTES
-    } else {
-        MAX_REQUEST_BYTES
-    }
-}
 
 pub fn response_limit(operation: &str) -> usize {
     if operation.split_once('.').is_some_and(|(domain, _)| {
@@ -149,6 +129,23 @@ impl Service {
 
     pub async fn flush_daily_backups(&self) {
         let _ = self.storage.daily_tick(true).await;
+    }
+
+    pub async fn authorize_subject(&self, key: &str) -> Result<String, CommandError> {
+        let secret = decode_key(key)?;
+        self.storage
+            .timed_transact(move |context, clock| {
+                zedone_core::access::with_authorized(
+                    context,
+                    &zedone_core::access::Credential(&secret),
+                    &[zedone_core::access::RequiredAccess::ActiveGrant],
+                    clock,
+                    |_, subject| Ok(subject.to_owned()),
+                )
+                .map_err(zedone_storage::StorageError::from)
+            })
+            .await
+            .map_err(CommandError::from)
     }
 
     pub async fn dispatch(

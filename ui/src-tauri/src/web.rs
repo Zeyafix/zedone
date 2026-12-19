@@ -80,8 +80,25 @@ pub fn shared_router(shell: Arc<Shell>, address: std::net::SocketAddr) -> Router
         .route("/host/maintenance-folder", post(maintenance_folder))
         .route("/host/devices/{operation}", post(devices))
         .route("/host/backup-folder", post(backup_folder))
+        .route("/host/client-state/status", get(client_state_status))
+        .route("/host/client-state/verify", post(client_state_verify))
+        .route("/host/client-state/cleaned", post(client_state_cleaned))
+        .route(
+            "/host/client-state/unavailable",
+            post(client_state_unavailable),
+        )
+        .route("/host/client-state/skip", post(client_state_skip))
+        .route("/host/client-state/export", post(client_state_export))
         .layer(DefaultBodyLimit::max(zedone_adapters::MAX_REQUEST_BYTES))
-        .with_state(shell);
+        .with_state(shell.clone())
+        .merge(
+            Router::new()
+                .route("/host/client-state/import", post(client_state_import))
+                .layer(DefaultBodyLimit::max(
+                    zedone_adapters::MAX_ARCHIVE_JSON_BYTES + 1024 * 1024,
+                ))
+                .with_state(shell),
+        );
     let app = if let Some(maintenance) = maintenance {
         assets.merge(zedone_adapters::http::maintenance_router(
             maintenance,
@@ -277,4 +294,188 @@ fn asset(content_type: &'static str, bytes: &'static [u8]) -> Response {
         .header("content-type", content_type)
         .body(Body::from(bytes))
         .expect("fixed response")
+}
+
+fn bearer_key(headers: &HeaderMap) -> Result<&str, crate::client_state::BridgeError> {
+    if headers.get_all("authorization").iter().count() != 1 {
+        return Err(crate::client_state::BridgeError::AccessDenied);
+    }
+    headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .ok_or(crate::client_state::BridgeError::AccessDenied)
+}
+
+fn require_json_headers(headers: &HeaderMap) -> Result<&str, crate::client_state::BridgeError> {
+    let key = bearer_key(headers)?;
+    if headers.get_all("content-type").iter().count() != 1
+        || headers.get("content-type").and_then(|h| h.to_str().ok()) != Some("application/json")
+    {
+        return Err(crate::client_state::BridgeError::InvalidRequest);
+    }
+    Ok(key)
+}
+
+fn bridge_status(error: crate::client_state::BridgeError) -> StatusCode {
+    use crate::client_state::BridgeError;
+    match error {
+        BridgeError::AccessDenied => StatusCode::FORBIDDEN,
+        BridgeError::InvalidRequest
+        | BridgeError::InvalidScope
+        | BridgeError::CorruptData
+        | BridgeError::InvalidDraft
+        | BridgeError::InvalidIntention => StatusCode::BAD_REQUEST,
+        BridgeError::ScopeMismatch
+        | BridgeError::IdentityChanged
+        | BridgeError::IntentionMismatch
+        | BridgeError::DraftConflict
+        | BridgeError::DraftLocked
+        | BridgeError::PendingIntentionsExist
+        | BridgeError::ImportNotVerified => StatusCode::CONFLICT,
+        BridgeError::NotFound => StatusCode::NOT_FOUND,
+        BridgeError::InsufficientSpace => StatusCode::INSUFFICIENT_STORAGE,
+        BridgeError::Interrupted | BridgeError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+    }
+}
+
+fn bridge_response<T: serde::Serialize>(
+    result: Result<T, crate::client_state::BridgeError>,
+) -> (StatusCode, axum::Json<crate::client_state::BridgeReply<T>>) {
+    match result {
+        Ok(value) => (
+            StatusCode::OK,
+            axum::Json(crate::client_state::BridgeReply::Ok { result: value }),
+        ),
+        Err(code) => (
+            bridge_status(code),
+            axum::Json(crate::client_state::BridgeReply::Error { code }),
+        ),
+    }
+}
+
+async fn client_state_status(
+    State(shell): State<Arc<Shell>>,
+    headers: HeaderMap,
+) -> (
+    StatusCode,
+    axum::Json<crate::client_state::BridgeReply<crate::client_state::StatusReply>>,
+) {
+    let result = match bearer_key(&headers) {
+        Ok(key) => shell.client_state_status(key).await,
+        Err(error) => Err(error),
+    };
+    bridge_response(result)
+}
+
+async fn client_state_import(
+    State(shell): State<Arc<Shell>>,
+    headers: HeaderMap,
+    body: Result<Bytes, axum::extract::rejection::BytesRejection>,
+) -> (
+    StatusCode,
+    axum::Json<crate::client_state::BridgeReply<zedone_storage::client_state::ImportReceipt>>,
+) {
+    let result = async {
+        let key = require_json_headers(&headers)?;
+        let bytes = body.map_err(|_| crate::client_state::BridgeError::InvalidRequest)?;
+        shell.client_state_import(key, bytes.to_vec()).await
+    }
+    .await;
+    bridge_response(result)
+}
+
+async fn client_state_verify(
+    State(shell): State<Arc<Shell>>,
+    headers: HeaderMap,
+    body: Result<Bytes, axum::extract::rejection::BytesRejection>,
+) -> (
+    StatusCode,
+    axum::Json<crate::client_state::BridgeReply<zedone_storage::client_state::ImportVerification>>,
+) {
+    let result = async {
+        let key = require_json_headers(&headers)?;
+        let bytes = body.map_err(|_| crate::client_state::BridgeError::InvalidRequest)?;
+        let request: crate::client_state::VerifyRequest = serde_json::from_slice(&bytes)
+            .map_err(|_| crate::client_state::BridgeError::InvalidRequest)?;
+        shell.client_state_verify(key, request).await
+    }
+    .await;
+    bridge_response(result)
+}
+
+async fn client_state_cleaned(
+    State(shell): State<Arc<Shell>>,
+    headers: HeaderMap,
+    body: Result<Bytes, axum::extract::rejection::BytesRejection>,
+) -> (
+    StatusCode,
+    axum::Json<crate::client_state::BridgeReply<zedone_storage::client_state::ImportVerification>>,
+) {
+    let result = async {
+        let key = require_json_headers(&headers)?;
+        let bytes = body.map_err(|_| crate::client_state::BridgeError::InvalidRequest)?;
+        let request: crate::client_state::VerifyRequest = serde_json::from_slice(&bytes)
+            .map_err(|_| crate::client_state::BridgeError::InvalidRequest)?;
+        shell.client_state_mark_cleaned(key, request).await
+    }
+    .await;
+    bridge_response(result)
+}
+
+async fn client_state_unavailable(
+    State(shell): State<Arc<Shell>>,
+    headers: HeaderMap,
+    body: Result<Bytes, axum::extract::rejection::BytesRejection>,
+) -> (
+    StatusCode,
+    axum::Json<crate::client_state::BridgeReply<zedone_storage::client_state::HandoffStatus>>,
+) {
+    let result = async {
+        let key = require_json_headers(&headers)?;
+        let bytes = body.map_err(|_| crate::client_state::BridgeError::InvalidRequest)?;
+        let request: crate::client_state::UnavailableRequest = serde_json::from_slice(&bytes)
+            .map_err(|_| crate::client_state::BridgeError::InvalidRequest)?;
+        shell.client_state_record_unavailable(key, request).await
+    }
+    .await;
+    bridge_response(result)
+}
+
+async fn client_state_skip(
+    State(shell): State<Arc<Shell>>,
+    headers: HeaderMap,
+    body: Result<Bytes, axum::extract::rejection::BytesRejection>,
+) -> (
+    StatusCode,
+    axum::Json<crate::client_state::BridgeReply<zedone_storage::client_state::HandoffStatus>>,
+) {
+    let result = async {
+        let key = require_json_headers(&headers)?;
+        let bytes = body.map_err(|_| crate::client_state::BridgeError::InvalidRequest)?;
+        let request: crate::client_state::SkipRequest = serde_json::from_slice(&bytes)
+            .map_err(|_| crate::client_state::BridgeError::InvalidRequest)?;
+        shell.client_state_record_skip(key, request).await
+    }
+    .await;
+    bridge_response(result)
+}
+
+async fn client_state_export(
+    State(shell): State<Arc<Shell>>,
+    headers: HeaderMap,
+    body: Result<Bytes, axum::extract::rejection::BytesRejection>,
+) -> (
+    StatusCode,
+    axum::Json<crate::client_state::BridgeReply<zedone_storage::client_state::ClientStateBundle>>,
+) {
+    let result = async {
+        let key = require_json_headers(&headers)?;
+        let bytes = body.map_err(|_| crate::client_state::BridgeError::InvalidRequest)?;
+        let request: crate::client_state::ExportRequest = serde_json::from_slice(&bytes)
+            .map_err(|_| crate::client_state::BridgeError::InvalidRequest)?;
+        shell.client_state_export(key, request).await
+    }
+    .await;
+    bridge_response(result)
 }

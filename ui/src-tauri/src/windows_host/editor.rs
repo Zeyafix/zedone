@@ -284,6 +284,11 @@ impl NativeEditorControls {
 
     pub fn hide(&mut self) {
         if self.last_card_id.is_some() {
+            if self.last_card_id.as_deref() == Some("pairing-code") {
+                self.suppressing_changes = true;
+                set_hwnd_text(self.desc_hwnd, "");
+                self.suppressing_changes = false;
+            }
             unsafe {
                 if !self.title_hwnd.0.is_null() {
                     let _ = ShowWindow(self.title_hwnd, SW_HIDE);

@@ -262,6 +262,12 @@ impl HostBridge for ShellHostBridge {
         }
     }
 
+    fn device_control(
+        &self,
+    ) -> Option<std::sync::Arc<dyn zedone_adapters::device_control::DeviceControl>> {
+        self.shell.device_control()
+    }
+
     fn copy_to_clipboard(&self, text: &str) -> bool {
         let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
         let bytes = wide.len().saturating_mul(std::mem::size_of::<u16>());

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod connections;
 pub mod draw;
 pub mod layout;
 pub mod markdown;

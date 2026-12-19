@@ -247,6 +247,7 @@ pub struct UiEngine {
     pub app_title: String,
     pub view_state: HostViewState,
     pub screen: ActiveScreen,
+    pub(crate) connections: crate::connections::Page,
     pub spaces: Vec<SpaceSummary>,
     pub spaces_show_trash: bool,
     pub spaces_scroll_y: f32,
@@ -296,6 +297,7 @@ impl UiEngine {
             app_title: app_title.into(),
             view_state: HostViewState::Board,
             screen: ActiveScreen::Board,
+            connections: Default::default(),
             spaces: Vec::new(),
             spaces_show_trash: false,
             spaces_scroll_y: 0.0,
@@ -569,7 +571,7 @@ impl UiEngine {
         if !matches!(self.view_state, HostViewState::Board) {
             return TOPBAR_HEIGHT;
         }
-        if self.viewport_width < 780.0 {
+        if self.screen != ActiveScreen::Connections && self.viewport_width < 780.0 {
             132.0
         } else {
             96.0
@@ -687,6 +689,16 @@ impl UiEngine {
             return false;
         }
         match self.screen {
+            ActiveScreen::Connections => {
+                let next =
+                    (self.connections.scroll + dy).clamp(0., self.connections.max_scroll(self));
+                if next == self.connections.scroll {
+                    return false;
+                }
+                self.connections.scroll = next;
+                self.mark_dirty();
+                return true;
+            }
             ActiveScreen::SpacesList => {
                 if dy.abs() > 0.01 {
                     let next = (self.spaces_scroll_y + dy).max(0.0);
@@ -813,6 +825,21 @@ impl UiEngine {
         let Some(frame) = &self.last_frame else {
             return false;
         };
+        if self.screen == ActiveScreen::Connections
+            && !self.has_modal()
+            && let Some(current) = frame
+                .semantics
+                .iter()
+                .find(|node| Some(node.id) == self.focused_node_id)
+            && let UiAction::ConnectionRow { generation, index } = current.action
+            && generation == self.connections.generation
+            && let Some((next, scroll)) = self.connections.focus_scroll(self, index, forward)
+        {
+            self.connections.scroll = scroll;
+            self.focused_node_id = Some(current.id - index as u32 + next);
+            self.mark_dirty();
+            return true;
+        }
         let focusables: Vec<u32> = frame
             .semantics
             .iter()
@@ -1066,11 +1093,11 @@ impl UiEngine {
                     UiAction::Refresh,
                 ),
                 (
-                    "QR".to_owned(),
-                    "Сканировать QR".to_owned(),
-                    46.0,
+                    "Связь".to_owned(),
+                    "Доступ, устройства и конфликты".to_owned(),
+                    64.0,
                     false,
-                    UiAction::StartQrScan,
+                    UiAction::OpenConnections,
                 ),
                 (
                     "Копии".to_owned(),
@@ -1097,7 +1124,38 @@ impl UiEngine {
                 ));
             }
 
-            if compact_toolbar {
+            if self.screen == ActiveScreen::Connections {
+                primary_row = vec![
+                    (
+                        "Назад".into(),
+                        "Назад".into(),
+                        84.,
+                        false,
+                        UiAction::ConnectionBack,
+                    ),
+                    (
+                        "Связь".into(),
+                        "Доступ, устройства и конфликты".into(),
+                        84.,
+                        true,
+                        UiAction::OpenConnections,
+                    ),
+                    (
+                        "QR".into(),
+                        if cfg!(target_os = "android") {
+                            "Сканировать QR"
+                        } else {
+                            "Вставить текст QR"
+                        }
+                        .into(),
+                        56.,
+                        false,
+                        UiAction::StartQrScan,
+                    ),
+                ];
+                host_row.clear();
+            }
+            if compact_toolbar && self.screen != ActiveScreen::Connections {
                 place_distributed_row(
                     &mut placed_buttons,
                     primary_row,
@@ -1141,6 +1199,9 @@ impl UiEngine {
         let heading_text = match &self.view_state {
             HostViewState::Unconfigured => format!("{} · Настройка", self.app_title),
             HostViewState::Unavailable { .. } => format!("{} · Обслуживание", self.app_title),
+            HostViewState::Board if self.screen == ActiveScreen::Connections => {
+                self.connections.title.clone()
+            }
             HostViewState::Board if self.screen == ActiveScreen::SpacesList => {
                 format!("{} · Пространства", self.app_title)
             }
@@ -1156,6 +1217,8 @@ impl UiEngine {
         });
         let status_copy = if !self.status_message.is_empty() {
             self.status_message.clone()
+        } else if self.screen == ActiveScreen::Connections {
+            self.app_title.clone()
         } else if let Some(folder) = &self.backup_folder_label {
             format!("{} · Копии: {folder}", self.theme.label())
         } else {
@@ -1235,6 +1298,18 @@ impl UiEngine {
                 );
             }
             HostViewState::Board => match self.screen {
+                ActiveScreen::Connections => {
+                    let mut ctx = RenderCtx {
+                        palette,
+                        commands: &mut commands,
+                        semantics: &mut semantics,
+                        next_id: &mut next_id,
+                        focused_node_id: self.focused_node_id,
+                        interactive: base_interactive,
+                        font_scale: self.font_scale,
+                    };
+                    self.connections.render(self, root_id, &mut ctx);
+                }
                 ActiveScreen::SpacesList => {
                     let mut ctx = RenderCtx {
                         palette,

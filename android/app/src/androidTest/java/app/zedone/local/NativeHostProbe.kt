@@ -242,11 +242,12 @@ fun verifyNativeHost(instrumentation: Instrumentation) {
         clickSemantic(activity, "Теги пространства")
         snap = snapshot()
         check(snap.getString("screen") == "tags") { "Tags screen did not open" }
+        val previousTags = snap.getInt("tag_count")
         clickSemantic(activity, "Создать тег")
-        main { activity.titleEdit.setText("Важно") }
+        main { activity.titleEdit.setText("Важно ${UUID.randomUUID()}") }
         clickSemantic(activity, "Создать")
         snap = snapshot()
-        check(snap.getInt("tag_count") >= 1) { "Tag was not created" }
+        check(snap.getInt("tag_count") == previousTags + 1) { "Tag was not created" }
         clickSemantic(activity, "Закрыть теги")
 
         clickSemantic(activity, "Поиск карточек")
@@ -308,11 +309,34 @@ fun verifyNativeHost(instrumentation: Instrumentation) {
             runCatching { NativeBridge.hostSecretAccess("remove", ns, ProtectedSecrets.SLOT, null) }
         }
 
+        stage = "native-connections"
+        clickSemantic(activity, "Доступ, устройства и конфликты")
+        check(snapshot().getString("screen") == "connections")
+        clickSemantic(activity, "Устройства и сопряжение")
+        clickSemantic(activity, "Ввести адрес и код")
+        check(snapshot().getString("modal") == "prompt")
+        main {
+            check(activity.descEdit.transformationMethod is android.text.method.PasswordTransformationMethod)
+            activity.descEdit.setText("private-test-code")
+            check(activity.boardView.frame!!.semantics.none { it.value.contains("private-test-code") })
+        }
+        clickSemantic(activity, "Отмена")
+        main { check(activity.descEdit.text.isEmpty()) }
+        clickSemantic(activity, "Назад")
+        clickSemantic(activity, "Ключи доступа")
+        clickSemantic(activity, "Выдать ключ")
+        clickSemantic(activity, "Назад")
+        clickSemantic(activity, "Конфликты")
+        clickSemantic(activity, "Назад")
+        clickSemantic(activity, "Назад")
+        check(snapshot().getString("screen") != "connections")
+
         stage = "qr-negative-cases"
         main { activity.applyEncoded(NativeBridge.nativeQrPermissionChecked(999L, 1), "qr_stale") }
         snap = snapshot()
         check(snap.getString("qr_phase") == "idle") { "Stale QR callback changed phase" }
 
+        clickSemantic(activity, "Доступ, устройства и конфликты")
         clickSemantic(activity, "Сканировать QR")
         SystemClock.sleep(150L)
         main {

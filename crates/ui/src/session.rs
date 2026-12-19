@@ -77,6 +77,11 @@ pub trait HostBridge: Send + Sync {
     fn open_external_url(&self, _url: &str) -> bool {
         false
     }
+    fn device_control(
+        &self,
+    ) -> Option<std::sync::Arc<dyn zedone_adapters::device_control::DeviceControl>> {
+        None
+    }
     fn request_start_qr_scan(&self) -> bool {
         false
     }
@@ -93,6 +98,7 @@ pub struct ActionTelemetry {
 }
 
 pub struct NativeSession {
+    pub(crate) connections: crate::connections::Connections,
     client: CommandClient,
     client_state: Option<ClientStateStore>,
     scope: Option<ClientScope>,
@@ -113,7 +119,7 @@ pub fn random_command_id() -> CommandId {
     id
 }
 
-fn hex_bytes(bytes: &[u8]) -> String {
+pub(crate) fn hex_bytes(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
         use std::fmt::Write as _;
@@ -189,6 +195,7 @@ impl NativeSession {
             })
         });
         Self {
+            connections: Default::default(),
             client,
             client_state,
             scope: None,
@@ -229,7 +236,12 @@ impl NativeSession {
         if self.client_state.is_none() {
             self.client_state = bridge.client_state_store();
         }
-        match bridge.session_state() {
+        let state = bridge.session_state();
+        if !matches!(&state,HostSessionState::Configured{credential,scope} if self.key.as_ref()==Some(&credential.key) && self.scope.as_ref()==scope.as_ref() && self.connections.subject==credential.subject)
+        {
+            self.close_connections();
+        }
+        match state {
             HostSessionState::Unconfigured => {
                 self.key = None;
                 self.scope = None;
@@ -250,12 +262,19 @@ impl NativeSession {
                 return Ok(());
             }
             HostSessionState::Configured { credential, scope } => {
+                self.connections.subject = credential.subject;
                 self.key = Some(credential.key);
                 self.scope = scope;
                 self.engine.set_view_state(HostViewState::Board);
             }
         }
-        self.reload_spaces_and_board().await?;
+        if let Err(e) = self.reload_spaces_and_board().await {
+            self.close_connections();
+            return Err(e);
+        }
+        if self.engine.screen == ActiveScreen::Connections {
+            return Ok(());
+        }
         self.refresh_backup_label().await;
         let _ = self.restore_background_draft().await;
         Ok(())
@@ -568,6 +587,7 @@ impl NativeSession {
             return self.apply_action(UiAction::CancelEditor, bridge).await;
         }
         match self.engine.screen {
+            ActiveScreen::Connections => self.apply_action(UiAction::ConnectionBack, bridge).await,
             ActiveScreen::Search => self.apply_action(UiAction::CloseSearch, bridge).await,
             ActiveScreen::Trash => self.apply_action(UiAction::CloseTrash, bridge).await,
             ActiveScreen::Tags => self.apply_action(UiAction::CloseTags, bridge).await,
@@ -586,6 +606,9 @@ impl NativeSession {
         bridge: &dyn HostBridge,
     ) -> Result<bool, CommandError> {
         match action {
+            UiAction::OpenConnections
+            | UiAction::ConnectionBack
+            | UiAction::ConnectionRow { .. } => self.connection_action(action, bridge).await,
             UiAction::None => Ok(false),
             UiAction::ToggleTheme => {
                 self.engine.toggle_theme();
@@ -1560,10 +1583,19 @@ impl NativeSession {
                 Ok(true)
             }
             UiAction::SubmitPromptDialog => {
+                if self
+                    .engine
+                    .prompt_modal
+                    .as_ref()
+                    .is_some_and(|m| matches!(m.kind, PromptKind::Connection { .. }))
+                {
+                    return self.connection_action(action, bridge).await;
+                }
                 self.submit_prompt_dialog().await?;
                 Ok(true)
             }
             UiAction::CancelPromptDialog => {
+                self.connections.clear_input();
                 self.engine.prompt_modal = None;
                 self.engine.restore_focus_by_label();
                 Ok(true)
@@ -1633,8 +1665,7 @@ impl NativeSession {
                 if bridge.request_start_qr_scan() {
                     Ok(true)
                 } else {
-                    self.engine
-                        .set_status("Камера недоступна на этом устройстве");
+                    self.open_qr_input();
                     Ok(true)
                 }
             }
@@ -1755,6 +1786,14 @@ impl NativeSession {
         if let Some(modal) = self.engine.prompt_modal.as_mut()
             && modal.has_secondary()
         {
+            if matches!(modal.kind, PromptKind::Connection { secret_input: true })
+                && self.connections.accept_code(&text)
+            {
+                modal.secondary_value.clear();
+                modal.error = None;
+                self.engine.mark_dirty();
+                return true;
+            }
             if modal.secondary_value == text {
                 return false;
             }
@@ -1783,6 +1822,7 @@ impl NativeSession {
     }
 
     pub fn persist_on_hide(&mut self) {
+        self.protect_connections();
         let _ = self.draft_tx.send(None);
         self.persist_active_draft();
     }
@@ -2872,6 +2912,11 @@ impl NativeSession {
         }
         let started = Instant::now();
         let result: Result<(&'static str, String), CommandError> = match modal.kind {
+            PromptKind::Connection { .. } => {
+                return Err(CommandError {
+                    code: ErrorCode::InvalidRequest,
+                });
+            }
             PromptKind::CreateSpace => {
                 let space_id = random_entity_id();
                 match self

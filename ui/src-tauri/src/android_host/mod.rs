@@ -197,6 +197,7 @@ impl TreeBackend for AndroidJniBackupTrees {
 struct AndroidBridge {
     shell: Arc<Shell>,
     runtime: tokio::runtime::Handle,
+    devices: Option<Arc<dyn zedone_adapters::device_control::DeviceControl>>,
     pending_clipboard: Mutex<Option<String>>,
     pending_external_url: Mutex<Option<String>>,
 }
@@ -206,6 +207,7 @@ impl AndroidBridge {
         Self {
             shell,
             runtime,
+            devices: None,
             pending_clipboard: Mutex::new(None),
             pending_external_url: Mutex::new(None),
         }
@@ -316,6 +318,10 @@ impl HostBridge for AndroidBridge {
 
     fn request_hide_window(&self) {}
 
+    fn device_control(&self) -> Option<Arc<dyn zedone_adapters::device_control::DeviceControl>> {
+        self.devices.clone()
+    }
+
     fn copy_to_clipboard(&self, text: &str) -> bool {
         if let Ok(mut guard) = self.pending_clipboard.lock() {
             *guard = Some(text.to_owned());
@@ -417,6 +423,7 @@ impl ActorState {
                 maintenance
                     .register_cleanup_secrets(Arc::new(SecretCleaner::new(ns, cleanup_store)));
             }
+            self.bridge.devices = Some(control.clone());
             self.device_control = Some(control);
         }
     }
@@ -742,6 +749,7 @@ impl ActorState {
             ActiveScreen::Search => "search",
             ActiveScreen::Trash => "trash",
             ActiveScreen::Tags => "tags",
+            ActiveScreen::Connections => "connections",
         };
         let modal = if self.qr.is_active() {
             "qr"
@@ -898,8 +906,8 @@ impl AndroidNativeHost {
                                 None => break,
                             },
                             _ = autosave_tick.tick() => {
-                                if actor.session.engine.editor.is_some()
-                                    && actor.session.poll_autosave().await
+                                if actor.session.poll_connections(&actor.bridge).await || (actor.session.engine.editor.is_some()
+                                    && actor.session.poll_autosave().await)
                                 {
                                     jni::host_notify_frame();
                                 }
@@ -1064,10 +1072,7 @@ impl AndroidNativeHost {
                                 let delivered = actor.qr.on_camera_stopped(gen_id, ok);
                                 actor.sync_qr_to_engine();
                                 if let Some(text) = delivered {
-                                    actor
-                                        .session
-                                        .engine
-                                        .set_status(format!("QR распознан: {text}"));
+                                    let _=actor.session.receive_invitation(&text,&actor.bridge).await;
                                 }
                                 let _ = reply.send(Reply::frame(actor.render_if_dirty()));
                             }

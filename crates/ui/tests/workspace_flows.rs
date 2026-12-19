@@ -1257,7 +1257,18 @@ async fn emit_native_ui_impact_json() {
             .await
             .expect("close trash");
 
+        session
+            .apply_action(UiAction::OpenConnections, env.bridge.as_ref())
+            .await
+            .expect("connections");
+        let connections = summarize_frame(&session.engine.render_now());
+        session
+            .apply_action(UiAction::ConnectionBack, env.bridge.as_ref())
+            .await
+            .expect("return from connections");
+
         for (name, val) in [
+            ("connections", connections),
             ("spaces_list", spaces_list),
             ("board", board),
             ("board_scale_125", board_scaled),

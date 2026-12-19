@@ -792,11 +792,14 @@ impl WindowHost {
             let Some(active) = active_guard.as_mut() else {
                 return;
             };
-            if active.session.engine.editor.is_none() {
-                return;
-            }
             let handle = active.runtime.clone();
-            handle.block_on(active.session.poll_autosave())
+            if active.session.engine.screen == zedone_ui::ActiveScreen::Connections {
+                handle.block_on(active.session.poll_connections(&active.bridge))
+            } else if active.session.engine.editor.is_some() {
+                handle.block_on(active.session.poll_autosave())
+            } else {
+                false
+            }
         };
         if updated {
             self.sync_ui(false);

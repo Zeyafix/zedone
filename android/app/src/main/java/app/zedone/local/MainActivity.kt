@@ -368,6 +368,14 @@ class MainActivity : Activity() {
                 imm?.hideSoftInputFromWindow(rootContainer.windowToken, 0)
             }
             if (editor == null) {
+                if (lastAppliedCardId == "pairing-code") {
+                    suppressingTextEvents = true
+                    try {
+                        descEdit.setText("")
+                    } finally {
+                        suppressingTextEvents = false
+                    }
+                }
                 lastAppliedCardId = null
                 lastAppliedRevision = -1L
             }
@@ -391,6 +399,10 @@ class MainActivity : Activity() {
         if (needSync) {
             suppressingTextEvents = true
             try {
+                val sensitive = editor.cardId == "pairing-code"
+                descEdit.transformationMethod = if (sensitive) android.text.method.PasswordTransformationMethod.getInstance() else null
+                descEdit.isSaveEnabled = !sensitive
+                descEdit.imeOptions = if (sensitive) android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING else android.view.inputmethod.EditorInfo.IME_NULL
                 if (titleEdit.text.toString() != editor.title) {
                     titleEdit.setText(editor.title)
                     titleEdit.setSelection(titleEdit.text.length)

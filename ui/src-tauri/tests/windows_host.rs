@@ -1172,6 +1172,22 @@ fn native_windows_219_scenarios_virtualization_and_agent_parity() {
                     handle.current_frame().is_some_and(|f| f.editor.is_none())
                 }));
 
+                for (button, expected) in [
+                    ("Доступ, устройства и конфликты", "Устройства и сопряжение"),
+                    ("Устройства и сопряжение", "Начать приём подключений"),
+                    ("Назад", "Ключи доступа"),
+                    ("Ключи доступа", "Выдать ключ"),
+                    ("Назад", "Конфликты"),
+                    ("Назад", "Список пространств"),
+                ] {
+                    let _ = handle.inspect_uia(Some(button));
+                    assert!(
+                        wait_until(Duration::from_secs(5), || handle
+                            .current_frame()
+                            .is_some_and(|f| f.semantics.iter().any(|n| n.label == expected))),
+                        "missing {expected}"
+                    );
+                }
                 let _ = handle.inspect_uia(Some("Масштаб шрифта: 100%"));
                 assert!(wait_until(Duration::from_secs(5), || {
                     handle

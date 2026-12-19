@@ -88,7 +88,11 @@ object NativeBridge {
         val copyAction = Runnable {
             try {
                 val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                manager?.setPrimaryClip(ClipData.newPlainText("ZeDone", text))
+                val clip = ClipData.newPlainText("ZeDone", text)
+                clip.description.extras = android.os.PersistableBundle().apply {
+                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                }
+                manager?.setPrimaryClip(clip)
             } catch (_: Exception) {
             }
         }

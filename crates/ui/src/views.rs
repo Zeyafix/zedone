@@ -1850,7 +1850,15 @@ pub(crate) fn render_prompt_modal(
     );
 
     EditorOverlay {
-        card_id: "prompt".to_owned(),
+        card_id: if matches!(
+            modal.kind,
+            crate::PromptKind::Connection { secret_input: true }
+        ) {
+            "pairing-code"
+        } else {
+            "prompt"
+        }
+        .to_owned(),
         title: modal.primary_value.clone(),
         description: modal.secondary_value.clone(),
         title_rect: primary_rect,

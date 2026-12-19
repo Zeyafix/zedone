@@ -101,6 +101,12 @@ pub enum UiAction {
     Refresh,
     HideWindow,
     BootstrapAccess,
+    OpenConnections,
+    ConnectionBack,
+    ConnectionRow {
+        generation: u64,
+        index: usize,
+    },
     OpenSpacesView,
     ToggleSpacesTrash,
     CreateDefaultSpace,

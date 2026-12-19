@@ -34,6 +34,7 @@ pub fn encode_frame(frame: &Frame, telemetry: &ActionTelemetry) -> Vec<u8> {
     let mut out = Vec::with_capacity(frame.commands.len() * 44 + frame.semantics.len() * 48 + 256);
 
     push_u8(&mut out, u8::from(matches!(frame.theme, Theme::Dark)));
+    push_f32(&mut out, frame.font_scale);
     push_u32(&mut out, frame.palette.canvas.to_argb());
     push_u32(&mut out, frame.palette.surface.to_argb());
     push_u32(&mut out, frame.palette.ink.to_argb());
@@ -69,7 +70,9 @@ pub fn encode_frame(frame: &Frame, telemetry: &ActionTelemetry) -> Vec<u8> {
         push_u64(&mut out, editor.text_sync_revision);
         let flags = u8::from(editor.can_undo)
             | (u8::from(editor.can_redo) << 1)
-            | (u8::from(editor.dirty) << 2);
+            | (u8::from(editor.dirty) << 2)
+            | (u8::from(editor.has_secondary) << 3)
+            | (u8::from(editor.read_only_preview) << 4);
         push_u8(&mut out, flags);
     } else {
         push_u8(&mut out, 0);
@@ -173,8 +176,9 @@ pub fn encode_frame(frame: &Frame, telemetry: &ActionTelemetry) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::{
-        layout::{CardItem, ColumnItem, EditorState, SpaceSummary, UiEngine},
+        layout::{EditorState, UiEngine},
         qr_scanner::{QrPhase, QrScannerState},
+        state::{CardItem, ColumnItem, SpaceSummary},
     };
 
     #[test]
@@ -182,10 +186,7 @@ mod tests {
         let mut engine = UiEngine::new("ZeDone");
         engine.set_viewport(411.0, 860.0);
         engine.set_spaces(
-            vec![SpaceSummary {
-                id: "s1".to_owned(),
-                name: "Inbox".to_owned(),
-            }],
+            vec![SpaceSummary::simple("s1", "Inbox")],
             Some("s1".to_owned()),
         );
         let card = CardItem::new(
@@ -199,11 +200,11 @@ mod tests {
         cards.insert("c1".to_owned(), card.clone());
         engine.set_board(
             "Inbox".to_owned(),
-            vec![ColumnItem {
-                id: "col1".to_owned(),
-                name: "Колонка 1".to_owned(),
-                card_ids: vec!["c1".to_owned()],
-            }],
+            vec![ColumnItem::simple(
+                "col1",
+                "Колонка 1",
+                vec!["c1".to_owned()],
+            )],
             cards,
         );
         engine.editor = Some(EditorState::open(&card, Some("ed1".to_owned())));

@@ -35,6 +35,9 @@ pub struct NativeEditorControls {
     pub desc_hwnd: HWND,
     font: HFONT,
     dpi: f32,
+    font_scale: f32,
+    has_secondary: bool,
+    read_only_preview: bool,
     pub suppressing_changes: bool,
     last_card_id: Option<String>,
     last_revision: u64,
@@ -53,8 +56,8 @@ fn normalize_lf_from_richedit(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-fn create_editor_font(dpi: f32) -> HFONT {
-    let height_px = -((14.5 * dpi / 96.0).round() as i32);
+fn create_editor_font(dpi: f32, font_scale: f32) -> HFONT {
+    let height_px = -((14.5 * font_scale.clamp(0.85, 1.75) * dpi / 96.0).round() as i32);
     unsafe {
         CreateFontW(
             height_px,
@@ -82,6 +85,9 @@ impl NativeEditorControls {
             desc_hwnd: HWND::default(),
             font: HFONT::default(),
             dpi: 96.0,
+            font_scale: 1.0,
+            has_secondary: false,
+            read_only_preview: false,
             suppressing_changes: false,
             last_card_id: None,
             last_revision: 0,
@@ -136,7 +142,7 @@ impl NativeEditorControls {
             .unwrap_or(HWND::default())
         };
 
-        let font = create_editor_font(dpi);
+        let font = create_editor_font(dpi, 1.0);
         for hwnd in [title_hwnd, desc_hwnd] {
             if !hwnd.0.is_null() {
                 unsafe {
@@ -170,6 +176,9 @@ impl NativeEditorControls {
             desc_hwnd,
             font,
             dpi,
+            font_scale: 1.0,
+            has_secondary: false,
+            read_only_preview: false,
             suppressing_changes: false,
             last_card_id: None,
             last_revision: 0,
@@ -178,10 +187,14 @@ impl NativeEditorControls {
     }
 
     pub fn update_dpi(&mut self, dpi: f32) {
-        if (self.dpi - dpi).abs() < 0.5 {
+        self.update_font(dpi, self.font_scale);
+    }
+
+    fn update_font(&mut self, dpi: f32, font_scale: f32) {
+        if (self.dpi - dpi).abs() < 0.5 && (self.font_scale - font_scale).abs() < 0.01 {
             return;
         }
-        let next = create_editor_font(dpi);
+        let next = create_editor_font(dpi, font_scale);
         for hwnd in [self.title_hwnd, self.desc_hwnd] {
             if !hwnd.0.is_null() {
                 unsafe {
@@ -201,18 +214,47 @@ impl NativeEditorControls {
         }
         self.font = next;
         self.dpi = dpi;
+        self.font_scale = font_scale;
     }
 
-    pub fn sync(&mut self, overlay: Option<&EditorOverlay>, palette: Palette, dpi: f32) {
-        self.update_dpi(dpi);
+    pub fn sync(
+        &mut self,
+        overlay: Option<&EditorOverlay>,
+        palette: Palette,
+        dpi: f32,
+        font_scale: f32,
+    ) {
+        self.update_font(dpi, font_scale);
         let Some(editor) = overlay else {
             self.hide();
             return;
         };
+        self.has_secondary = editor.has_secondary;
+        self.read_only_preview = editor.read_only_preview;
+        if editor.read_only_preview {
+            unsafe {
+                if !self.title_hwnd.0.is_null() {
+                    let _ = ShowWindow(self.title_hwnd, SW_HIDE);
+                }
+                if !self.desc_hwnd.0.is_null() {
+                    let _ = ShowWindow(self.desc_hwnd, SW_HIDE);
+                }
+            }
+            self.last_card_id = Some(editor.card_id.clone());
+            self.last_revision = editor.text_sync_revision;
+            return;
+        }
+
         let scale = dpi / 96.0;
         let pad = (6.0 * scale).round() as i32;
         self.position_control(self.title_hwnd, editor.title_rect, scale, pad);
-        self.position_control(self.desc_hwnd, editor.description_rect, scale, pad);
+        if editor.has_secondary {
+            self.position_control(self.desc_hwnd, editor.description_rect, scale, pad);
+        } else if !self.desc_hwnd.0.is_null() {
+            unsafe {
+                let _ = ShowWindow(self.desc_hwnd, SW_HIDE);
+            }
+        }
 
         let bg = palette.canvas.to_colorref();
         if self.last_theme_bg != bg || self.last_card_id.is_none() {
@@ -225,10 +267,14 @@ impl NativeEditorControls {
         if need_text {
             self.suppressing_changes = true;
             set_hwnd_text(self.title_hwnd, &editor.title);
-            set_hwnd_text(
-                self.desc_hwnd,
-                &normalize_crlf_for_richedit(&editor.description),
-            );
+            if editor.has_secondary {
+                set_hwnd_text(
+                    self.desc_hwnd,
+                    &normalize_crlf_for_richedit(&editor.description),
+                );
+            } else {
+                set_hwnd_text(self.desc_hwnd, "");
+            }
             self.apply_colors(palette);
             self.suppressing_changes = false;
             self.last_card_id = Some(editor.card_id.clone());
@@ -248,7 +294,13 @@ impl NativeEditorControls {
             }
             self.last_card_id = None;
             self.last_revision = 0;
+            self.has_secondary = false;
+            self.read_only_preview = false;
         }
+    }
+
+    pub fn is_secondary_visible(&self) -> bool {
+        self.last_card_id.is_some() && self.has_secondary && !self.read_only_preview
     }
 
     pub fn read_title(&self) -> String {
@@ -308,7 +360,7 @@ impl NativeEditorControls {
         cf.Base.cbSize = std::mem::size_of::<CHARFORMAT2W>() as u32;
         cf.Base.dwMask = CFM_COLOR | CFM_FACE | CFM_SIZE;
         cf.Base.crTextColor = fg;
-        cf.Base.yHeight = 220;
+        cf.Base.yHeight = (220.0 * self.font_scale.clamp(0.85, 1.75)).round() as i32;
         let face: Vec<u16> = "Segoe UI".encode_utf16().collect();
         for (slot, unit) in cf.Base.szFaceName.iter_mut().zip(face.iter()) {
             *slot = *unit;

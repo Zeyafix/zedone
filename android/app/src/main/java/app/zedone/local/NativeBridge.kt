@@ -3,6 +3,8 @@ package app.zedone.local
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 
@@ -99,6 +101,24 @@ object NativeBridge {
     }
 
     @JvmStatic
+    fun hostOpenExternalUrl(url: String): Boolean {
+        val context = appContext ?: return false
+        val lower = url.trim().lowercase()
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) {
+            return false
+        }
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url.trim())).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @JvmStatic
     fun hostLaunchSaf(kind: Int, suggestedName: String): Boolean {
         val activity = activeActivity ?: return false
         mainHandler.post {
@@ -163,6 +183,9 @@ object NativeBridge {
 
     @JvmStatic
     external fun nativeSetTheme(dark: Boolean): ByteArray?
+
+    @JvmStatic
+    external fun nativeSetFontScale(scale: Float): ByteArray?
 
     @JvmStatic
     external fun nativeEditorTextChanged(field: Int, text: String): ByteArray?

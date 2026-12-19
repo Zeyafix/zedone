@@ -40,6 +40,8 @@ data class DecodedEditor(
     val canUndo: Boolean,
     val canRedo: Boolean,
     val dirty: Boolean,
+    val hasSecondary: Boolean,
+    val readOnlyPreview: Boolean,
 )
 
 data class DecodedQrOverlay(
@@ -104,6 +106,7 @@ data class DecodedSemantic(
 
 data class DecodedFrame(
     val isDark: Boolean,
+    val fontScale: Float,
     val canvasArgb: Int,
     val surfaceArgb: Int,
     val inkArgb: Int,
@@ -139,6 +142,7 @@ object FrameDecoder {
     fun decode(raw: ByteArray): DecodedFrame {
         val buf = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN)
         val isDark = buf.get().toInt() != 0
+        val fontScale = buf.float
         val canvasArgb = buf.int
         val surfaceArgb = buf.int
         val inkArgb = buf.int
@@ -189,6 +193,8 @@ object FrameDecoder {
                 canUndo = (flags and 1) != 0,
                 canRedo = (flags and 2) != 0,
                 dirty = (flags and 4) != 0,
+                hasSecondary = (flags and 8) != 0,
+                readOnlyPreview = (flags and 16) != 0,
             )
         } else {
             null
@@ -275,6 +281,7 @@ object FrameDecoder {
 
         return DecodedFrame(
             isDark = isDark,
+            fontScale = fontScale,
             canvasArgb = canvasArgb,
             surfaceArgb = surfaceArgb,
             inkArgb = inkArgb,
@@ -549,12 +556,13 @@ class BoardCanvasView(
                 is DecodedCommand.Text -> {
                     val widthPx = max(1, (cmd.w * density).roundToInt())
                     val maxLines = max(1, cmd.maxLines)
-                    val cacheKey = "${cmd.role}|$widthPx|$maxLines|${cmd.argb}|${cmd.text}"
+                    val scalePct = (current.fontScale * 100f).roundToInt()
+                    val cacheKey = "${cmd.role}|$scalePct|$widthPx|$maxLines|${cmd.argb}|${cmd.text}"
                     var layout = textLayoutCache.get(cacheKey)
                     if (layout == null) {
                         val tp = TextPaint(textPaint)
                         tp.color = cmd.argb
-                        tp.textSize = roleFontDp(cmd.role) * density
+                        tp.textSize = roleFontDp(cmd.role) * current.fontScale * density
                         tp.typeface = when (cmd.role) {
                             0 -> serifBold
                             1, 2, 4 -> sansBold

@@ -95,6 +95,34 @@ test("committed live YAML snapshots parse and enforce core project invariants", 
     expect(ui.screens[screen].desktop).toBeDefined();
     expect(ui.screens[screen].touch).toBeDefined();
   }
+
+  const nativeUi = Bun.YAML.parse(readFileSync(resolve(root, "impact/native-ui.yaml"), "utf8"));
+  expect(nativeUi.schema_version).toBe(1);
+  for (const screen of [
+    "spaces_list",
+    "board",
+    "board_scale_125",
+    "card_editor",
+    "card_editor_preview",
+    "search",
+    "tags",
+    "trash",
+  ]) {
+    expect(nativeUi.screens[screen].desktop).toBeDefined();
+    expect(nativeUi.screens[screen].touch).toBeDefined();
+  }
+  expect(nativeUi.screens.card_editor_preview.desktop.buttons).toContain("Открыть ссылку: Документация");
+  expect(nativeUi.screens.card_editor_preview.desktop.buttons.some(b => b.includes("Блок"))).toBe(false);
+  expect(nativeUi.screens.board_scale_125.desktop.font_scale_pct).toBe(125);
+  expect(nativeUi.screens.board_scale_125.touch.font_scale_pct).toBe(125);
+  for (const profile of ["desktop", "touch"]) {
+    const k1 = nativeUi.k1_virtualization[profile];
+    expect(k1.total_columns).toBe(10);
+    expect(k1.total_cards).toBe(900);
+    expect(k1.offscreen_columns_skipped).toBeGreaterThanOrEqual(5);
+    expect(k1.offscreen_cards_skipped).toBeGreaterThanOrEqual(850);
+    expect(k1.idle_frame_emitted).toBe(false);
+  }
 });
 
 test("API surface drift fails quality impact check and recovers reversibly after update", async () => {

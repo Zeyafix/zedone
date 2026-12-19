@@ -1,22 +1,35 @@
+#![forbid(unsafe_code)]
+
 pub mod draw;
 pub mod layout;
+pub mod markdown;
 pub mod qr_decode;
 pub mod qr_scanner;
 pub mod session;
+pub mod state;
 pub mod style;
+mod views;
 pub mod wire;
 
 pub use draw::{
     DrawCommand, EditorOverlay, Frame, FrameTelemetry, QrOverlay, Rect, SemanticNode, SemanticRole,
     UiAction,
 };
-pub use layout::{CardItem, ColumnItem, EditorState, HostViewState, SpaceSummary, UiEngine};
+pub use layout::{EditorState, HostViewState, UiEngine};
+pub use markdown::{InlineSpan, MarkdownBlock, MarkdownDoc, parse_markdown, safe_http_url};
 pub use qr_scanner::{QrDriverEffect, QrPermission, QrPhase, QrScannerMachine, QrScannerState};
 pub use session::{
     ActionTelemetry, DialogOutcome, HostBridge, HostCredential, HostSessionState, NativeSession,
-    random_command_id,
+    error_label, random_command_id,
 };
-pub use style::{Color, Palette, TextRole, Theme};
+pub use state::{
+    ActiveScreen, CardItem, ColumnItem, ConfirmKind, ConfirmModal, HistoryModal, MoveKind,
+    MoveModal, PromptKind, PromptModal, SearchState, ServerCardComparison, SpaceSummary, TagItem,
+    TagsViewState, TrashViewState,
+};
+pub use style::{
+    Color, Palette, TextRole, Theme, clamp_font_scale, font_scale_label, next_font_scale,
+};
 pub use wire::encode_frame;
 
 #[cfg(test)]
@@ -91,10 +104,7 @@ mod tests {
         let mut engine = UiEngine::new("ZeDone");
         engine.set_viewport(1280.0, 800.0);
         engine.set_spaces(
-            vec![SpaceSummary {
-                id: "s1".to_owned(),
-                name: "k1".to_owned(),
-            }],
+            vec![SpaceSummary::simple("s1", "k1")],
             Some("s1".to_owned()),
         );
         let mut columns = Vec::new();
@@ -116,16 +126,18 @@ mod tests {
                     ),
                 );
             }
-            columns.push(ColumnItem {
-                id: col_id,
-                name: format!("Колонка {}", c + 1),
-                card_ids: ids,
-            });
+            columns.push(ColumnItem::simple(
+                col_id,
+                format!("Колонка {}", c + 1),
+                ids,
+            ));
         }
         engine.set_board("k1".to_owned(), columns, cards);
         let frame = engine.render_if_dirty().expect("initial dirty frame");
         assert!(frame.telemetry.visible_columns <= 5);
+        assert!(frame.telemetry.offscreen_columns_skipped >= 5);
         assert!(frame.telemetry.visible_cards < 40);
+        assert!(frame.telemetry.offscreen_cards_skipped > 950);
         assert!(engine.render_if_dirty().is_none());
         assert_eq!(engine.idle_skips(), 1);
         assert!(engine.move_focus(true));

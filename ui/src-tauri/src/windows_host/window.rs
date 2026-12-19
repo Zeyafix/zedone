@@ -36,29 +36,30 @@ use windows::{
                 SetProcessDpiAwarenessContext,
             },
             Input::KeyboardAndMouse::{
-                GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_DOWN, VK_ESCAPE,
-                VK_F5, VK_LEFT, VK_RETURN, VK_RIGHT, VK_S, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP, VK_Y,
-                VK_Z,
+                GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_ADD, VK_CONTROL, VK_DOWN,
+                VK_ESCAPE, VK_F, VK_F5, VK_LEFT, VK_OEM_PLUS, VK_RETURN, VK_RIGHT, VK_S, VK_SHIFT,
+                VK_SPACE, VK_TAB, VK_UP, VK_Y, VK_Z,
             },
             Shell::{NIN_SELECT, NINF_KEY},
             WindowsAndMessaging::{
                 CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW,
                 DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, EN_CHANGE,
                 GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW, HICON, IDC_ARROW,
-                IsIconic, IsWindowVisible, LoadCursorW, MSG, PostMessageW, PostQuitMessage,
-                RegisterClassExW, SIZE_MINIMIZED, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE,
-                SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-                ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_ACTIVATE, WM_CLOSE, WM_COMMAND,
-                WM_CONTEXTMENU, WM_DESTROY, WM_DPICHANGED, WM_ENDSESSION, WM_ERASEBKGND,
-                WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-                WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WM_RBUTTONUP,
-                WM_SETICON, WM_SIZE, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
+                IsIconic, IsWindowVisible, KillTimer, LoadCursorW, MSG, PostMessageW,
+                PostQuitMessage, RegisterClassExW, SIZE_MINIMIZED, SW_HIDE, SW_RESTORE, SW_SHOW,
+                SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetTimer,
+                SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE,
+                WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DPICHANGED,
+                WM_ENDSESSION, WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDBLCLK,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+                WM_NCCREATE, WM_PAINT, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_TIMER, WNDCLASSEXW,
+                WS_OVERLAPPEDWINDOW,
             },
         },
     },
     core::{Interface, PCWSTR, w},
 };
-use zedone_ui::{Frame, NativeSession, SemanticRole, Theme, UiAction};
+use zedone_ui::{ActiveScreen, Frame, NativeSession, SemanticRole, Theme, UiAction};
 
 use crate::{
     application::{Action, Application},
@@ -79,6 +80,7 @@ use crate::{
 const ICON_SMALL_TYPE: usize = 0;
 const ICON_BIG_TYPE: usize = 1;
 const NIN_KEYSELECT_EVENT: u32 = NIN_SELECT | NINF_KEY;
+const TIMER_AUTOSAVE: usize = 7001;
 
 #[derive(Debug, Clone)]
 pub struct UiaElementSummary {
@@ -359,7 +361,7 @@ impl WindowHost {
         }
         let dpi = self.metrics.get().dpi;
         if let Ok(mut editor) = self.editor.try_borrow_mut() {
-            editor.sync(frame.editor.as_ref(), frame.palette, dpi);
+            editor.sync(frame.editor.as_ref(), frame.palette, dpi, frame.font_scale);
         }
         unsafe {
             let _ = InvalidateRect(Some(hwnd), None, false);
@@ -507,7 +509,7 @@ impl WindowHost {
 
     fn sync_focus_for_editor(&self, had_editor: bool) {
         let hwnd = self.hwnd.get();
-        let (has_editor, focused_role_and_label) = self
+        let (has_editable, has_secondary, focused_role_and_label) = self
             .shared_frame
             .read()
             .ok()
@@ -518,22 +520,29 @@ impl WindowHost {
                     .iter()
                     .find(|n| n.focused)
                     .map(|n| (n.role, n.label.clone()));
-                Some((frame.editor.is_some(), focused))
+                let (editable, secondary) = frame.editor.as_ref().map_or((false, false), |ov| {
+                    (!ov.read_only_preview, ov.has_secondary)
+                });
+                Some((editable, secondary, focused))
             })
-            .unwrap_or((false, None));
+            .unwrap_or((false, false, None));
 
-        if !has_editor && had_editor {
+        if !has_editable && had_editor {
             unsafe {
                 let _ = SetFocus(Some(hwnd));
             }
             return;
         }
 
-        if has_editor
+        if has_editable
             && let Some((SemanticRole::TextInput, label)) = focused_role_and_label
             && let Ok(editor) = self.editor.try_borrow()
         {
-            if label.contains("Заголовок") {
+            if !has_secondary
+                || label.contains("Заголовок")
+                || label.contains("Поиск")
+                || label.contains("Название")
+            {
                 editor.focus_title();
             } else {
                 editor.focus_description();
@@ -624,6 +633,9 @@ impl WindowHost {
             session,
             tray,
         });
+        unsafe {
+            let _ = SetTimer(Some(hwnd), TIMER_AUTOSAVE, 500, None);
+        }
         self.sync_ui(true);
 
         if self.flags.get().pending_show {
@@ -652,6 +664,7 @@ impl WindowHost {
         flags.window_visible = false;
         self.flags.set(flags);
         unsafe {
+            let _ = KillTimer(Some(self.hwnd.get()), TIMER_AUTOSAVE);
             let _ = ShowWindow(self.hwnd.get(), SW_HIDE);
         }
         if let Some(mut active) = active {
@@ -737,13 +750,77 @@ impl WindowHost {
                 return;
             };
             if is_description {
-                active.session.update_editor_description(text)
+                active.session.update_secondary_input(text)
             } else {
-                active.session.update_editor_title(text)
+                active.session.update_primary_input(text)
             }
         };
         if changed {
             self.sync_ui(false);
+        }
+    }
+
+    fn handle_back(&self) {
+        let had_editor = self
+            .editor
+            .try_borrow()
+            .map(|e| e.is_open())
+            .unwrap_or(false);
+        let changed = {
+            let Ok(mut active_guard) = self.active.try_borrow_mut() else {
+                return;
+            };
+            let Some(active) = active_guard.as_mut() else {
+                return;
+            };
+            let handle = active.runtime.clone();
+            handle
+                .block_on(active.session.handle_back(&active.bridge))
+                .unwrap_or(false)
+        };
+        if changed {
+            self.sync_ui(false);
+            self.sync_focus_for_editor(had_editor);
+        }
+    }
+
+    fn poll_autosave(&self) {
+        let updated = {
+            let Ok(mut active_guard) = self.active.try_borrow_mut() else {
+                return;
+            };
+            let Some(active) = active_guard.as_mut() else {
+                return;
+            };
+            if active.session.engine.editor.is_none() {
+                return;
+            }
+            let handle = active.runtime.clone();
+            handle.block_on(active.session.poll_autosave())
+        };
+        if updated {
+            self.sync_ui(false);
+        }
+    }
+
+    fn submit_single_line_input(&self) {
+        let action = {
+            let Ok(active_guard) = self.active.try_borrow() else {
+                return;
+            };
+            let Some(active) = active_guard.as_ref() else {
+                return;
+            };
+            if active.session.engine.prompt_modal.is_some() {
+                UiAction::SubmitPromptDialog
+            } else if active.session.engine.screen == ActiveScreen::Search {
+                UiAction::SubmitSearch
+            } else {
+                UiAction::None
+            }
+        };
+        if !matches!(action, UiAction::None) {
+            self.apply_ui_action(action);
         }
     }
 
@@ -1023,10 +1100,20 @@ unsafe extern "system" fn wnd_proc(
             }
             LRESULT(0)
         }
+        WM_TIMER => {
+            if wparam.0 == TIMER_AUTOSAVE {
+                host.poll_autosave();
+            }
+            LRESULT(0)
+        }
         WM_KEYDOWN => {
             let vk = wparam.0 as u16;
             let ctrl = key_down(VK_CONTROL.0);
             let shift = key_down(VK_SHIFT.0);
+            if vk == VK_ESCAPE.0 {
+                host.handle_back();
+                return LRESULT(0);
+            }
             let action = if ctrl && vk == VK_Z.0 {
                 if shift {
                     UiAction::EditorRedo
@@ -1037,6 +1124,10 @@ unsafe extern "system" fn wnd_proc(
                 UiAction::EditorRedo
             } else if ctrl && vk == VK_S.0 {
                 UiAction::SaveEditor
+            } else if ctrl && vk == VK_F.0 {
+                UiAction::OpenSearch
+            } else if ctrl && (vk == VK_OEM_PLUS.0 || vk == VK_ADD.0) {
+                UiAction::CycleFontScale
             } else if vk == VK_F5.0 {
                 UiAction::Refresh
             } else if vk == VK_TAB.0 {
@@ -1047,8 +1138,6 @@ unsafe extern "system" fn wnd_proc(
                 }
             } else if vk == VK_RETURN.0 || vk == VK_SPACE.0 {
                 UiAction::ActivateFocused
-            } else if vk == VK_ESCAPE.0 {
-                UiAction::CancelEditor
             } else if vk == VK_RIGHT.0 {
                 UiAction::ScrollHorizontal { delta: 140.0 }
             } else if vk == VK_LEFT.0 {
@@ -1385,7 +1474,7 @@ fn intercept_editor_key(host: &WindowHost, target: HWND, vk: u16) -> bool {
     let shift = key_down(VK_SHIFT.0);
     if vk == VK_ESCAPE.0 {
         drop(editor);
-        host.apply_ui_action(UiAction::CancelEditor);
+        host.handle_back();
         return true;
     }
     if ctrl && vk == VK_S.0 {
@@ -1393,8 +1482,13 @@ fn intercept_editor_key(host: &WindowHost, target: HWND, vk: u16) -> bool {
         host.apply_ui_action(UiAction::SaveEditor);
         return true;
     }
+    if vk == VK_RETURN.0 && target == editor.title_hwnd && !editor.is_secondary_visible() {
+        drop(editor);
+        host.submit_single_line_input();
+        return true;
+    }
     if vk == VK_TAB.0 {
-        if target == editor.title_hwnd && !shift {
+        if target == editor.title_hwnd && !shift && editor.is_secondary_visible() {
             editor.focus_description();
             return true;
         }

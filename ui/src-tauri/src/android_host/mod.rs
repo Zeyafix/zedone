@@ -29,9 +29,9 @@ use zedone_storage::{
     client_state::{ClientStateStore, HandoffPhase},
 };
 use zedone_ui::{
-    DialogOutcome, HostBridge, HostCredential, HostSessionState, HostViewState, NativeSession,
-    QrDriverEffect, QrPermission, QrPhase, QrScannerMachine, Theme, UiAction, encode_frame,
-    qr_decode, random_command_id,
+    ActiveScreen, DialogOutcome, HostBridge, HostCredential, HostSessionState, HostViewState,
+    NativeSession, QrDriverEffect, QrPermission, QrPhase, QrScannerMachine, Theme, UiAction,
+    encode_frame, qr_decode, random_command_id, safe_http_url,
 };
 
 use crate::{Session, Shell, open_shell};
@@ -49,6 +49,7 @@ const QR_SCAN_TIMEOUT_SECS: u64 = 20;
 
 enum SideEffect {
     CopyClipboard(String),
+    OpenExternalUrl(String),
     LaunchSaf { kind: i32, suggested_name: String },
     QrEffect { effect: i32, generation: u64 },
 }
@@ -83,6 +84,9 @@ fn dispatch_effects(effects: Vec<SideEffect>) {
         match effect {
             SideEffect::CopyClipboard(text) => {
                 let _ = jni::host_copy_to_clipboard(&text);
+            }
+            SideEffect::OpenExternalUrl(url) => {
+                let _ = jni::host_open_external_url(&url);
             }
             SideEffect::LaunchSaf {
                 kind,
@@ -194,6 +198,7 @@ struct AndroidBridge {
     shell: Arc<Shell>,
     runtime: tokio::runtime::Handle,
     pending_clipboard: Mutex<Option<String>>,
+    pending_external_url: Mutex<Option<String>>,
 }
 
 impl AndroidBridge {
@@ -202,11 +207,16 @@ impl AndroidBridge {
             shell,
             runtime,
             pending_clipboard: Mutex::new(None),
+            pending_external_url: Mutex::new(None),
         }
     }
 
     fn take_clipboard(&self) -> Option<String> {
         self.pending_clipboard.lock().ok()?.take()
+    }
+
+    fn take_external_url(&self) -> Option<String> {
+        self.pending_external_url.lock().ok()?.take()
     }
 }
 
@@ -315,6 +325,18 @@ impl HostBridge for AndroidBridge {
         }
     }
 
+    fn open_external_url(&self, url: &str) -> bool {
+        let Some(safe) = safe_http_url(url) else {
+            return false;
+        };
+        if let Ok(mut guard) = self.pending_external_url.lock() {
+            *guard = Some(safe);
+            true
+        } else {
+            false
+        }
+    }
+
     fn request_start_qr_scan(&self) -> bool {
         true
     }
@@ -336,6 +358,7 @@ enum ActorMsg {
     ActivateFocused(std_mpsc::SyncSender<Reply>),
     BackPressed(std_mpsc::SyncSender<Reply>),
     SetTheme(bool, std_mpsc::SyncSender<Reply>),
+    SetFontScale(f32, std_mpsc::SyncSender<Reply>),
     EditorTextChanged(i32, String, std_mpsc::SyncSender<Reply>),
     EditorAction(i32, std_mpsc::SyncSender<Reply>),
     OnBackground(std_mpsc::SyncSender<Reply>),
@@ -571,6 +594,9 @@ impl ActorState {
                 if let Some(clip) = self.bridge.take_clipboard() {
                     effects.push(SideEffect::CopyClipboard(clip));
                 }
+                if let Some(url) = self.bridge.take_external_url() {
+                    effects.push(SideEffect::OpenExternalUrl(url));
+                }
                 Reply::with_effects(self.render_if_dirty(), effects)
             }
         }
@@ -710,17 +736,55 @@ impl ActorState {
             QrPhase::Scanning => "scanning",
             QrPhase::Stopping => "stopping",
         };
+        let screen = match self.session.engine.screen {
+            ActiveScreen::SpacesList => "spaces_list",
+            ActiveScreen::Board => "board",
+            ActiveScreen::Search => "search",
+            ActiveScreen::Trash => "trash",
+            ActiveScreen::Tags => "tags",
+        };
+        let modal = if self.qr.is_active() {
+            "qr"
+        } else if self.session.engine.confirm_modal.is_some() {
+            "confirm"
+        } else if self.session.engine.prompt_modal.is_some() {
+            "prompt"
+        } else if self.session.engine.move_modal.is_some() {
+            "move"
+        } else if self.session.engine.history_modal.is_some() {
+            "history"
+        } else if self.session.engine.editor.is_some() {
+            "editor"
+        } else {
+            ""
+        };
+        let last_tel = self
+            .session
+            .engine
+            .last_frame()
+            .map(|f| f.telemetry.clone())
+            .unwrap_or_default();
         let editor = self.session.engine.editor.as_ref();
         serde_json::json!({
             "view_state": view_state,
+            "screen": screen,
+            "modal": modal,
             "space_count": self.session.engine.spaces.len(),
             "column_count": self.session.engine.columns.len(),
             "card_count": self.session.engine.cards.len(),
+            "tag_count": self.session.engine.tags.len(),
+            "trashed_column_count": self.session.engine.trashed_columns.len(),
+            "trashed_card_count": self.session.engine.trashed_cards.len(),
+            "offscreen_columns_skipped": last_tel.offscreen_columns_skipped,
+            "offscreen_cards_skipped": last_tel.offscreen_cards_skipped,
+            "font_scale_pct": last_tel.font_scale_pct,
             "editor_open": editor.is_some(),
             "editor_card_id": editor.map(|e| e.card_id.as_str()).unwrap_or(""),
             "editor_title": editor.map(|e| e.title.as_str()).unwrap_or(""),
             "editor_description": editor.map(|e| e.description.as_str()).unwrap_or(""),
             "editor_dirty": editor.is_some_and(|e| e.is_dirty()),
+            "editor_preview": editor.is_some_and(|e| e.preview_mode),
+            "editor_discard_warning": editor.is_some_and(|e| e.discard_warning),
             "qr_phase": qr_phase,
             "qr_blocked": self.qr.state().blocked,
             "qr_last_scanned": self.qr.state().last_scanned.as_deref().unwrap_or(""),
@@ -824,7 +888,24 @@ impl AndroidNativeHost {
                     let initial = actor.render_force();
                     let _ = init_tx.send(Some(initial));
 
-                    while let Some(msg) = rx.recv().await {
+                    let mut autosave_tick = tokio::time::interval(Duration::from_millis(500));
+                    autosave_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+                    loop {
+                        let msg = tokio::select! {
+                            incoming = rx.recv() => match incoming {
+                                Some(m) => m,
+                                None => break,
+                            },
+                            _ = autosave_tick.tick() => {
+                                if actor.session.engine.editor.is_some()
+                                    && actor.session.poll_autosave().await
+                                {
+                                    jni::host_notify_frame();
+                                }
+                                continue;
+                            }
+                        };
                         match msg {
                             ActorMsg::Attach(reply) => {
                                 let _ = reply.send(Reply::frame(Some(actor.render_force())));
@@ -873,8 +954,13 @@ impl AndroidNativeHost {
                             ActorMsg::BackPressed(reply) => {
                                 let res = if actor.qr.is_active() {
                                     actor.dispatch_action(UiAction::CancelQrScan).await
-                                } else if actor.session.engine.editor.is_some() {
-                                    actor.dispatch_action(UiAction::CancelEditor).await
+                                } else if actor
+                                    .session
+                                    .handle_back(&actor.bridge)
+                                    .await
+                                    .unwrap_or(false)
+                                {
+                                    Reply::frame(actor.render_if_dirty())
                                 } else {
                                     Reply::none()
                                 };
@@ -888,10 +974,14 @@ impl AndroidNativeHost {
                                 });
                                 let _ = reply.send(Reply::frame(actor.render_if_dirty()));
                             }
+                            ActorMsg::SetFontScale(scale, reply) => {
+                                actor.session.engine.set_font_scale(scale);
+                                let _ = reply.send(Reply::frame(actor.render_if_dirty()));
+                            }
                             ActorMsg::EditorTextChanged(field, text, reply) => {
                                 let changed = match field {
-                                    0 => actor.session.update_editor_title(text),
-                                    1 => actor.session.update_editor_description(text),
+                                    0 => actor.session.update_primary_input(text),
+                                    1 => actor.session.update_secondary_input(text),
                                     _ => false,
                                 };
                                 let out = if changed {
@@ -1157,6 +1247,10 @@ impl LiveHandle {
 
     pub fn set_theme(&self, dark: bool) -> Option<Vec<u8>> {
         self.roundtrip(|r| ActorMsg::SetTheme(dark, r))
+    }
+
+    pub fn set_font_scale(&self, scale: f32) -> Option<Vec<u8>> {
+        self.roundtrip(|r| ActorMsg::SetFontScale(scale, r))
     }
 
     pub fn editor_text_changed(&self, field: i32, text: String) -> Option<Vec<u8>> {

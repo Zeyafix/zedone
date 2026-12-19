@@ -176,14 +176,110 @@ fun verifyNativeHost(instrumentation: Instrumentation) {
         check(snap.getString("editor_title") == draftTitle) { "Restored draft title mismatch: ${snap.getString("editor_title")}" }
         check(snap.getString("editor_description") == draftBody) { "Restored draft body mismatch" }
 
-        stage = "back-dismisses-editor"
+        stage = "back-discard-warning-and-close"
         main {
-            val updated = NativeBridge.nativeBackPressed()
-            check(updated != null) { "Back did not consume open editor" }
-            activity.applyEncoded(updated, "probe_back")
+            val warned = NativeBridge.nativeBackPressed()
+            check(warned != null) { "Back did not trigger discard warning on dirty editor" }
+            activity.applyEncoded(warned, "probe_back_warn")
         }
         snap = snapshot()
-        check(!snap.getBoolean("editor_open")) { "Back did not close editor" }
+        check(snap.getBoolean("editor_open")) { "Dirty editor closed without discard warning" }
+        check(snap.getBoolean("editor_discard_warning")) { "Expected discard warning on dirty editor" }
+        check(snap.getString("editor_title") == draftTitle) { "Discard warning lost unsaved title" }
+
+        clickSemantic(activity, "Отбросить изменения")
+        snap = snapshot()
+        check(!snap.getBoolean("editor_open")) { "Confirm discard did not close editor" }
+
+        stage = "workspace-225-flows-on-android"
+        clickSemantic(activity, "Создать колонку")
+        snap = snapshot()
+        check(snap.getString("modal") == "prompt") { "Create column prompt did not open" }
+        main {
+            check(activity.titleEdit.visibility == android.view.View.VISIBLE)
+            check(activity.descEdit.visibility != android.view.View.VISIBLE)
+            activity.titleEdit.setText("Готово")
+        }
+        clickSemantic(activity, "Создать")
+        snap = snapshot()
+        check(snap.getInt("column_count") >= 2) { "Column was not created" }
+
+        clickSemantic(activity, "Создать карточку в колонке «Готово»")
+        main {
+            check(activity.titleEdit.visibility == android.view.View.VISIBLE)
+            check(activity.descEdit.visibility == android.view.View.VISIBLE)
+            activity.titleEdit.setText("Карточка 225")
+            activity.descEdit.setText("# План\n\n[Ссылка](https://example.org/app) и [Блок](javascript:alert(1))")
+        }
+        clickSemantic(activity, "Создать")
+        snap = snapshot()
+        check(snap.getInt("card_count") >= 2) { "Card 225 was not created" }
+
+        clickSemantic(activity, "Отметить выполненной: «Карточка 225»")
+        clickSemantic(activity, "Карточка 225")
+        snap = snapshot()
+        check(snap.getBoolean("editor_open")) { "Card 225 editor did not open" }
+
+        clickSemantic(activity, "Просмотр Markdown")
+        snap = snapshot()
+        check(snap.getBoolean("editor_preview")) { "Markdown preview did not activate" }
+        main {
+            check(activity.titleEdit.visibility != android.view.View.VISIBLE)
+            check(activity.descEdit.visibility != android.view.View.VISIBLE)
+            val labels = activity.boardView.frame!!.semantics.map { it.label }
+            check(labels.any { it == "Открыть ссылку: Ссылка" }) { "Safe link missing in preview: $labels" }
+            check(labels.none { it.contains("Блок") }) { "Unsafe link leaked into preview: $labels" }
+        }
+        clickSemantic(activity, "Вернуться к редактированию")
+        clickSemantic(activity, "История карточки")
+        snap = snapshot()
+        check(snap.getString("modal") == "history") { "History modal did not open" }
+        clickSemantic(activity, "Вернуться к карточке")
+        clickSemantic(activity, "Отмена")
+        snap = snapshot()
+        check(!snap.getBoolean("editor_open")) { "Clean editor did not close on Cancel" }
+
+        clickSemantic(activity, "Теги пространства")
+        snap = snapshot()
+        check(snap.getString("screen") == "tags") { "Tags screen did not open" }
+        clickSemantic(activity, "Создать тег")
+        main { activity.titleEdit.setText("Важно") }
+        clickSemantic(activity, "Создать")
+        snap = snapshot()
+        check(snap.getInt("tag_count") >= 1) { "Tag was not created" }
+        clickSemantic(activity, "Закрыть теги")
+
+        clickSemantic(activity, "Поиск карточек")
+        snap = snapshot()
+        check(snap.getString("screen") == "search") { "Search screen did not open" }
+        main { activity.titleEdit.setText("План") }
+        clickSemantic(activity, "Найти карточки")
+        val searchHitFound = main {
+            activity.boardView.frame!!.semantics.any { it.label == "Открыть из поиска: Карточка 225" }
+        }
+        check(searchHitFound) { "Search did not find Card 225 by Cyrillic Markdown text" }
+        clickSemantic(activity, "Закрыть поиск")
+
+        main {
+            activity.applyEncoded(NativeBridge.nativeScroll(320f, 0f, 200f, 400f), "probe_scroll_col2")
+        }
+        clickSemantic(activity, "В корзину: «Карточка 225»")
+        snap = snapshot()
+        check(snap.getString("modal") == "confirm") { "Trash confirm modal did not open" }
+        clickSemantic(activity, "В корзину")
+        snap = snapshot()
+        check(snap.getInt("trashed_card_count") >= 1) { "Card 225 not moved to trash" }
+
+        clickSemantic(activity, "Корзина пространства")
+        clickSemantic(activity, "Восстановить карточку «Карточка 225»")
+        snap = snapshot()
+        check(snap.getInt("trashed_card_count") == 0) { "Card 225 was not restored from trash" }
+        clickSemantic(activity, "Закрыть корзину")
+
+        clickSemantic(activity, "Масштаб шрифта:")
+        snap = snapshot()
+        check(snap.getInt("font_scale_pct") != 100) { "Font scale did not change: ${snap.getInt("font_scale_pct")}" }
+        main { activity.applyEncoded(NativeBridge.nativeSetFontScale(1.0f), "reset_scale") }
 
         stage = "saf-cancel-and-invalid-archive"
         main {

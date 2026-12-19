@@ -221,7 +221,7 @@ export function collectQuality(root = defaultRoot) {
   };
 }
 
-function runCargoProbe(root, testName, marker) {
+function runCargoProbe(root, pkg, targetArgs, testName, marker) {
   const env = { ...process.env, CARGO_TARGET_DIR: resolve(root, "target") };
   const result = Bun.spawnSync(
     [
@@ -229,8 +229,8 @@ function runCargoProbe(root, testName, marker) {
       `+${versions.rust}`,
       "test",
       "-p",
-      "zedone-storage",
-      "--lib",
+      pkg,
+      ...targetArgs,
       "--locked",
       "--offline",
       testName,
@@ -253,7 +253,25 @@ function runCargoProbe(root, testName, marker) {
 }
 
 export function collectPerfCounters(root = defaultRoot) {
-  const report = runCargoProbe(root, "impact_counters::emit_impact_counters_json", "ZEDONE_IMPACT_COUNTERS_JSON:");
+  const report = runCargoProbe(
+    root,
+    "zedone-storage",
+    ["--lib"],
+    "impact_counters::emit_impact_counters_json",
+    "ZEDONE_IMPACT_COUNTERS_JSON:",
+  );
+  assert.equal(report.schema_version, 1);
+  return report;
+}
+
+export function collectNativeUi(root = defaultRoot) {
+  const report = runCargoProbe(
+    root,
+    "zedone-ui",
+    ["--test", "workspace_flows"],
+    "emit_native_ui_impact_json",
+    "ZEDONE_NATIVE_UI_IMPACT_JSON:",
+  );
   assert.equal(report.schema_version, 1);
   return report;
 }
@@ -579,7 +597,13 @@ export function runBenchmark(root = defaultRoot, { output = null, compare = null
   mkdirSync(dirname(targetPath), { recursive: true });
 
   const gitSha = Bun.spawnSync(["git", "rev-parse", "--short", "HEAD"], { cwd: root, stdout: "pipe", stderr: "pipe" }).stdout.toString().trim() || "unknown";
-  const storageBench = runCargoProbe(root, "impact_counters::emit_impact_bench_json", "ZEDONE_IMPACT_BENCH_JSON:");
+  const storageBench = runCargoProbe(
+    root,
+    "zedone-storage",
+    ["--lib"],
+    "impact_counters::emit_impact_bench_json",
+    "ZEDONE_IMPACT_BENCH_JSON:",
+  );
 
   const buildStart = performance.now();
   const uiBuild = Bun.spawnSync([process.execPath, "run", "ui:build"], { cwd: root, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
@@ -630,13 +654,18 @@ export function runBenchmark(root = defaultRoot, { output = null, compare = null
   return { path: targetPath, report, yaml };
 }
 
-export async function verifySnapshots(root = defaultRoot, selected = ["quality", "perf-counters", "ui-states"], { update = false, visualDir = null } = {}) {
+export async function verifySnapshots(
+  root = defaultRoot,
+  selected = ["quality", "perf-counters", "ui-states", "native-ui"],
+  { update = false, visualDir = null } = {},
+) {
   const impactDir = resolve(root, "impact");
   mkdirSync(impactDir, { recursive: true });
   const producers = {
     quality: () => collectQuality(root),
     "perf-counters": () => collectPerfCounters(root),
     "ui-states": () => collectUiStates(root, { visualDir, ensureBuilt: update }),
+    "native-ui": () => collectNativeUi(root),
   };
   const failures = [];
   for (const name of selected) {
@@ -681,6 +710,8 @@ async function main() {
       scope = "core";
     } else if (arg === "--ui") {
       scope = "ui";
+    } else if (arg === "--native") {
+      scope = "native";
     } else if (arg === "--output") {
       output = args[++i];
       assert.ok(output, "--output requires a path inside .reports/");
@@ -711,7 +742,14 @@ async function main() {
     return;
   }
 
-  const selected = scope === "core" ? ["quality", "perf-counters"] : scope === "ui" ? ["ui-states"] : ["quality", "perf-counters", "ui-states"];
+  const selected =
+    scope === "core"
+      ? ["quality", "perf-counters", "native-ui"]
+      : scope === "ui"
+        ? ["ui-states"]
+        : scope === "native"
+          ? ["native-ui"]
+          : ["quality", "perf-counters", "ui-states", "native-ui"];
   await verifySnapshots(defaultRoot, selected, { update: mode === "--update" });
 }
 

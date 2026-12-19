@@ -122,6 +122,10 @@ impl TextRole {
         }
     }
 
+    pub fn scaled_font_size_dp(self, scale: f32) -> f32 {
+        self.font_size_dp() * clamp_font_scale(scale)
+    }
+
     pub const fn is_bold(self) -> bool {
         matches!(
             self,
@@ -132,4 +136,27 @@ impl TextRole {
     pub const fn is_serif(self) -> bool {
         matches!(self, Self::DisplayTitle)
     }
+}
+
+pub fn clamp_font_scale(scale: f32) -> f32 {
+    if scale.is_finite() {
+        scale.clamp(0.85, 1.75)
+    } else {
+        1.0
+    }
+}
+
+pub fn next_font_scale(current: f32) -> f32 {
+    if current < 1.12 {
+        1.25
+    } else if current < 1.38 {
+        1.5
+    } else {
+        1.0
+    }
+}
+
+pub fn font_scale_label(scale: f32) -> String {
+    let pct = (clamp_font_scale(scale) * 100.0).round() as u32;
+    format!("{pct}%")
 }

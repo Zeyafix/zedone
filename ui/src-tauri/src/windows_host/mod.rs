@@ -15,9 +15,20 @@ use std::{
     sync::{Arc, mpsc},
 };
 
-use windows::Win32::{
-    Foundation::{HWND, LPARAM, WPARAM},
-    UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_APP},
+use windows::{
+    Win32::{
+        Foundation::{GlobalFree, HWND, LPARAM, WPARAM},
+        System::{
+            DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
+            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+            Ole::CF_UNICODETEXT,
+        },
+        UI::{
+            Shell::ShellExecuteW,
+            WindowsAndMessaging::{IsWindow, PostMessageW, SW_SHOWNORMAL, WM_APP},
+        },
+    },
+    core::{PCWSTR, w},
 };
 use zedone_core::{
     backup_catalog::BackupFolder,
@@ -249,5 +260,64 @@ impl HostBridge for ShellHostBridge {
                 let _ = PostMessageW(Some(handle), WM_ZEDONE_HOST_HIDE, WPARAM(0), LPARAM(0));
             }
         }
+    }
+
+    fn copy_to_clipboard(&self, text: &str) -> bool {
+        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let bytes = wide.len().saturating_mul(std::mem::size_of::<u16>());
+        let owner = self
+            .owner_hwnd
+            .filter(|&raw| raw != 0)
+            .map(|raw| HWND(raw as *mut c_void));
+        unsafe {
+            if OpenClipboard(owner).is_err() {
+                return false;
+            }
+            let _ = EmptyClipboard();
+            let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes) else {
+                let _ = CloseClipboard();
+                return false;
+            };
+            let ptr = GlobalLock(hmem) as *mut u16;
+            if ptr.is_null() {
+                let _ = GlobalFree(Some(hmem));
+                let _ = CloseClipboard();
+                return false;
+            }
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+            let _ = GlobalUnlock(hmem);
+            let ok = SetClipboardData(
+                u32::from(CF_UNICODETEXT.0),
+                Some(windows::Win32::Foundation::HANDLE(hmem.0)),
+            )
+            .is_ok();
+            if !ok {
+                let _ = GlobalFree(Some(hmem));
+            }
+            let _ = CloseClipboard();
+            ok
+        }
+    }
+
+    fn open_external_url(&self, url: &str) -> bool {
+        let Some(safe) = zedone_ui::safe_http_url(url) else {
+            return false;
+        };
+        let wide: Vec<u16> = safe.encode_utf16().chain(std::iter::once(0)).collect();
+        let owner = self
+            .owner_hwnd
+            .filter(|&raw| raw != 0)
+            .map(|raw| HWND(raw as *mut c_void));
+        let res = unsafe {
+            ShellExecuteW(
+                owner,
+                w!("open"),
+                PCWSTR(wide.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        (res.0 as isize) > 32
     }
 }

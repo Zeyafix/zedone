@@ -159,8 +159,9 @@ class MainActivity : Activity() {
                 if (!hostReady) return@runOnUiThread
                 val wDp = if (boardView.width > 0) boardView.width / density else resources.displayMetrics.widthPixels / density
                 val hDp = if (boardView.height > 0) boardView.height / density else resources.displayMetrics.heightPixels / density
+                val scaled = NativeBridge.nativeSetFontScale(resources.configuration.fontScale)
                 val resized = NativeBridge.nativeSetViewport(wDp, hDp) ?: NativeBridge.nativeRenderForce()
-                applyEncoded(resized ?: initial, "init")
+                applyEncoded(resized ?: scaled ?: initial, "init")
             }
         }
     }
@@ -201,6 +202,7 @@ class MainActivity : Activity() {
         density = resources.displayMetrics.density
         Handler(Looper.getMainLooper()).post {
             if (hostReady && !isFinishing && !isDestroyed && boardView.width > 0 && boardView.height > 0) {
+                NativeBridge.nativeSetFontScale(newConfig.fontScale)
                 applyEncoded(
                     NativeBridge.nativeSetViewport(boardView.width / density, boardView.height / density),
                     "config_changed",
@@ -317,7 +319,15 @@ class MainActivity : Activity() {
             syncSystemBars(decoded)
             syncEditorOverlay(decoded)
             syncQrOverlay(decoded)
-            syncBackCallback(decoded.editor != null || decoded.qrOverlay != null)
+            val hasBackTarget = decoded.editor != null ||
+                decoded.qrOverlay != null ||
+                decoded.semantics.any {
+                    it.role == 6 ||
+                        it.label == "Закрыть поиск" ||
+                        it.label == "Закрыть корзину" ||
+                        it.label == "Закрыть теги"
+                }
+            syncBackCallback(hasBackTarget)
             logFrame(decoded, reason)
         }
     }
@@ -350,20 +360,28 @@ class MainActivity : Activity() {
 
     private fun syncEditorOverlay(frame: DecodedFrame) {
         val editor = frame.editor
-        if (editor == null) {
+        if (editor == null || editor.readOnlyPreview) {
             if (titleEdit.visibility == View.VISIBLE || descEdit.visibility == View.VISIBLE) {
                 titleEdit.visibility = View.GONE
                 descEdit.visibility = View.GONE
-                lastAppliedCardId = null
-                lastAppliedRevision = -1L
                 val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
                 imm?.hideSoftInputFromWindow(rootContainer.windowToken, 0)
+            }
+            if (editor == null) {
+                lastAppliedCardId = null
+                lastAppliedRevision = -1L
             }
             return
         }
 
+        titleEdit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f * frame.fontScale)
+        descEdit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f * frame.fontScale)
         positionOverlayView(titleEdit, editor.titleX, editor.titleY, editor.titleW, editor.titleH)
-        positionOverlayView(descEdit, editor.descX, editor.descY, editor.descW, editor.descH)
+        if (editor.hasSecondary) {
+            positionOverlayView(descEdit, editor.descX, editor.descY, editor.descW, editor.descH)
+        } else if (descEdit.visibility == View.VISIBLE) {
+            descEdit.visibility = View.GONE
+        }
         titleEdit.setTextColor(frame.inkArgb)
         titleEdit.setHintTextColor(frame.mutedArgb)
         descEdit.setTextColor(frame.inkArgb)
@@ -377,9 +395,11 @@ class MainActivity : Activity() {
                     titleEdit.setText(editor.title)
                     titleEdit.setSelection(titleEdit.text.length)
                 }
-                if (descEdit.text.toString() != editor.description) {
+                if (editor.hasSecondary && descEdit.text.toString() != editor.description) {
                     descEdit.setText(editor.description)
                     descEdit.setSelection(descEdit.text.length)
+                } else if (!editor.hasSecondary && descEdit.text.isNotEmpty()) {
+                    descEdit.setText("")
                 }
             } finally {
                 suppressingTextEvents = false

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use zedone_adapters::secrets::{SecretStore, Slot};
 use zedone_core::{
     backup_catalog::InspectBackupFolders,
-    cards::{CreateCard, ListCards},
+    cards::{CreateCard, EditCard, ListCards, TrashCard},
     columns::CreateColumn,
     error::ErrorCode,
     spaces::CreateSpace,
@@ -898,4 +898,304 @@ async fn native_com_dialogs_persisted_backup_paths_secrets_and_restart_discovery
     assert_eq!(restored_draft.title, "Unsaved across restart");
 
     restarted.shutdown().await.unwrap();
+}
+
+fn seed_219_workload(directory: &Path, count: usize) -> (String, String, Vec<String>, String) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let storage = zedone_storage::Storage::open(directory.join("zedone.sqlite"))
+            .await
+            .unwrap();
+        let access = zedone_storage::access::PendingAccess::generate().unwrap();
+        let subject = access.subject().to_owned();
+        let key: String = access
+            .credential()
+            .0
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        storage
+            .transact(move |ctx| ctx.bootstrap_access(&access))
+            .await
+            .unwrap();
+        let service = zedone_adapters::Service::new(storage.clone());
+        let space = format!("{:032x}", 0x2190u64 + count as u64);
+        assert!(matches!(
+            service
+                .execute(
+                    random_command_id(),
+                    CreateSpace {
+                        space: space.clone(),
+                        name: if count == 1000 {
+                            "k1".to_owned()
+                        } else {
+                            "small".to_owned()
+                        },
+                    },
+                    &key,
+                )
+                .await,
+            CommandResponse::Ok(_)
+        ));
+        let mut columns = Vec::with_capacity(10);
+        for c in 0..10usize {
+            let col_id = format!("{:032x}", 0x2191_0000u64 + c as u64);
+            assert!(matches!(
+                service
+                    .execute(
+                        random_command_id(),
+                        CreateColumn {
+                            space: space.clone(),
+                            column: col_id.clone(),
+                            name: format!("Колонка {}", c + 1),
+                        },
+                        &key,
+                    )
+                    .await,
+                CommandResponse::Ok(_)
+            ));
+            columns.push(col_id);
+        }
+        let mut first_card_id = String::new();
+        for i in 0..count {
+            let card_id = format!("{:032x}", 0x2192_0000u64 + i as u64);
+            if i == 0 {
+                first_card_id = card_id.clone();
+            }
+            let lines = if i % 10 == 0 { 200 } else { 20 };
+            let title = format!("Карточка {i:05} P09 k1");
+            let description = (1..=lines)
+                .map(|line| {
+                    format!(
+                        "{line:03} Контрольная заметка P09.01: мысли, задачи и точный исходный текст {i:05}."
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let col_idx = i % 10;
+            let edits = if (i / 10).is_multiple_of(5) { 10 } else { 0 };
+            let trash = i % 10 == 9;
+            let mut current = match service
+                .execute(
+                    random_command_id(),
+                    CreateCard {
+                        space: space.clone(),
+                        column: columns[col_idx].clone(),
+                        card: card_id.clone(),
+                        title: title.clone(),
+                        description: description.clone(),
+                    },
+                    &key,
+                )
+                .await
+            {
+                CommandResponse::Ok(ok) => ok.result,
+                CommandResponse::Error(err) => panic!("seed card failed: {err:?}"),
+            };
+            for edit in 1..=edits {
+                current = match service
+                    .execute(
+                        random_command_id(),
+                        EditCard {
+                            space: space.clone(),
+                            card: card_id.clone(),
+                            title: format!("{title} · {edit}"),
+                            description: description.clone(),
+                            expected: current.version,
+                        },
+                        &key,
+                    )
+                    .await
+                {
+                    CommandResponse::Ok(ok) => ok.result,
+                    CommandResponse::Error(err) => panic!("seed edit failed: {err:?}"),
+                };
+            }
+            if trash {
+                assert!(matches!(
+                    service
+                        .execute(
+                            random_command_id(),
+                            TrashCard {
+                                space: space.clone(),
+                                card: card_id,
+                                expected: current.version,
+                            },
+                            &key,
+                        )
+                        .await,
+                    CommandResponse::Ok(_)
+                ));
+            }
+        }
+        storage.shutdown().await.unwrap();
+        std::fs::write(
+            directory.join("local-session.json"),
+            serde_json::to_vec(&json!({ "subject": subject, "key": key })).unwrap(),
+        )
+        .unwrap();
+        (key, space, columns, first_card_id)
+    })
+}
+
+#[test]
+fn native_windows_219_scenarios_virtualization_and_agent_parity() {
+    for count in [10usize, 1000usize] {
+        let dir = tempfile::tempdir().unwrap();
+        let _cleanup = SecretsCleanupGuard {
+            directory: dir.path().to_path_buf(),
+        };
+        let (key, space, columns, first_card_id) = seed_219_workload(dir.path(), count);
+        let dir_path = dir.path().to_path_buf();
+        let (err_tx, err_rx) = mpsc::channel::<Result<(), String>>();
+        let expected_active = count - count / 10;
+
+        let run_result = run_with_ready_hook(dir.path().to_path_buf(), true, move |handle| {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                assert!(wait_until(Duration::from_secs(10), || {
+                    handle.is_visible()
+                        && handle
+                            .current_frame()
+                            .is_some_and(|f| f.telemetry.total_cards == expected_active)
+                }));
+
+                let initial = handle.current_frame().unwrap();
+                assert_eq!(initial.telemetry.total_columns, 10);
+                assert_eq!(initial.telemetry.total_cards, expected_active);
+                assert!(initial.telemetry.offscreen_columns_skipped >= 5);
+                if count == 1000 {
+                    assert!(initial.telemetry.offscreen_cards_skipped >= 850);
+                    assert!(initial.telemetry.visible_cards < 40);
+                }
+
+                std::thread::sleep(Duration::from_millis(350));
+                let idle_before = handle.paint_count();
+                std::thread::sleep(Duration::from_millis(350));
+                assert_eq!(handle.paint_count(), idle_before);
+
+                let status = handle
+                    .runtime
+                    .block_on(desktop::control(&dir_path, Action::Status, None))
+                    .unwrap();
+                let address: SocketAddr = status["url"]
+                    .as_str()
+                    .unwrap()
+                    .strip_prefix("http://")
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+
+                let first_title = "Карточка 00000 P09 k1 · 10";
+                let _ = handle.inspect_uia(Some(&format!("Отметить выполненной: «{first_title}»")));
+                assert!(wait_until(Duration::from_secs(5), || {
+                    let read = post_agent_command(
+                        address,
+                        "card.read",
+                        &key,
+                        &json!({
+                            "id": random_command_id().to_vec(),
+                            "operation": "card.read",
+                            "parameters": { "space": space, "card": first_card_id }
+                        })
+                        .to_string(),
+                    );
+                    read["status"] == "ok" && read["result"]["completed"] == json!([true])
+                }));
+
+                let _ = handle.inspect_uia(Some(&format!("Переместить «{first_title}» вправо")));
+                assert!(wait_until(Duration::from_secs(5), || {
+                    let read = post_agent_command(
+                        address,
+                        "card.read",
+                        &key,
+                        &json!({
+                            "id": random_command_id().to_vec(),
+                            "operation": "card.read",
+                            "parameters": { "space": space, "card": first_card_id }
+                        })
+                        .to_string(),
+                    );
+                    read["status"] == "ok" && read["result"]["columns"] == json!([columns[1]])
+                }));
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle.current_frame().is_some_and(|f| {
+                        f.semantics
+                            .iter()
+                            .any(|n| n.label == format!("Переместить «{first_title}» влево"))
+                    })
+                }));
+
+                let _ = handle.inspect_uia(Some(first_title));
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle.current_frame().is_some_and(|f| {
+                        f.editor
+                            .as_ref()
+                            .is_some_and(|e| e.description.lines().count() == 200)
+                    })
+                }));
+
+                let _ = handle.inspect_uia(Some("Просмотр Markdown"));
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle
+                        .current_frame()
+                        .is_some_and(|f| f.editor.as_ref().is_some_and(|e| e.read_only_preview))
+                }));
+                let _ = handle.inspect_uia(Some("Вернуться к редактированию"));
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle
+                        .current_frame()
+                        .is_some_and(|f| f.editor.as_ref().is_some_and(|e| !e.read_only_preview))
+                }));
+                let _ = handle.inspect_uia(Some("История карточки"));
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle.current_frame().is_some_and(|f| {
+                        f.semantics
+                            .iter()
+                            .any(|n| n.label.starts_with("Восстановить версию"))
+                    })
+                }));
+                let _ = handle.inspect_uia(Some("Вернуться к карточке"));
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle.current_frame().is_some_and(|f| {
+                        f.semantics.iter().any(|n| n.label == "Отмена")
+                            && !f
+                                .semantics
+                                .iter()
+                                .any(|n| n.label.starts_with("Восстановить версию"))
+                    })
+                }));
+                let _ = handle.inspect_uia(Some("Отмена"));
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle.current_frame().is_some_and(|f| f.editor.is_none())
+                }));
+
+                let _ = handle.inspect_uia(Some("Масштаб шрифта: 100%"));
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle
+                        .current_frame()
+                        .is_some_and(|f| f.telemetry.font_scale_pct == 125)
+                }));
+
+                handle.resize(360, 640);
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle
+                        .current_frame()
+                        .is_some_and(|f| f.width <= 380.0 && f.telemetry.visible_columns <= 2)
+                }));
+            }));
+            handle.post_tray_command(ID_TRAY_STOP);
+            let _ =
+                err_tx.send(outcome.map_err(|_| format!("219 hook panicked for count={count}")));
+        });
+
+        assert!(
+            run_result.is_ok(),
+            "host failed for count={count}: {run_result:?}"
+        );
+        let hook_res = err_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(hook_res.is_ok(), "{hook_res:?}");
+    }
 }

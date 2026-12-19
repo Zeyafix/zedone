@@ -660,15 +660,18 @@ workspace:
       integration_tests: []
     zedone-ui:
       path: crates/ui
-      source_files: 8
+      source_files: 11
       modules:
         - draw
         - layout
         - lib
+        - markdown
         - qr_decode
         - qr_scanner
         - session
+        - state
         - style
+        - views
         - wire
       dependencies:
         - getrandom
@@ -679,7 +682,8 @@ workspace:
         - zedone-core
         - zedone-storage
       target_dependencies: {}
-      integration_tests: []
+      integration_tests:
+        - workspace_flows.rs
 ui:
   vue_component_count: 32
   vue_components:
@@ -738,7 +742,7 @@ ui:
     - commands.ts
     - indexeddb-intentions.ts
 policies:
-  comment_policy_files: 513
+  comment_policy_files: 517
   comment_violations: 0
   third_party_components:
     total: 517

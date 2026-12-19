@@ -40,6 +40,7 @@ pub struct Direct2dRenderer {
     target: Option<ID2D1HwndRenderTarget>,
     brush: Option<ID2D1SolidColorBrush>,
     formats: [IDWriteTextFormat; 6],
+    font_scale: f32,
     pub paint_count: u64,
     pub last_paint_us: u64,
 }
@@ -62,7 +63,11 @@ fn rect_f(rect: Rect) -> D2D_RECT_F {
     }
 }
 
-fn make_format(factory: &IDWriteFactory, role: TextRole) -> Result<IDWriteTextFormat> {
+fn make_format(
+    factory: &IDWriteFactory,
+    role: TextRole,
+    font_scale: f32,
+) -> Result<IDWriteTextFormat> {
     let family = if role.is_serif() {
         HSTRING::from("Georgia")
     } else {
@@ -81,7 +86,7 @@ fn make_format(factory: &IDWriteFactory, role: TextRole) -> Result<IDWriteTextFo
             weight,
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
-            role.font_size_dp(),
+            role.scaled_font_size_dp(font_scale),
             &locale,
         )?
     };
@@ -114,12 +119,12 @@ impl Direct2dRenderer {
         let dwrite_factory: IDWriteFactory =
             unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
         let formats = [
-            make_format(&dwrite_factory, TextRole::DisplayTitle)?,
-            make_format(&dwrite_factory, TextRole::ColumnHeading)?,
-            make_format(&dwrite_factory, TextRole::CardTitle)?,
-            make_format(&dwrite_factory, TextRole::CardBody)?,
-            make_format(&dwrite_factory, TextRole::Button)?,
-            make_format(&dwrite_factory, TextRole::Caption)?,
+            make_format(&dwrite_factory, TextRole::DisplayTitle, 1.0)?,
+            make_format(&dwrite_factory, TextRole::ColumnHeading, 1.0)?,
+            make_format(&dwrite_factory, TextRole::CardTitle, 1.0)?,
+            make_format(&dwrite_factory, TextRole::CardBody, 1.0)?,
+            make_format(&dwrite_factory, TextRole::Button, 1.0)?,
+            make_format(&dwrite_factory, TextRole::Caption, 1.0)?,
         ];
         Ok(Self {
             d2d_factory,
@@ -127,9 +132,26 @@ impl Direct2dRenderer {
             target: None,
             brush: None,
             formats,
+            font_scale: 1.0,
             paint_count: 0,
             last_paint_us: 0,
         })
+    }
+
+    fn ensure_font_scale(&mut self, scale: f32) -> Result<()> {
+        if (self.font_scale - scale).abs() <= 0.005 {
+            return Ok(());
+        }
+        self.formats = [
+            make_format(&self.dwrite_factory, TextRole::DisplayTitle, scale)?,
+            make_format(&self.dwrite_factory, TextRole::ColumnHeading, scale)?,
+            make_format(&self.dwrite_factory, TextRole::CardTitle, scale)?,
+            make_format(&self.dwrite_factory, TextRole::CardBody, scale)?,
+            make_format(&self.dwrite_factory, TextRole::Button, scale)?,
+            make_format(&self.dwrite_factory, TextRole::Caption, scale)?,
+        ];
+        self.font_scale = scale;
+        Ok(())
     }
 
     fn ensure_target(&mut self, hwnd: HWND, width_px: u32, height_px: u32, dpi: f32) -> Result<()> {
@@ -187,6 +209,7 @@ impl Direct2dRenderer {
         frame: &Frame,
     ) -> Result<u64> {
         let started = Instant::now();
+        let _ = self.ensure_font_scale(frame.font_scale);
         self.ensure_target(hwnd, width_px, height_px, dpi)?;
         let Some(target) = self.target.as_ref() else {
             return Ok(0);

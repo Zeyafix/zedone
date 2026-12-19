@@ -69,6 +69,7 @@ struct BridgeCallbacks {
     secret_access: usize,
     backup_tree: usize,
     copy_clipboard: usize,
+    open_external_url: usize,
     launch_saf: usize,
     qr_effect: usize,
     notify_frame: usize,
@@ -318,6 +319,29 @@ pub(super) fn host_copy_to_clipboard(text: &str) -> bool {
     .unwrap_or(false)
 }
 
+pub(super) fn host_open_external_url(url: &str) -> bool {
+    with_attached_env(|env, cb| {
+        let j_url = unsafe { make_jstring(env, url) };
+        let args = [JValue { l: j_url }];
+        let call: unsafe extern "C" fn(JniEnv, JClass, JMethodId, *const JValue) -> JBoolean =
+            unsafe { env_fn(env, IDX_CALL_STATIC_BOOLEAN_METHOD_A) };
+        let ok = unsafe {
+            call(
+                env,
+                cb.bridge_class as JClass,
+                cb.open_external_url as JMethodId,
+                args.as_ptr(),
+            )
+        };
+        if unsafe { clear_exception(env) } {
+            false
+        } else {
+            ok != 0
+        }
+    })
+    .unwrap_or(false)
+}
+
 pub(super) fn host_launch_saf(kind: i32, suggested_name: &str) -> bool {
     with_attached_env(|env, cb| {
         let j_name = unsafe { make_jstring(env, suggested_name) };
@@ -421,6 +445,7 @@ pub unsafe extern "C" fn JNI_OnLoad(vm: JavaVm, _reserved: *mut c_void) -> JInt 
         Some(secret_access),
         Some(backup_tree),
         Some(copy_clipboard),
+        Some(open_external_url),
         Some(launch_saf),
         Some(qr_effect),
         Some(notify_frame),
@@ -431,6 +456,7 @@ pub unsafe extern "C" fn JNI_OnLoad(vm: JavaVm, _reserved: *mut c_void) -> JInt 
         ),
         lookup(c"hostBackupTree", c"(Ljava/lang/String;)Ljava/lang/String;"),
         lookup(c"hostCopyToClipboard", c"(Ljava/lang/String;)Z"),
+        lookup(c"hostOpenExternalUrl", c"(Ljava/lang/String;)Z"),
         lookup(c"hostLaunchSaf", c"(ILjava/lang/String;)Z"),
         lookup(c"hostQrEffect", c"(IJ)V"),
         lookup(c"hostNotifyFrame", c"()V"),
@@ -445,6 +471,7 @@ pub unsafe extern "C" fn JNI_OnLoad(vm: JavaVm, _reserved: *mut c_void) -> JInt 
         secret_access,
         backup_tree,
         copy_clipboard,
+        open_external_url,
         launch_saf,
         qr_effect,
         notify_frame,
@@ -571,6 +598,16 @@ pub unsafe extern "C" fn Java_app_zedone_local_NativeBridge_nativeSetTheme(
     dark: JBoolean,
 ) -> JByteArray {
     let bytes = AndroidNativeHost::with_live(|host| host.set_theme(dark != 0));
+    unsafe { make_jbyte_array(env, bytes.as_deref()) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_app_zedone_local_NativeBridge_nativeSetFontScale(
+    env: JniEnv,
+    _class: JClass,
+    scale: JFloat,
+) -> JByteArray {
+    let bytes = AndroidNativeHost::with_live(|host| host.set_font_scale(scale));
     unsafe { make_jbyte_array(env, bytes.as_deref()) }
 }
 

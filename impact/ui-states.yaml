@@ -7,7 +7,7 @@ bundle:
     ANDROID-SERVICES.txt: 828
     CC-BY-NC-SA-4.0.txt: 20850
     LICENSE.txt: 1462
-    THIRD_PARTY_NOTICES.txt: 4435808
+    THIRD_PARTY_NOTICES.txt: 4419585
 design_tokens:
   light:
     "--accent": "#315b50"

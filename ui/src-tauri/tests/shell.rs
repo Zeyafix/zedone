@@ -683,3 +683,95 @@ async fn client_state_host_bridge_enforces_auth_origin_and_roundtrips_bundle() {
 
     shell.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn agent_router_omits_web_bundle_and_blocks_browser_origins() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = zedone_storage::Storage::open(dir.path().join("zedone.sqlite"))
+        .await
+        .unwrap();
+    let access = zedone_storage::access::PendingAccess::generate().unwrap();
+    let key: String = access
+        .credential()
+        .0
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    db.transact(move |ctx| ctx.bootstrap_access(&access))
+        .await
+        .unwrap();
+    db.shutdown().await.unwrap();
+
+    let shell = std::sync::Arc::new(zedone_shell::open_shell(dir.path()).await);
+    let app = zedone_shell::web::agent_router(shell.clone(), "127.0.0.1:12345".parse().unwrap());
+
+    for uri in ["/", "/app.js", "/index.css", "/host/session"] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(uri)
+                    .header("host", "127.0.0.1:12345")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], "invalid_request");
+    }
+
+    for (host, origin, site) in [
+        ("evil.test", None, None),
+        ("127.0.0.1:12345", Some("http://127.0.0.1:12345"), None),
+        ("127.0.0.1:12345", Some("https://evil.test"), None),
+        ("127.0.0.1:12345", None, Some("same-origin")),
+        ("127.0.0.1:12345", None, Some("cross-site")),
+    ] {
+        let mut req = Request::post("/v1/commands/space.list")
+            .header("host", host)
+            .header("authorization", format!("Bearer {key}"))
+            .header("content-type", "application/json");
+        if let Some(origin) = origin {
+            req = req.header("origin", origin);
+        }
+        if let Some(site) = site {
+            req = req.header("sec-fetch-site", site);
+        }
+        assert_eq!(
+            app.clone()
+                .oneshot(
+                    req.body(Body::from(
+                        json!({"id": vec![1u8; 16], "operation": "space.list", "parameters": {"include_trashed": false}}).to_string()
+                    ))
+                    .unwrap(),
+                )
+                .await
+                .unwrap()
+                .status(),
+            403
+        );
+    }
+
+    let ok_res = app
+        .clone()
+        .oneshot(
+            Request::post("/v1/commands/space.list")
+                .header("host", "127.0.0.1:12345")
+                .header("authorization", format!("Bearer {key}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"id": vec![2u8; 16], "operation": "space.list", "parameters": {"include_trashed": false}}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_res.status(), 200);
+    let ok_body: Value =
+        serde_json::from_slice(&to_bytes(ok_res.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(ok_body["status"], "ok");
+
+    shell.shutdown().await.unwrap();
+}

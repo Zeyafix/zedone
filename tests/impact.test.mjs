@@ -109,6 +109,7 @@ test("API surface drift fails quality impact check and recovers reversibly after
       "crates/core/Cargo.toml",
       "crates/storage/Cargo.toml",
       "crates/adapters/Cargo.toml",
+      "crates/ui/Cargo.toml",
       "ui/src-tauri/Cargo.toml",
       "ui/src-tauri/Cargo.lock",
       "ui/src-tauri/gen/android/app/build.gradle.kts",
@@ -120,12 +121,13 @@ test("API surface drift fails quality impact check and recovers reversibly after
       mkdirSync(dirname(join(temp, rel)), { recursive: true });
       cpSync(resolve(root, rel), join(temp, rel));
     }
-    for (const dir of ["crates/core/src", "crates/storage/src", "crates/adapters/src", "ui/src", "client", "tests", "scripts"]) {
+    for (const dir of ["crates/core/src", "crates/storage/src", "crates/adapters/src", "crates/ui/src", "ui/src", "client", "tests", "scripts"]) {
       mkdirSync(join(temp, dir), { recursive: true });
     }
     writeFileSync(join(temp, "crates/core/src/lib.rs"), "pub fn ok() {}\n");
     writeFileSync(join(temp, "crates/storage/src/lib.rs"), "pub fn ok() {}\n");
     writeFileSync(join(temp, "crates/adapters/src/lib.rs"), "pub fn ok() {}\n");
+    writeFileSync(join(temp, "crates/ui/src/lib.rs"), "pub fn ok() {}\n");
     writeFileSync(join(temp, "ui/src/App.vue"), "<template><p>ZeDone</p></template>\n");
     writeFileSync(join(temp, "client/commands.ts"), "export const ok = true;\n");
 

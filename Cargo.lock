@@ -4514,6 +4514,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "zedone-ui"
+version = "0.0.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "zedone-adapters",
+ "zedone-core",
+ "zedone-storage",
+]
+
+[[package]]
 name = "zerofrom"
 version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"

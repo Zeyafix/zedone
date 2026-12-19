@@ -30,6 +30,8 @@ pub mod secrets;
 #[cfg(windows)]
 pub mod tray;
 pub mod web;
+#[cfg(windows)]
+pub mod windows_host;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

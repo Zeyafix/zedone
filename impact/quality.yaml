@@ -658,6 +658,25 @@ workspace:
         "cfg(unix)":
           - rustix
       integration_tests: []
+    zedone-ui:
+      path: crates/ui
+      source_files: 5
+      modules:
+        - draw
+        - layout
+        - lib
+        - session
+        - style
+      dependencies:
+        - getrandom
+        - serde
+        - serde_json
+        - tokio
+        - zedone-adapters
+        - zedone-core
+        - zedone-storage
+      target_dependencies: {}
+      integration_tests: []
 ui:
   vue_component_count: 32
   vue_components:
@@ -716,11 +735,11 @@ ui:
     - commands.ts
     - indexeddb-intentions.ts
 policies:
-  comment_policy_files: 473
+  comment_policy_files: 487
   comment_violations: 0
   third_party_components:
-    total: 521
-    cargo: 357
+    total: 517
+    cargo: 353
     npm: 56
     maven: 108
 test_suites:

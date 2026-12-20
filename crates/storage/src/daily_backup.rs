@@ -167,8 +167,13 @@ pub(crate) fn detach_after_recovery(c: &Connection) -> StorageResult<()> {
     Ok(())
 }
 pub fn local_day() -> StorageResult<i32> {
-    let name = iana_time_zone::get_timezone().map_err(|_| unavailable())?;
-    let zone = jiff::tz::TimeZone::get(&name).map_err(|_| unavailable())?;
+    #[cfg(unix)]
+    let zone = {
+        let name = iana_time_zone::get_timezone().map_err(|_| unavailable())?;
+        jiff::tz::TimeZone::get(&name).map_err(|_| unavailable())?
+    };
+    #[cfg(not(unix))]
+    let zone = jiff::tz::TimeZone::try_system().map_err(|_| unavailable())?;
     calendar_day(jiff::Timestamp::now(), zone)
 }
 fn calendar_day(time: jiff::Timestamp, zone: jiff::tz::TimeZone) -> StorageResult<i32> {

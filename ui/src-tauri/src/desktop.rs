@@ -112,11 +112,42 @@ pub async fn try_control_arguments(args: &[std::ffi::OsString]) -> Result<bool> 
 
 pub async fn run_host(
     directory: &Path,
-    mut instance: Instance,
+    instance: Instance,
     browser: Arc<dyn Browser>,
     open: bool,
     ready: impl FnOnce(Arc<Application>),
 ) -> Result<()> {
+    run_host_internal(directory, instance, browser, open, false, ready, || async {
+    })
+    .await
+}
+
+pub async fn run_native_host<Fut>(
+    directory: &Path,
+    instance: Instance,
+    opener: Arc<dyn Browser>,
+    open: bool,
+    ready: impl FnOnce(Arc<Application>),
+    on_stopping: impl FnOnce() -> Fut,
+) -> Result<()>
+where
+    Fut: std::future::Future<Output = ()>,
+{
+    run_host_internal(directory, instance, opener, open, true, ready, on_stopping).await
+}
+
+async fn run_host_internal<Fut>(
+    directory: &Path,
+    mut instance: Instance,
+    browser: Arc<dyn Browser>,
+    open: bool,
+    native_agent_only: bool,
+    ready: impl FnOnce(Arc<Application>),
+    on_stopping: impl FnOnce() -> Fut,
+) -> Result<()>
+where
+    Fut: std::future::Future<Output = ()>,
+{
     let backup_default = if let Some(package) = crate::installation::package()? {
         crate::installation::check_http_port(directory, &package)?;
         Some(crate::installation::backup_directory(
@@ -139,10 +170,17 @@ pub async fn run_host(
             return Err(error.into());
         }
         println!("http://{address}");
-        if open && let Ok(key) = owner_key(directory) && application.execute(Action::Open,&key).await.is_err() { eprintln!("ZeDone could not open the browser; use the printed address or retry Open"); }
         ready(application.clone());
+        if open && let Ok(key) = owner_key(directory) && application.execute(Action::Open,&key).await.is_err() {
+            if native_agent_only {
+                eprintln!("ZeDone could not open the window; retry Open from tray or CLI");
+            } else {
+                eprintln!("ZeDone could not open the browser; use the printed address or retry Open");
+            }
+        }
         let signal_app = application.clone();
-        let server = axum::serve(listener,crate::web::shared_router(shell.clone(),address)).with_graceful_shutdown(async move {
+        let http_router = crate::web::agent_router(shell.clone(), address);
+        let server = axum::serve(listener, http_router).with_graceful_shutdown(async move {
             tokio::select! { _=signal_app.stopped()=>(), _=tokio::signal::ctrl_c()=>signal_app.begin_shutdown() }
         });
         let stopped_app = application.clone();
@@ -158,6 +196,7 @@ pub async fn run_host(
         control.shutdown().await;
         served
     }.await;
+    on_stopping().await;
     let stopped = shell
         .shutdown()
         .await
@@ -175,23 +214,54 @@ pub async fn launch(
 ) -> Result<()> {
     launch_with_browser(directory, Arc::new(SystemBrowser), open, ready).await
 }
+
 pub async fn launch_with_browser(
     directory: &Path,
     browser: Arc<dyn Browser>,
     open: bool,
     ready: impl FnOnce(Arc<Application>),
 ) -> Result<()> {
+    launch_internal(directory, browser, open, false, ready, || async {}).await
+}
+
+pub async fn launch_native<Fut>(
+    directory: &Path,
+    opener: Arc<dyn Browser>,
+    open: bool,
+    ready: impl FnOnce(Arc<Application>),
+    on_stopping: impl FnOnce() -> Fut,
+) -> Result<()>
+where
+    Fut: std::future::Future<Output = ()>,
+{
+    launch_internal(directory, opener, open, true, ready, on_stopping).await
+}
+
+async fn launch_internal<Fut>(
+    directory: &Path,
+    browser: Arc<dyn Browser>,
+    open: bool,
+    native_agent_only: bool,
+    ready: impl FnOnce(Arc<Application>),
+    on_stopping: impl FnOnce() -> Fut,
+) -> Result<()>
+where
+    Fut: std::future::Future<Output = ()>,
+{
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     let mut ready = Some(ready);
+    let mut on_stopping = Some(on_stopping);
     loop {
         match Instance::acquire(directory) {
             Ok(instance) => {
-                return run_host(
+                return run_host_internal(
                     directory,
                     instance,
                     browser,
                     open,
+                    native_agent_only,
                     ready.take().expect("one launch"),
+                    on_stopping.take().expect("one stop hook"),
                 )
                 .await;
             }

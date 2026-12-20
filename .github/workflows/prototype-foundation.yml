@@ -38,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [product, product-build, shell, shell-conflicts]
+        suite: [product, product-build, native]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -57,12 +57,15 @@ jobs:
       - name: Check product release and unsafe rejection
         if: matrix.suite == 'product-build'
         run: bun scripts/check-product.mjs --host-build
-      - name: Check shared UI shell and real product HTTP in Chromium
-        if: matrix.suite == 'shell'
-        run: bun run ui:check --main
-      - name: Check shared UI conflicts and pairing in Chromium
-        if: matrix.suite == 'shell-conflicts'
-        run: bun run ui:check --conflicts
+      - name: Check native UI workflows, shell tests and Impact snapshots
+        if: matrix.suite == 'native'
+        run: |
+          bun scripts/check-native-ui.mjs --suite host
+          if ($LASTEXITCODE -ne 0) { throw 'Native UI checks failed.' }
+          $env:CARGO_TARGET_DIR = (Resolve-Path target).Path
+          $rust = (Get-Content -Raw scripts/environment-versions.json | ConvertFrom-Json).rust
+          cargo "+$rust" test --manifest-path ui/src-tauri/Cargo.toml --locked --offline
+          if ($LASTEXITCODE -ne 0) { throw 'Host shell tests failed.' }
 
   # Preserve the required Linux check; a green subset cannot pass it.
   linux:
@@ -88,9 +91,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [shell, product, product-build, shell-conflicts]
+        suite: [native, product, product-build]
     runs-on: windows-2025
-    timeout-minutes: ${{ (matrix.suite == 'shell' || matrix.suite == 'product') && 15 || 12 }}
+    timeout-minutes: ${{ matrix.suite == 'native' && 20 || (matrix.suite == 'product' && 15 || 12) }}
     defaults:
       run:
         shell: pwsh
@@ -107,12 +110,17 @@ jobs:
       - name: Check product release and unsafe rejection
         if: matrix.suite == 'product-build'
         run: bun scripts/check-product.mjs --host-build
-      - name: Check shared UI shell and real product HTTP in Chromium
-        if: matrix.suite == 'shell'
-        run: bun run ui:check --main
-      - name: Check shared UI conflicts and pairing in Chromium
-        if: matrix.suite == 'shell-conflicts'
-        run: bun run ui:check --conflicts
+      - name: Check native Windows host, release binary and artifacts
+        if: matrix.suite == 'native'
+        run: |
+          bun scripts/check-native-ui.mjs --suite host
+          if ($LASTEXITCODE -ne 0) { throw 'Native Windows UI checks failed.' }
+          $env:CARGO_TARGET_DIR = (Resolve-Path target).Path
+          $rust = (Get-Content -Raw scripts/environment-versions.json | ConvertFrom-Json).rust
+          cargo "+$rust" test --manifest-path ui/src-tauri/Cargo.toml --test application --test installation --test installation_cleanup --test instance --test shell --test shutdown --locked --offline
+          if ($LASTEXITCODE -ne 0) { throw 'Host shell tests failed.' }
+          bun scripts/build-windows-native.mjs --release
+          if ($LASTEXITCODE -ne 0) { throw 'Windows native release build failed.' }
 
   # Preserve the required check name. Only a complete successful matrix passes.
   windows:

@@ -10,12 +10,7 @@ const cases = [
   ["a.ts", 'const a = "https://host/*"; const r = /https?:\\/\\//; const t = `// ${"/*"}`;', 0],
   ["a.ts", 'const t = `${ /* expression */ 1}`; /** doc */ const a = 1; // end', 3],
   ["a.d.ts", '/** API */ export declare const v: number;', 1],
-  ["a.vue", '<!-- top --><template><!-- template --><p>{{ /* expression */ value }}</p></template><script setup lang="ts">const url = "https://host"; // script\n</script><style>p { /* css */ color:red }</style>', 5],
-  ["a.vue", '<template><button @click="/* event */ submit()" v-if="/* condition */ ready">{{ "// text" }}</button></template>', 2],
-  ["a.vue", '<template><div v-for="(item, index) in /* list */ items">{{item}}</div></template>', 1],
-  ["a.html", '<!-- comment --><script>const a = "<!-- text -->"; /* js */</script><style>/* css */</style>', 3],
   ["a.xml", '<root><![CDATA[<!-- text -->]]><!-- comment --></root>', 1],
-  ["a.css", 'a { content: "/* text */"; background: url("https://host"); /* comment */ }', 1],
   ["a.kt", 'val a = "//"; val b = """/* text */"""; /* a /* b */ c */ // end', 2],
   ["a.kt", 'val a = "${ /* expression */ 1 }"; val b = """${ /* nested */ "// text" }"""', 2],
   ["a.java", 'String s = "https://host"; /* comment */', 1],
@@ -34,7 +29,7 @@ for (const [file, text, count] of cases) test(`distinguishes comments and data i
   expect(comments(withoutComments(text, file), file)).toHaveLength(0);
 });
 
-test("rejects comments in new sources and preserves the third-party boundary", () => {
+test("rejects comments in new sources and preserves non-policy exclusions", () => {
   const root = mkdtempSync(resolve(tmpdir(), "zedone-comment-policy-"));
   try {
     mkdirSync(resolve(root, "client"), { recursive: true });
@@ -43,9 +38,6 @@ test("rejects comments in new sources and preserves the third-party boundary", (
     writeFileSync(resolve(root, "client/new.ts"), "// forbidden\nexport const value = 1;");
     expect(() => checkSources(root)).toThrow("client/new.ts:1");
     writeFileSync(resolve(root, "client/new.ts"), "export const value = 1;");
-    const generated = "ui/src-tauri/gen/android/app/src/main/java/app/zedone/local/generated";
-    mkdirSync(resolve(root, generated), { recursive: true });
-    writeFileSync(resolve(root, generated, "Upstream.kt"), "// upstream license");
     mkdirSync(resolve(root, ".reports"));
     writeFileSync(resolve(root, ".reports/example.ts"), "// non-policy path example");
     expect(checkSources(root)).toEqual(["client/new.ts"]);

@@ -67,7 +67,7 @@ for (const pkg of packages) {
 async function checkUnsafe(targetArgs = [], extraEnv = {}) {
   const temporary = await mkdtemp(resolve(tmpdir(), "zedone-product-unsafe-"));
   try {
-    for (const name of ["Cargo.toml", "Cargo.lock", "crates", "api"]) await cp(resolve(root, name), resolve(temporary, name), { recursive: true });
+    for (const name of ["Cargo.toml", "Cargo.lock", "crates", "api", "LICENSE", "packaging/legal"]) await cp(resolve(root, name), resolve(temporary, name), { recursive: true });
     await cp(resolve(root, "scripts"), resolve(temporary, "scripts"), { recursive: true });
     await symlink(resolve(root, "node_modules"), resolve(temporary, "node_modules"), process.platform === "win32" ? "junction" : "dir");
     const commentCheck = cargo(["check", "-p", "zedone-core", "--lib", "--all-features", ...targetArgs, ...locked]);
@@ -135,7 +135,6 @@ if (!mode || mode === "--host-tests") {
   run([process.execPath, "test", resolve(root, "tests/source-comments.test.mjs")]);
   run([process.execPath, resolve(root, "scripts/check-host-ci-suites.mjs")]);
   run([process.execPath, resolve(root, "scripts/check-android-ci-suites.mjs")]);
-  run([process.execPath, resolve(root, "scripts/check-android-webview-target.mjs")]);
   await checkWithClients(async () => {
     for (const args of [
       ["fmt", "--all", "--", "--check"],
@@ -145,6 +144,10 @@ if (!mode || mode === "--host-tests") {
   }, "Host product checks failed");
   requireSearchProbe(run(cargo(["test", "--workspace", "--all-features", ...locked, searchProbe, "--", ...isolatedTestArgs]), { capture: true }).stdout.toString());
   run([process.execPath, "test", resolve(root, "tests/impact.test.mjs")]);
+  run([process.execPath, "test", resolve(root, "tests/native-ui-runner.test.mjs")]);
+  run([process.execPath, "test", resolve(root, "tests/native-automation.test.mjs")]);
+  run([process.execPath, "test", resolve(root, "tests/android-package.test.mjs")]);
+  run([process.execPath, "test", resolve(root, "tests/package-notices.test.mjs")]);
   run([process.execPath, resolve(root, "scripts/impact.mjs"), "--check", "--core"]);
 }
 if (!mode || mode === "--host-build") {

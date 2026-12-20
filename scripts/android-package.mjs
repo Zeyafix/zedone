@@ -10,7 +10,7 @@ export function androidPackage(channel, version) {
   assert.ok(major <= 209 && minor <= 99 && patch <= 99 && build <= 999, "Android version component out of range");
   const versionCode = major * 10_000_000 + minor * 100_000 + patch * 1000 + build;
   assert.ok(versionCode > 0 && versionCode <= 2_100_000_000, "Android versionCode out of range");
-  return { channel, version, versionCode, tauriVersion: `${major}.${minor}.${patch}+${build}`, ...androidChannels[channel] };
+  return { channel, version, versionCode, ...androidChannels[channel] };
 }
 
 export function assertAndroidReleaseManifest(manifest) {
@@ -18,4 +18,5 @@ export function assertAndroidReleaseManifest(manifest) {
   for (const attribute of ["debuggable", "testOnly"]) {
     assert.ok(!manifest.split("\n").some(line => line.includes(`android:${attribute}`) && !/0x0\s*$/.test(line)), `APK manifest enables ${attribute}`);
   }
+  assert.ok(!manifest.includes("androidx.core.content.FileProvider"), "Native APK must not register AndroidX FileProvider");
 }

@@ -1,26 +1,16 @@
 use super::*;
-use zedone_core::installation_setup::SetupCommand;
+use zedone_core::installation_setup::{SetupCommand, SetupView};
 
 impl Maintenance {
-    pub(super) async fn dispatch_setup(
+    pub(crate) async fn execute_setup(
         self: &Arc<Self>,
-        body: &[u8],
+        request: CommandRequest<SetupCommand>,
         key: &str,
-    ) -> CommandResponse<serde_json::Value> {
-        if body.len() > crate::MAX_REQUEST_BYTES {
-            return Err(CommandError {
-                code: ErrorCode::InvalidRequest,
-            })
-            .into();
-        }
-        let request = match decode_request::<SetupCommand>(body) {
-            Ok(request) => request,
-            Err(e) => return Err(e).into(),
-        };
+    ) -> Result<Execution<SetupView>, CommandError> {
         let control = self.clone();
         let key = key.to_owned();
         let generation = self.generation.load(Ordering::Acquire);
-        let result = tokio::spawn(async move {
+        tokio::spawn(async move {
             let _operation = control.operations.lock().await;
             if control.stopping.load(Ordering::Acquire)
                 || control.generation.load(Ordering::Acquire) != generation
@@ -35,15 +25,14 @@ impl Maintenance {
                 let engine = engine.lock().map_err(|_| CommandError {
                     code: ErrorCode::Unavailable,
                 })?;
-                let execution = tokio::runtime::Handle::current().block_on(
-                    engine.execute_setup(db.as_ref(), &key, request.id, request.parameters),
-                )?;
-                Ok(Execution {
-                    result: serde_json::to_value(execution.result).map_err(|_| CommandError {
-                        code: ErrorCode::Unavailable,
-                    })?,
-                    replayed: execution.replayed,
-                })
+                tokio::runtime::Handle::current()
+                    .block_on(engine.execute_setup(
+                        db.as_ref(),
+                        &key,
+                        request.id,
+                        request.parameters,
+                    ))
+                    .map_err(CommandError::from)
             })
             .await
             .map_err(|_| CommandError {
@@ -53,7 +42,6 @@ impl Maintenance {
         .await
         .unwrap_or(Err(CommandError {
             code: ErrorCode::OutcomeUnknown,
-        }));
-        result.into()
+        }))
     }
 }

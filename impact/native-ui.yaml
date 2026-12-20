@@ -1,0 +1,703 @@
+k1_virtualization:
+  desktop:
+    draw_commands: 601
+    idle_frame_emitted: false
+    offscreen_cards_skipped: 875
+    offscreen_columns_skipped: 5
+    scrolled_draw_commands: 616
+    scrolled_offscreen_cards_skipped: 875
+    scrolled_visible_cards: 25
+    semantic_nodes: 144
+    total_cards: 900
+    total_columns: 10
+    visible_cards: 25
+    visible_columns: 5
+  touch:
+    draw_commands: 255
+    idle_frame_emitted: false
+    offscreen_cards_skipped: 891
+    offscreen_columns_skipped: 8
+    scrolled_draw_commands: 368
+    scrolled_offscreen_cards_skipped: 886
+    scrolled_visible_cards: 14
+    semantic_nodes: 57
+    total_cards: 900
+    total_columns: 10
+    visible_cards: 9
+    visible_columns: 2
+schema_version: 1
+screens:
+  board:
+    desktop:
+      buttons:
+        - "Масштаб шрифта: 100%"
+        - "Переключить тему: Тёмная"
+        - Скрыть окно в трей
+        - Список пространств
+        - Создать колонку
+        - Поиск карточек
+        - Теги пространства
+        - Корзина пространства
+        - Обновить пространство
+        - "Доступ, устройства и конфликты"
+        - Настройки
+        - Импортировать архив пространства
+        - Экспортировать архив пространства
+        - "Пространство: Impact"
+        - Создать карточку в колонке «Входящие»
+        - Переместить колонку «Входящие»
+        - Переименовать колонку «Входящие»
+        - "В корзину: колонка «Входящие»"
+        - "Отметить выполненной: «Первая карточка»"
+        - Переместить «Первая карточка» вправо
+        - "В корзину: «Первая карточка»"
+        - Переместить «Первая карточка»
+        - Создать карточку в колонке «Готово»
+        - Переместить колонку «Готово»
+        - Переименовать колонку «Готово»
+        - "В корзину: колонка «Готово»"
+        - "Отметить выполненной: «Вторая карточка»"
+        - Переместить «Вторая карточка» влево
+        - "В корзину: «Вторая карточка»"
+        - Переместить «Вторая карточка»
+      cards:
+        - Первая карточка
+        - Вторая карточка
+      dialogs: []
+      draw_commands: 119
+      font_scale_pct: 100
+      headings:
+        - Impact (2)
+      inputs: []
+      offscreen_cards_skipped: 0
+      offscreen_columns_skipped: 0
+      semantic_nodes: 37
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 2
+      visible_columns: 2
+    touch:
+      buttons:
+        - "Масштаб шрифта: 100%"
+        - "Переключить тему: Тёмная"
+        - Список пространств
+        - Создать колонку
+        - Поиск карточек
+        - Теги пространства
+        - Корзина пространства
+        - Обновить пространство
+        - "Доступ, устройства и конфликты"
+        - Настройки
+        - Импортировать архив пространства
+        - Экспортировать архив пространства
+        - "Пространство: Impact"
+        - Создать карточку в колонке «Входящие»
+        - Переместить колонку «Входящие»
+        - Переименовать колонку «Входящие»
+        - "В корзину: колонка «Входящие»"
+        - "Отметить выполненной: «Первая карточка»"
+        - Переместить «Первая карточка» вправо
+        - "В корзину: «Первая карточка»"
+        - Переместить «Первая карточка»
+      cards:
+        - Первая карточка
+        - Вторая карточка
+      dialogs: []
+      draw_commands: 116
+      font_scale_pct: 100
+      headings:
+        - Impact (2)
+      inputs: []
+      offscreen_cards_skipped: 0
+      offscreen_columns_skipped: 0
+      semantic_nodes: 28
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 2
+      visible_columns: 2
+  board_scale_125:
+    desktop:
+      buttons:
+        - "Масштаб шрифта: 125%"
+        - "Переключить тему: Тёмная"
+        - Скрыть окно в трей
+        - Список пространств
+        - Создать колонку
+        - Поиск карточек
+        - Теги пространства
+        - Корзина пространства
+        - Обновить пространство
+        - "Доступ, устройства и конфликты"
+        - Настройки
+        - Импортировать архив пространства
+        - Экспортировать архив пространства
+        - "Пространство: Impact"
+        - Создать карточку в колонке «Входящие»
+        - Переместить колонку «Входящие»
+        - Переименовать колонку «Входящие»
+        - "В корзину: колонка «Входящие»"
+        - "Отметить выполненной: «Первая карточка»"
+        - Переместить «Первая карточка» вправо
+        - "В корзину: «Первая карточка»"
+        - Переместить «Первая карточка»
+        - Создать карточку в колонке «Готово»
+        - Переместить колонку «Готово»
+        - Переименовать колонку «Готово»
+        - "В корзину: колонка «Готово»"
+        - "Отметить выполненной: «Вторая карточка»"
+        - Переместить «Вторая карточка» влево
+        - "В корзину: «Вторая карточка»"
+        - Переместить «Вторая карточка»
+      cards:
+        - Первая карточка
+        - Вторая карточка
+      dialogs: []
+      draw_commands: 119
+      font_scale_pct: 125
+      headings:
+        - Impact (2)
+      inputs: []
+      offscreen_cards_skipped: 0
+      offscreen_columns_skipped: 0
+      semantic_nodes: 37
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 2
+      visible_columns: 2
+    touch:
+      buttons:
+        - "Масштаб шрифта: 125%"
+        - "Переключить тему: Тёмная"
+        - Список пространств
+        - Создать колонку
+        - Поиск карточек
+        - Теги пространства
+        - Корзина пространства
+        - Обновить пространство
+        - "Доступ, устройства и конфликты"
+        - Настройки
+        - Импортировать архив пространства
+        - Экспортировать архив пространства
+        - "Пространство: Impact"
+        - Создать карточку в колонке «Входящие»
+        - Переместить колонку «Входящие»
+        - Переименовать колонку «Входящие»
+        - "В корзину: колонка «Входящие»"
+        - "Отметить выполненной: «Первая карточка»"
+        - Переместить «Первая карточка» вправо
+        - "В корзину: «Первая карточка»"
+        - Переместить «Первая карточка»
+      cards:
+        - Первая карточка
+        - Вторая карточка
+      dialogs: []
+      draw_commands: 116
+      font_scale_pct: 125
+      headings:
+        - Impact (2)
+      inputs: []
+      offscreen_cards_skipped: 0
+      offscreen_columns_skipped: 0
+      semantic_nodes: 28
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 2
+      visible_columns: 2
+  card_editor:
+    desktop:
+      buttons:
+        - Просмотр Markdown
+        - Переключить выполнение карточки
+        - История карточки
+        - Копировать текст карточки
+        - Тег «Важное»
+        - Переместить карточку
+        - Отправить карточку в корзину
+        - Назад
+        - Повтор
+        - Отмена
+        - Сохранить
+      cards: []
+      dialogs:
+        - Редактор карточки
+      draw_commands: 162
+      font_scale_pct: 100
+      headings:
+        - Impact (2)
+      inputs:
+        - Заголовок карточки
+        - Описание карточки
+      offscreen_cards_skipped: 0
+      offscreen_columns_skipped: 0
+      semantic_nodes: 17
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 2
+      visible_columns: 2
+    touch:
+      buttons:
+        - Просмотр Markdown
+        - Переключить выполнение карточки
+        - История карточки
+        - Копировать текст карточки
+        - Тег «Важное»
+        - Переместить карточку
+        - Отправить карточку в корзину
+        - Назад
+        - Повтор
+        - Отмена
+        - Сохранить
+      cards: []
+      dialogs:
+        - Редактор карточки
+      draw_commands: 159
+      font_scale_pct: 100
+      headings:
+        - Impact (2)
+      inputs:
+        - Заголовок карточки
+        - Описание карточки
+      offscreen_cards_skipped: 0
+      offscreen_columns_skipped: 0
+      semantic_nodes: 17
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 2
+      visible_columns: 2
+  card_editor_preview:
+    desktop:
+      buttons:
+        - Вернуться к редактированию
+        - Переключить выполнение карточки
+        - История карточки
+        - Копировать текст карточки
+        - Тег «Важное»
+        - "Открыть ссылку: Документация"
+        - Переместить карточку
+        - Отправить карточку в корзину
+        - Назад
+        - Повтор
+        - Отмена
+        - Сохранить
+      cards: []
+      dialogs:
+        - Редактор карточки
+      draw_commands: 166
+      font_scale_pct: 100
+      headings:
+        - Impact (2)
+      inputs: []
+      offscreen_cards_skipped: 0
+      offscreen_columns_skipped: 0
+      semantic_nodes: 16
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 2
+      visible_columns: 2
+    touch:
+      buttons:
+        - Вернуться к редактированию
+        - Переключить выполнение карточки
+        - История карточки
+        - Копировать текст карточки
+        - Тег «Важное»
+        - "Открыть ссылку: Документация"
+        - Переместить карточку
+        - Отправить карточку в корзину
+        - Назад
+        - Повтор
+        - Отмена
+        - Сохранить
+      cards: []
+      dialogs:
+        - Редактор карточки
+      draw_commands: 163
+      font_scale_pct: 100
+      headings:
+        - Impact (2)
+      inputs: []
+      offscreen_cards_skipped: 0
+      offscreen_columns_skipped: 0
+      semantic_nodes: 16
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 2
+      visible_columns: 2
+  connections:
+    desktop:
+      buttons:
+        - "Масштаб шрифта: 100%"
+        - "Переключить тему: Тёмная"
+        - Скрыть окно в трей
+        - Назад
+        - "Доступ, устройства и конфликты"
+        - Вставить текст QR
+        - Устройства и сопряжение
+        - Синхронизация пространств
+        - Ключи доступа
+        - Конфликты
+      cards: []
+      dialogs: []
+      draw_commands: 33
+      font_scale_pct: 100
+      headings:
+        - Связь
+      inputs: []
+      offscreen_cards_skipped: 2
+      offscreen_columns_skipped: 2
+      semantic_nodes: 13
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 0
+      visible_columns: 0
+    touch:
+      buttons:
+        - "Масштаб шрифта: 100%"
+        - "Переключить тему: Тёмная"
+        - Назад
+        - "Доступ, устройства и конфликты"
+        - Вставить текст QR
+        - Устройства и сопряжение
+        - Синхронизация пространств
+        - Ключи доступа
+        - Конфликты
+      cards: []
+      dialogs: []
+      draw_commands: 30
+      font_scale_pct: 100
+      headings:
+        - Связь
+      inputs: []
+      offscreen_cards_skipped: 2
+      offscreen_columns_skipped: 2
+      semantic_nodes: 12
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 0
+      visible_columns: 0
+  search:
+    desktop:
+      buttons:
+        - "Масштаб шрифта: 100%"
+        - "Переключить тему: Тёмная"
+        - Скрыть окно в трей
+        - Список пространств
+        - Создать колонку
+        - Поиск карточек
+        - Теги пространства
+        - Корзина пространства
+        - Обновить пространство
+        - "Доступ, устройства и конфликты"
+        - Настройки
+        - Импортировать архив пространства
+        - Экспортировать архив пространства
+        - Закрыть поиск
+        - Искать в текущем пространстве
+        - Искать во всех пространствах
+        - Найти карточки
+        - Очистить запрос
+      cards:
+        - "Открыть из поиска: Первая карточка"
+      dialogs: []
+      draw_commands: 70
+      font_scale_pct: 100
+      headings:
+        - Impact (2)
+      inputs:
+        - Поисковый запрос
+      offscreen_cards_skipped: 2
+      offscreen_columns_skipped: 2
+      semantic_nodes: 23
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 0
+      visible_columns: 0
+    touch:
+      buttons:
+        - "Масштаб шрифта: 100%"
+        - "Переключить тему: Тёмная"
+        - Список пространств
+        - Создать колонку
+        - Поиск карточек
+        - Теги пространства
+        - Корзина пространства
+        - Обновить пространство
+        - "Доступ, устройства и конфликты"
+        - Настройки
+        - Импортировать архив пространства
+        - Экспортировать архив пространства
+        - Закрыть поиск
+        - Искать в текущем пространстве
+        - Искать во всех пространствах
+        - Найти карточки
+        - Очистить запрос
+      cards:
+        - "Открыть из поиска: Первая карточка"
+      dialogs: []
+      draw_commands: 67
+      font_scale_pct: 100
+      headings:
+        - Impact (2)
+      inputs:
+        - Поисковый запрос
+      offscreen_cards_skipped: 2
+      offscreen_columns_skipped: 2
+      semantic_nodes: 22
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 0
+      visible_columns: 0
+  settings:
+    desktop:
+      buttons:
+        - "Масштаб шрифта: 100%"
+        - "Переключить тему: Тёмная"
+        - Скрыть окно в трей
+        - Назад
+        - Настройки
+        - Резервные копии и восстановление
+        - Обновления
+        - Обслуживание базы
+        - Очистка установки
+        - Лицензии и авторство
+      cards: []
+      dialogs: []
+      draw_commands: 32
+      font_scale_pct: 100
+      headings:
+        - Настройки
+      inputs: []
+      offscreen_cards_skipped: 2
+      offscreen_columns_skipped: 2
+      semantic_nodes: 13
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 0
+      visible_columns: 0
+    touch:
+      buttons:
+        - "Масштаб шрифта: 100%"
+        - "Переключить тему: Тёмная"
+        - Назад
+        - Настройки
+        - Резервные копии и восстановление
+        - Обновления
+        - Обслуживание базы
+        - Очистка установки
+        - Лицензии и авторство
+      cards: []
+      dialogs: []
+      draw_commands: 29
+      font_scale_pct: 100
+      headings:
+        - Настройки
+      inputs: []
+      offscreen_cards_skipped: 2
+      offscreen_columns_skipped: 2
+      semantic_nodes: 12
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 0
+      visible_columns: 0
+  spaces_list:
+    desktop:
+      buttons:
+        - "Масштаб шрифта: 100%"
+        - "Переключить тему: Тёмная"
+        - Скрыть окно в трей
+        - Список пространств
+        - Создать колонку
+        - Поиск карточек
+        - Теги пространства
+        - Корзина пространства
+        - Обновить пространство
+        - "Доступ, устройства и конфликты"
+        - Настройки
+        - Импортировать архив пространства
+        - Экспортировать архив пространства
+        - Создать пространство
+        - Поиск карточек
+        - Корзина пространств
+        - Открыть пространство «Impact»
+        - Переименовать пространство «Impact»
+        - "В корзину: пространство «Impact»"
+      cards: []
+      dialogs: []
+      draw_commands: 68
+      font_scale_pct: 100
+      headings:
+        - ZeDone · Пространства
+      inputs: []
+      offscreen_cards_skipped: 2
+      offscreen_columns_skipped: 2
+      semantic_nodes: 22
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 0
+      visible_columns: 0
+    touch:
+      buttons:
+        - "Масштаб шрифта: 100%"
+        - "Переключить тему: Тёмная"
+        - Список пространств
+        - Создать колонку
+        - Поиск карточек
+        - Теги пространства
+        - Корзина пространства
+        - Обновить пространство
+        - "Доступ, устройства и конфликты"
+        - Настройки
+        - Импортировать архив пространства
+        - Экспортировать архив пространства
+        - Создать пространство
+        - Поиск карточек
+        - Корзина пространств
+        - Открыть пространство «Impact»
+        - Переименовать пространство «Impact»
+        - "В корзину: пространство «Impact»"
+      cards: []
+      dialogs: []
+      draw_commands: 65
+      font_scale_pct: 100
+      headings:
+        - ZeDone · Пространства
+      inputs: []
+      offscreen_cards_skipped: 2
+      offscreen_columns_skipped: 2
+      semantic_nodes: 21
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 0
+      visible_columns: 0
+  tags:
+    desktop:
+      buttons:
+        - "Масштаб шрифта: 100%"
+        - "Переключить тему: Тёмная"
+        - Скрыть окно в трей
+        - Список пространств
+        - Создать колонку
+        - Поиск карточек
+        - Теги пространства
+        - Корзина пространства
+        - Обновить пространство
+        - "Доступ, устройства и конфликты"
+        - Настройки
+        - Импортировать архив пространства
+        - Экспортировать архив пространства
+        - Закрыть теги
+        - Создать тег
+        - Переименовать тег «Важное»
+        - Удалить тег «Важное»
+      cards: []
+      dialogs: []
+      draw_commands: 62
+      font_scale_pct: 100
+      headings:
+        - Impact (2)
+      inputs: []
+      offscreen_cards_skipped: 2
+      offscreen_columns_skipped: 2
+      semantic_nodes: 20
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 0
+      visible_columns: 0
+    touch:
+      buttons:
+        - "Масштаб шрифта: 100%"
+        - "Переключить тему: Тёмная"
+        - Список пространств
+        - Создать колонку
+        - Поиск карточек
+        - Теги пространства
+        - Корзина пространства
+        - Обновить пространство
+        - "Доступ, устройства и конфликты"
+        - Настройки
+        - Импортировать архив пространства
+        - Экспортировать архив пространства
+        - Закрыть теги
+        - Создать тег
+        - Переименовать тег «Важное»
+        - Удалить тег «Важное»
+      cards: []
+      dialogs: []
+      draw_commands: 59
+      font_scale_pct: 100
+      headings:
+        - Impact (2)
+      inputs: []
+      offscreen_cards_skipped: 2
+      offscreen_columns_skipped: 2
+      semantic_nodes: 19
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 0
+      visible_columns: 0
+  trash:
+    desktop:
+      buttons:
+        - "Масштаб шрифта: 100%"
+        - "Переключить тему: Тёмная"
+        - Скрыть окно в трей
+        - Список пространств
+        - Создать колонку
+        - Поиск карточек
+        - Теги пространства
+        - Корзина пространства
+        - Обновить пространство
+        - "Доступ, устройства и конфликты"
+        - Настройки
+        - Импортировать архив пространства
+        - Экспортировать архив пространства
+        - Закрыть корзину
+        - Очистить всю корзину
+        - Выбрать карточку «Удалённая карточка»
+        - Восстановить карточку «Удалённая карточка»
+      cards: []
+      dialogs: []
+      draw_commands: 64
+      font_scale_pct: 100
+      headings:
+        - Impact (2)
+      inputs: []
+      offscreen_cards_skipped: 2
+      offscreen_columns_skipped: 2
+      semantic_nodes: 20
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 0
+      visible_columns: 0
+    touch:
+      buttons:
+        - "Масштаб шрифта: 100%"
+        - "Переключить тему: Тёмная"
+        - Список пространств
+        - Создать колонку
+        - Поиск карточек
+        - Теги пространства
+        - Корзина пространства
+        - Обновить пространство
+        - "Доступ, устройства и конфликты"
+        - Настройки
+        - Импортировать архив пространства
+        - Экспортировать архив пространства
+        - Закрыть корзину
+        - Очистить всю корзину
+        - Выбрать карточку «Удалённая карточка»
+        - Восстановить карточку «Удалённая карточка»
+      cards: []
+      dialogs: []
+      draw_commands: 61
+      font_scale_pct: 100
+      headings:
+        - Impact (2)
+      inputs: []
+      offscreen_cards_skipped: 2
+      offscreen_columns_skipped: 2
+      semantic_nodes: 19
+      total_cards: 2
+      total_columns: 2
+      visible_cards: 0
+      visible_columns: 0

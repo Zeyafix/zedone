@@ -12,6 +12,15 @@
 /ui/src-tauri/gen/android/app/src/main/jniLibs/
 /ui/src-tauri/gen/android/tauri.settings.gradle
 /ui/src-tauri/gen/android/app/tauri.build.gradle.kts
+/android/.gradle/
+/android/.kotlin/
+/android/**/build/
+/android/app/src/main/jniLibs/
+/prototype/native-ui/target/
+/prototype/native-ui/android/.gradle/
+/prototype/native-ui/android/.kotlin/
+/prototype/native-ui/android/**/build/
+/prototype/native-ui/android/app/src/main/jniLibs/
 
 # Local environment and credentials; examples must contain synthetic values.
 .env

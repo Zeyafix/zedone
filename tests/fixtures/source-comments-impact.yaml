@@ -9,14 +9,12 @@ policy:
   rationale_location: architecture, tests, and GitHub Issues/PRs
   build_entry_points:
     - product Cargo builds
-    - product Vite config
-    - product Android Gradle settings
+    - native Android Gradle settings
   exclusions:
     - Markdown files outside compiled sources
     - JSON YAML TOML and properties configuration
     - dependency lockfiles
     - dependencies and build outputs
-    - explicitly identified third-party sources
 
 cases:
   - id: comment-free-source
@@ -45,30 +43,24 @@ cases:
     recovery_source: |
       pub struct Impact;
 
-  - id: vue-template-comment
-    file: ui/src/Impact.vue
+  - id: android-manifest-comment
+    file: android/app/src/main/AndroidManifest.xml
     source: |
-      <template><!-- source comment --><p>ZeDone</p></template>
+      <manifest><!-- source comment --></manifest>
     expected: rejected
-    diagnostic: "ui/src/Impact.vue:1: comments are forbidden"
+    diagnostic: "android/app/src/main/AndroidManifest.xml:1: comments are forbidden"
     recovery_source: |
-      <template><p>ZeDone</p></template>
+      <manifest></manifest>
 
   - id: android-kotlin-comment
-    file: ui/src-tauri/gen/android/app/src/main/java/app/zedone/local/Impact.kt
+    file: android/app/src/main/java/app/zedone/local/Impact.kt
     source: |
       /* Project source comment. */
       package app.zedone.local
     expected: rejected
-    diagnostic: "ui/src-tauri/gen/android/app/src/main/java/app/zedone/local/Impact.kt:1: comments are forbidden"
+    diagnostic: "android/app/src/main/java/app/zedone/local/Impact.kt:1: comments are forbidden"
     recovery_source: |
       package app.zedone.local
-
-  - id: third-party-license
-    file: ui/src-tauri/gen/android/app/src/main/java/app/zedone/local/generated/Impact.kt
-    source: |
-      // Upstream copyright and license notice.
-    expected: accepted
 
   - id: non-policy-path
     file: .reports/impact.ts

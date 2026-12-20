@@ -3,10 +3,7 @@ import { tmpdir } from "node:os";
 import { resolve, relative, extname, basename } from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { parse as parseJavaScript, parseExpression } from "@babel/parser";
-import { parse as parseVue } from "@vue/compiler-sfc";
-import { parse as parseHtml } from "@vue/compiler-dom";
-import postcss from "postcss";
+import { parse as parseJavaScript } from "@babel/parser";
 
 export const repository = resolve(import.meta.dirname, "..");
 export const policy = JSON.parse(readFileSync(resolve(import.meta.dirname, "comment-policy.json"), "utf8"));
@@ -92,68 +89,6 @@ function jsComments(text, file) {
   if (/\.(?:ts|tsx)$/.test(file)) plugins.push(["typescript", { dts: file.endsWith(".d.ts") }]);
   if (/\.[jt]sx$/.test(file)) plugins.push("jsx");
   return parseJavaScript(text, { sourceType: "unambiguous", plugins }).comments.map(c => [c.start, c.end]);
-}
-
-function cssComments(text) {
-  const spans = [];
-  postcss.parse(text).walkComments(node => spans.push([node.source.start.offset, node.source.end.offset]));
-  return spans;
-}
-
-function htmlComments(text, embedded = true) {
-  const spans = [];
-  function expression(node, statement = false) {
-    if (!node || !/[\/]\*|\/\//.test(node.content)) return;
-    const parsed = statement ? parseJavaScript(node.content, { plugins: ["typescript"] }) : parseExpression(node.content, { plugins: ["typescript"] });
-    const offset = node.loc.start.offset;
-    spans.push(...(parsed.comments ?? []).map(comment => [offset + comment.start, offset + comment.end]));
-  }
-  function visit(node) {
-    if (node.type === 3) spans.push([node.loc.start.offset, node.loc.end.offset]);
-    if (node.type === 5) expression(node.content);
-    for (const prop of node.props ?? []) if (prop.type === 7) {
-      if (prop.arg && !prop.arg.isStatic) expression(prop.arg);
-      if (!prop.exp) continue;
-      if (prop.name === "for") {
-        const match = prop.exp.content.match(/^(.*?)\s+(?:in|of)\s+([\s\S]+)$/);
-        if (match) {
-          const rhs = prop.exp.content.lastIndexOf(match[2]);
-          expression({ content: match[2], loc: { start: { offset: prop.exp.loc.start.offset + rhs } } });
-          const alias = match[1].replace(/^\s*\(/, "").replace(/\)\s*$/, "");
-          const aliasOffset = prop.exp.content.indexOf(alias);
-          const parsed = parseExpression(`(${alias}) => {}`, { plugins: ["typescript"] });
-          spans.push(...(parsed.comments ?? []).map(c => [prop.exp.loc.start.offset + aliasOffset + c.start - 1, prop.exp.loc.start.offset + aliasOffset + c.end - 1]));
-        }
-      } else if (prop.name === "slot") {
-        const parsed = parseExpression(`(${prop.exp.content}) => {}`, { plugins: ["typescript"] });
-        spans.push(...(parsed.comments ?? []).map(c => [prop.exp.loc.start.offset + c.start - 1, prop.exp.loc.start.offset + c.end - 1]));
-      } else expression(prop.exp, prop.name === "on");
-    }
-    if (embedded && node.type === 1 && ["script", "style"].includes(node.tag)) {
-      const raw = node.children.map(child => child.content ?? "").join("");
-      const offset = node.loc.start.offset + text.slice(node.loc.start.offset, node.loc.end.offset).indexOf(">") + 1;
-      spans.push(...(node.tag === "script" ? jsComments(raw, ".js") : cssComments(raw)).map(([a, b]) => [a + offset, b + offset]));
-    } else for (const child of node.children ?? []) visit(child);
-  }
-  visit(parseHtml(text, { comments: true, onError: error => { throw error; } }));
-  return spans;
-}
-
-function vueComments(text, file) {
-  const { descriptor, errors } = parseVue(text, { filename: file });
-  if (errors.length) throw new Error(errors.join("; "));
-  const spans = [];
-  for (const block of [descriptor.script, descriptor.scriptSetup]) if (block) {
-    spans.push(...jsComments(block.content, `script.${block.lang || "js"}`).map(([a, b]) => [a + block.loc.start.offset, b + block.loc.start.offset]));
-  }
-  if (descriptor.template) {
-    const block = descriptor.template;
-    spans.push(...htmlComments(block.content, false).map(([a, b]) => [a + block.loc.start.offset, b + block.loc.start.offset]));
-  }
-  for (const block of descriptor.styles) spans.push(...cssComments(block.content).map(([a, b]) => [a + block.loc.start.offset, b + block.loc.start.offset]));
-  const ast = parseHtml(text, { comments: true, onError: () => {} });
-  for (const child of ast.children) if (child.type === 3) spans.push([child.loc.start.offset, child.loc.end.offset]);
-  return spans;
 }
 
 function shellComments(text) {
@@ -288,9 +223,6 @@ export function comments(text, file) {
     case ".kt": case ".kts": return cComments(text, false, true);
     case ".java": case ".gradle": return cComments(text, false);
     case ".ts": case ".tsx": case ".js": case ".jsx": case ".mjs": return jsComments(text, file);
-    case ".vue": return vueComments(text, file);
-    case ".css": return cssComments(text);
-    case ".html": return htmlComments(text);
     case ".xml": return [...text.matchAll(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g)].filter(m => m[0].startsWith("<!--")).map(m => [m.index, m.index + m[0].length]);
     case ".sql": return sqlComments(text);
     case ".sh": return shellComments(text);

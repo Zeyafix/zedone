@@ -281,3 +281,200 @@ async fn occupied_or_invalid_saved_interface_address_refuses_before_opening_data
         assert!(!directory.path().join("zedone.instance.json").exists());
     }
 }
+
+fn post_http(address: std::net::SocketAddr, operation: &str, key: &str, body: &str) -> Value {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(address).unwrap();
+    let frame = format!(
+        "POST /v1/commands/{operation} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(frame.as_bytes()).unwrap();
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).unwrap();
+    let text = String::from_utf8(raw).unwrap();
+    let (head, payload) = text.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
+    serde_json::from_str(payload).unwrap()
+}
+
+#[tokio::test]
+async fn agent_http_and_local_command_client_share_state_with_ui_closed() {
+    use zedone_core::{
+        cards::{CreateCard, EditCard, RestoreCard},
+        error::ErrorCode,
+        installation_setup::SetupCommand,
+        maintenance::MaintenanceCommand,
+        wire::CommandResponse,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let db = zedone_storage::Storage::open(directory.path().join("zedone.sqlite"))
+        .await
+        .unwrap();
+    let access = zedone_storage::access::PendingAccess::generate().unwrap();
+    let admin_key: String = access
+        .credential()
+        .0
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    db.transact(move |ctx| ctx.bootstrap_access(&access))
+        .await
+        .unwrap();
+    db.shutdown().await.unwrap();
+
+    let browser = Arc::new(BrowserProbe::default());
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let path = directory.path().to_owned();
+    let probe = browser.clone();
+    let host = tokio::spawn(async move {
+        desktop::launch_with_browser(&path, probe, false, |app| {
+            let _ = send.send(app);
+        })
+        .await
+    });
+    let app = receive.await.unwrap();
+    let status = desktop::control(directory.path(), Action::Status, None)
+        .await
+        .unwrap();
+    let address: std::net::SocketAddr = status["url"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("http://")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(browser.opened.load(Ordering::SeqCst), 0);
+
+    let space = "1".repeat(32);
+    let column = "2".repeat(32);
+    let card = "3".repeat(32);
+    let create_space = json!({"id":vec![1;16],"operation":"space.create","parameters":{"space":space,"name":"Agent Space"}}).to_string();
+    let create_column = json!({"id":vec![2;16],"operation":"column.create","parameters":{"space":space,"column":column,"name":"Inbox"}}).to_string();
+    let create_card = json!({"id":vec![3;16],"operation":"card.create","parameters":{"space":space,"column":column,"card":card,"title":"From Agent","description":"Closed UI"}}).to_string();
+    let key_clone = admin_key.clone();
+    let http_card = tokio::task::spawn_blocking(move || {
+        assert_eq!(
+            post_http(address, "space.create", &key_clone, &create_space)["status"],
+            "ok"
+        );
+        assert_eq!(
+            post_http(address, "column.create", &key_clone, &create_column)["status"],
+            "ok"
+        );
+        post_http(address, "card.create", &key_clone, &create_card)
+    })
+    .await
+    .unwrap();
+    assert_eq!(http_card["status"], "ok");
+    assert_eq!(http_card["replayed"], false);
+
+    let client = app.shell.command_client();
+    let replayed = client
+        .execute(
+            [3; 16],
+            CreateCard {
+                space: space.clone(),
+                column: column.clone(),
+                card: card.clone(),
+                title: "From Agent".into(),
+                description: "Closed UI".into(),
+            },
+            &admin_key,
+        )
+        .await;
+    let CommandResponse::Ok(replayed) = replayed else {
+        panic!("expected replayed card creation");
+    };
+    assert!(replayed.replayed);
+    assert_eq!(
+        serde_json::to_value(&replayed.result).unwrap(),
+        http_card["result"]
+    );
+
+    let edited = client
+        .execute(
+            [4; 16],
+            EditCard {
+                space: space.clone(),
+                card: card.clone(),
+                title: "Edited Locally".into(),
+                description: "Typed dispatch".into(),
+                expected: replayed.result.version,
+            },
+            &admin_key,
+        )
+        .await;
+    let CommandResponse::Ok(edited) = edited else {
+        panic!("expected local edit");
+    };
+    assert!(!edited.replayed);
+
+    let trash_body = json!({"id":vec![5;16],"operation":"card.trash","parameters":{"space":space,"card":card,"expected":edited.result.version}}).to_string();
+    let read_body =
+        json!({"id":vec![6;16],"operation":"card.read","parameters":{"space":space,"card":card}})
+            .to_string();
+    let key_clone = admin_key.clone();
+    let (read_after_edit, trashed) = tokio::task::spawn_blocking(move || {
+        let read = post_http(address, "card.read", &key_clone, &read_body);
+        let trashed = post_http(address, "card.trash", &key_clone, &trash_body);
+        (read, trashed)
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        read_after_edit["result"],
+        serde_json::to_value(&edited.result).unwrap()
+    );
+    assert_eq!(trashed["status"], "ok");
+    assert_eq!(trashed["result"]["state"], "trashed");
+
+    let trashed_version: zedone_core::replay::StateVersion =
+        serde_json::from_value(trashed["result"]["version"].clone()).unwrap();
+    let restored = client
+        .execute(
+            [7; 16],
+            RestoreCard {
+                space: space.clone(),
+                card: card.clone(),
+                expected: trashed_version,
+                column: None,
+                expected_column: None,
+            },
+            &admin_key,
+        )
+        .await;
+    let CommandResponse::Ok(restored) = restored else {
+        panic!("expected restore");
+    };
+    assert_eq!(
+        restored.result.state,
+        zedone_core::spaces::SpaceState::Active
+    );
+
+    let owner = desktop::owner_key(directory.path()).unwrap();
+    assert!(matches!(
+        client
+            .execute([8; 16], SetupCommand::Inspect {}, &owner)
+            .await,
+        CommandResponse::Ok(_)
+    ));
+    assert!(matches!(
+        client
+            .execute([9; 16], MaintenanceCommand::Inspect {}, &owner)
+            .await,
+        CommandResponse::Ok(_)
+    ));
+    assert!(matches!(
+        client
+            .execute([10; 16], MaintenanceCommand::Inspect {}, &admin_key)
+            .await,
+        CommandResponse::Error(err) if err.error.code == ErrorCode::AccessDenied
+    ));
+
+    assert_eq!(browser.opened.load(Ordering::SeqCst), 0);
+    desktop::control(directory.path(), Action::Stop, None)
+        .await
+        .unwrap();
+    host.await.unwrap().unwrap();
+}

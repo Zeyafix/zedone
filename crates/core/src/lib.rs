@@ -73,6 +73,10 @@ use utoipa::OpenApi;
 )]
 pub struct ApiDoc;
 
+pub fn openapi_document() -> serde_json::Value {
+    serde_json::to_value(ApiDoc::openapi()).expect("serializable OpenAPI document")
+}
+
 struct DeliveryPolicy;
 impl utoipa::Modify for DeliveryPolicy {
     fn modify(&self, document: &mut utoipa::openapi::OpenApi) {

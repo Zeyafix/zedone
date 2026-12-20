@@ -55,22 +55,22 @@ fn run() -> zedone_shell::desktop::Result<()> {
             .block_on(zedone_shell::desktop::try_control_arguments(&args))
             .map(|_| ());
     }
-    let open_browser = args.len() == 2;
-    if !(open_browser || args.len() == 3 && args[2] == "--no-browser")
+    let open_window = args.len() == 2;
+    if !(open_window || args.len() == 3 && args[2] == "--no-browser")
         || args[0] != "--data-directory"
     {
         return Err("expected --data-directory PATH".into());
     }
     let directory = std::path::PathBuf::from(&args[1]);
     #[cfg(windows)]
-    return zedone_shell::tray::run(directory, open_browser);
+    return zedone_shell::tray::run(directory, open_window);
     #[cfg(not(windows))]
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
         .block_on(zedone_shell::desktop::launch(
             &directory,
-            open_browser,
+            open_window,
             |_| {},
         ))
 }

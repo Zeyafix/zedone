@@ -46,39 +46,18 @@ impl Maintenance {
             *value = Some(cleaner);
         }
     }
-    pub(super) async fn dispatch_cleanup(
+    pub(crate) async fn execute_cleanup(
         self: &Arc<Self>,
-        body: &[u8],
+        request: CommandRequest<CleanupCommand>,
         key: &str,
-    ) -> CommandResponse<serde_json::Value> {
-        if body.len() > crate::MAX_REQUEST_BYTES {
-            return Err(CommandError {
-                code: ErrorCode::InvalidRequest,
-            })
-            .into();
-        }
-        let request = match decode_request::<CleanupCommand>(body) {
-            Ok(r) => r,
-            Err(e) => return Err(e).into(),
-        };
+    ) -> Result<Execution<CleanupView>, CommandError> {
         let value = self.clone();
         let key = key.to_owned();
-        let result =
-            tokio::spawn(
-                async move { value.run_cleanup(key, request.id, request.parameters).await },
-            )
+        tokio::spawn(async move { value.run_cleanup(key, request.id, request.parameters).await })
             .await
             .unwrap_or(Err(CommandError {
                 code: ErrorCode::OutcomeUnknown,
-            }));
-        result
-            .and_then(|e| {
-                Ok(Execution {
-                    result: serde_json::to_value(e.result).map_err(|_| unavailable())?,
-                    replayed: e.replayed,
-                })
-            })
-            .into()
+            }))
     }
     async fn quiesce_cleanup(&self) -> Result<(), CommandError> {
         self.cleanup_gate.store(true, Ordering::Release);

@@ -10,8 +10,4 @@ fn main() {
             std::env::var(name).unwrap_or_default()
         );
     }
-    #[cfg(feature = "android-shell")]
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
-        tauri_build::build();
-    }
 }

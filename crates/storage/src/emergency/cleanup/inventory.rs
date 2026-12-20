@@ -156,7 +156,12 @@ pub(super) fn prepare(e: &Emergency, state: &State, work: &mut Work) -> StorageR
             .ok_or(StorageError::InvalidDatabase)?;
         let mut files = ["", "-wal", "-shm", "-journal"]
             .into_iter()
-            .map(|s| format!("{basename}{s}"))
+            .flat_map(|s| {
+                [
+                    format!("{basename}{s}"),
+                    format!("{basename}.client-state{s}"),
+                ]
+            })
             .collect::<Vec<_>>();
         files.extend(["local-session.json".into(), "host-namespace-v1".into()]);
         add_files(work, root, files, "working_data", false)?;

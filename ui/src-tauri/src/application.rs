@@ -33,8 +33,17 @@ pub trait Browser: Send + Sync {
 }
 pub struct SystemBrowser;
 impl Browser for SystemBrowser {
+    #[cfg(not(windows))]
     fn open(&self, url: &str) -> std::io::Result<()> {
         open::that(url)
+    }
+
+    #[cfg(windows)]
+    fn open(&self, _url: &str) -> std::io::Result<()> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "implicit browser launch is disabled on Windows; use the native window host",
+        ))
     }
 }
 

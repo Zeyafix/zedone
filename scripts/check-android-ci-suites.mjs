@@ -68,7 +68,7 @@ const environment = jobs.steps.find(step => step.name === "Check Android environ
 assert.deepEqual(suites.filter(suite => enabled(environment, suite)), runtimeSuites);
 assert.equal(environment.env.SUITE, "${{ matrix.suite }}");
 assert.ok(environment.run.includes('bash scripts/check-android-environment.sh --prepare bun scripts/check-product.mjs --android-prepare -- bun scripts/check-android-ci.mjs "$SUITE"'));
-assert.ok(environment.run.includes('bash scripts/check-android-environment.sh --prepare bun scripts/build-android-native.mjs --target x86_64 -- bun scripts/check-android-ci.mjs "$SUITE"'));
+assert.ok(environment.run.includes('ZEDONE_ANDROID_PROBE_TARGETS=x86_64-linux-android bash scripts/check-android-environment.sh --prepare bun scripts/build-android-native.mjs --target x86_64 -- bun scripts/check-android-ci.mjs "$SUITE"'));
 
 const arm64Product = jobs.steps.find(step => step.name === "Check product ABI build without emulator");
 assert.deepEqual(suites.filter(suite => enabled(arm64Product, suite)), ["product-arm64"]);

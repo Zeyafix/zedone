@@ -871,3 +871,213 @@ fn scan_stream_verifies_records_order_limits_and_trailing_bytes() {
         SnapshotError::Invalid
     );
 }
+
+#[tokio::test]
+async fn released_v0_1_0_zedspace_fixture_is_immutable_imports_cleanly_and_rejects_tampering() {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use zedone_core::{
+        access::Clock,
+        card_history::{self, ReadCardHistory},
+        cards::{self, ListCards},
+        columns::{self, ListColumns},
+        command::{Command, CommandResult},
+        snapshots::{self, ImportSpace},
+        spaces::{self, ListSpaces},
+        tags::{self, ListTags},
+        wire::CommandRequest,
+    };
+
+    const V010_SPACE: &[u8] = include_bytes!("../../tests/fixtures/v0.1.0-space-v1.zedspace");
+    const V010_SPACE_SHA256: &str =
+        "924938ae060cc922494be41dc682ffee45445decb7cb5bb2f168f675333ba11a";
+
+    struct FixedClock(u64);
+    impl Clock for FixedClock {
+        fn now(&self) -> CommandResult<SystemTime> {
+            Ok(UNIX_EPOCH + Duration::from_millis(self.0))
+        }
+    }
+
+    let actual_sha: String = Sha256::digest(V010_SPACE)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(actual_sha, V010_SPACE_SHA256);
+
+    let limits = SnapshotLimits {
+        max_bytes: zedone_core::snapshots::MAX_ARCHIVE_BYTES,
+        max_changes: zedone_core::snapshots::MAX_ARCHIVE_CHANGES,
+    };
+    let decoded = SpaceSnapshot::decode(V010_SPACE, limits).unwrap();
+    let original_space = format!("{:032x}", 0x10u8);
+    assert_eq!(decoded.metadata().space, original_space);
+    assert_eq!(decoded.metadata().created_at_unix_ms, 1_766_060_005_000);
+    assert_eq!(decoded.encode(limits).unwrap(), V010_SPACE);
+
+    let mut future_version = V010_SPACE.to_vec();
+    future_version[8] ^= 0xff;
+    assert_eq!(
+        SpaceSnapshot::decode(&future_version, limits).unwrap_err(),
+        SnapshotError::UnsupportedVersion
+    );
+
+    for offset in [0, V010_SPACE.len() / 2, V010_SPACE.len() - 1] {
+        let mut tampered = V010_SPACE.to_vec();
+        tampered[offset] ^= 0xff;
+        assert_eq!(
+            SpaceSnapshot::decode(&tampered, limits).unwrap_err(),
+            SnapshotError::Invalid
+        );
+    }
+
+    let archive_hex: String = V010_SPACE.iter().map(|b| format!("{b:02x}")).collect();
+    let dir = TempDir::new().unwrap();
+    let db = Storage::open(dir.path().join("import-v0.1.0.sqlite"))
+        .await
+        .unwrap();
+    let admin = std::sync::Arc::new(crate::access::PendingAccess::generate().unwrap());
+    let owner = admin.clone();
+    db.transact(move |ctx| {
+        ctx.bootstrap_access(&owner)?;
+        let cred = owner.credential();
+        let clock = FixedClock(1_766_060_020_000);
+        let imported = snapshots::import(
+            ctx,
+            &cred,
+            &clock,
+            &CommandRequest {
+                id: [0x31; 16],
+                operation: ImportSpace::NAME.into(),
+                parameters: ImportSpace {
+                    archive: Some(archive_hex),
+                    upload: None,
+                },
+            },
+        )?
+        .result;
+        assert_ne!(imported.space, original_space);
+
+        let listed_spaces = spaces::list(
+            ctx,
+            &cred,
+            &clock,
+            &CommandRequest {
+                id: [0x32; 16],
+                operation: ListSpaces::NAME.into(),
+                parameters: ListSpaces {
+                    include_trashed: false,
+                    include_contents: Some(true),
+                },
+            },
+        )?
+        .result;
+        assert_eq!(listed_spaces.spaces.len(), 1);
+        assert_eq!(listed_spaces.spaces[0].space, imported.space);
+        assert_eq!(
+            listed_spaces.spaces[0].names,
+            vec!["ZeDone v0.1.0 Эталон 空間"]
+        );
+
+        let listed_cols = columns::list(
+            ctx,
+            &cred,
+            &clock,
+            &CommandRequest {
+                id: [0x33; 16],
+                operation: ListColumns::NAME.into(),
+                parameters: ListColumns {
+                    space: imported.space.clone(),
+                    include_trashed: false,
+                },
+            },
+        )?
+        .result;
+        assert_eq!(listed_cols.columns.len(), 2);
+        assert_eq!(listed_cols.columns[0].names, vec!["To Do — Дела"]);
+        assert_eq!(listed_cols.columns[1].names, vec!["Done"]);
+
+        let listed_tags = tags::list(
+            ctx,
+            &cred,
+            &clock,
+            &CommandRequest {
+                id: [0x34; 16],
+                operation: ListTags::NAME.into(),
+                parameters: ListTags {
+                    space: imported.space.clone(),
+                    include_deleted: false,
+                },
+            },
+        )?
+        .result;
+        assert_eq!(listed_tags.tags.len(), 1);
+        assert_eq!(listed_tags.tags[0].names, vec!["release-v0.1.0"]);
+        let imported_tag_id = listed_tags.tags[0].tag.clone();
+
+        let listed_cards = cards::list(
+            ctx,
+            &cred,
+            &clock,
+            &CommandRequest {
+                id: [0x35; 16],
+                operation: ListCards::NAME.into(),
+                parameters: ListCards {
+                    space: imported.space.clone(),
+                    include_trashed: false,
+                },
+            },
+        )?
+        .result;
+        assert_eq!(listed_cards.cards.len(), 2);
+        let main_card = listed_cards
+            .cards
+            .iter()
+            .find(|c| {
+                c.titles
+                    .iter()
+                    .any(|t| t == "Карточка v0.1.0 после правки 😀")
+            })
+            .unwrap();
+        assert_eq!(main_card.tags, vec![imported_tag_id]);
+        assert!(
+            main_card
+                .descriptions
+                .iter()
+                .any(|d| d.contains("[ZeDone](https://example.invalid/zedone)"))
+        );
+        let done_card = listed_cards
+            .cards
+            .iter()
+            .find(|c| c.titles.iter().any(|t| t == "Готовая задача"))
+            .unwrap();
+        assert_eq!(done_card.completed, vec![true]);
+
+        let card_hist = card_history::history(
+            ctx,
+            &cred,
+            &clock,
+            &CommandRequest {
+                id: [0x36; 16],
+                operation: ReadCardHistory::NAME.into(),
+                parameters: ReadCardHistory {
+                    space: imported.space,
+                    card: main_card.card.clone(),
+                    after: None,
+                    limit: 10,
+                    expected: None,
+                },
+            },
+        )?
+        .result;
+        assert_eq!(card_hist.versions.len(), 2);
+        assert_eq!(card_hist.versions[0].title, "Первая карточка v0.1.0");
+        assert_eq!(
+            card_hist.versions[1].title,
+            "Карточка v0.1.0 после правки 😀"
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+    db.shutdown().await.unwrap();
+}

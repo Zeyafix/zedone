@@ -8,6 +8,7 @@
     "impact:check": "bun scripts/impact.mjs --check",
     "impact:update": "bun scripts/impact.mjs --update",
     "impact:bench": "bun scripts/impact.mjs --bench",
+    "impact:report": "bun scripts/pr-impact.mjs",
     "native:check": "bun scripts/check-native-ui.mjs",
     "native:build:windows": "bun scripts/build-windows-native.mjs",
     "native:build:android": "bun scripts/build-android-native.mjs",

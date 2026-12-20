@@ -729,7 +729,7 @@ ui:
   client_modules:
     - commands.ts
 policies:
-  comment_policy_files: 356
+  comment_policy_files: 358
   comment_violations: 0
   third_party_components:
     total: 194
@@ -746,6 +746,7 @@ test_suites:
     - native-automation.test.mjs
     - native-ui-runner.test.mjs
     - package-notices.test.mjs
+    - pr-impact.test.mjs
     - release-source.test.mjs
     - source-comments.test.mjs
   behavioral_yaml_fixtures:

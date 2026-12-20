@@ -24,6 +24,7 @@ fun releaseBackupFolderPermission(instrumentation: Instrumentation, tree: String
         instrumentation.finish(Activity.RESULT_OK, result)
     } catch (error: Throwable) {
         result.putString("failure_type", error.javaClass.simpleName)
+        result.putString("failure_message", error.message ?: "")
         instrumentation.finish(Activity.RESULT_CANCELED, result)
     }
 }
@@ -46,6 +47,9 @@ fun verifySelectedBackupFolder(instrumentation: Instrumentation) {
             limit: Int = 0,
             data: String? = null,
             stream: String? = null,
+            writeMode: String? = null,
+            sync: Boolean? = null,
+            maxBytes: Long? = null,
         ) = BackupTrees.execute(
             resolver,
             BackupTreeArgs().apply {
@@ -57,6 +61,9 @@ fun verifySelectedBackupFolder(instrumentation: Instrumentation) {
                 this.limit = limit
                 this.data = data
                 this.stream = stream
+                this.writeMode = writeMode
+                this.sync = sync
+                this.maxBytes = maxBytes
             },
         )
         fun denied(work: () -> Unit) {
@@ -79,12 +86,12 @@ fun verifySelectedBackupFolder(instrumentation: Instrumentation) {
             denied { execute("read", listOf(directory, "nested", "probe.bin"), limit = 3) }
             execute("cleanup_capable", listOf(directory, "probe.bin"))
             execute("rename_file", listOf(directory, "probe.bin"), "staged.bin".toByteArray().map { it.toInt() and 255 })
-            denied { execute("remove_checked", listOf(directory, "staged.bin"), List(32) { 0 }, offset = 3) }
+            denied { execute("remove_checked", listOf(directory, "staged.bin"), List(32) { 0 }, maxBytes = 3) }
             check(execute("read", listOf(directory, "staged.bin"), limit = 3).getJSONArray("bytes").toString() == "[0,1,2]")
             execute("create", listOf(directory, "probe.bin"), listOf(9))
             denied { execute("rename_file", listOf(directory, "staged.bin"), "probe.bin".toByteArray().map { it.toInt() and 255 }) }
             val hash = java.security.MessageDigest.getInstance("SHA-256").digest(byteArrayOf(0, 1, 2)).map { it.toInt() and 255 }
-            execute("remove_checked", listOf(directory, "staged.bin"), hash, offset = 3)
+            execute("remove_checked", listOf(directory, "staged.bin"), hash, maxBytes = 3)
             check(execute("read", listOf(directory, "probe.bin"), limit = 3).getJSONArray("bytes").toString() == "[9]")
             execute("write", listOf(directory, "probe.bin"), emptyList())
             val expected = java.security.MessageDigest.getInstance("SHA-256")
@@ -101,15 +108,15 @@ fun verifySelectedBackupFolder(instrumentation: Instrumentation) {
             val expectedDigest = expected.digest()
             check(expectedDigest.contentEquals(actual.digest()))
             check(execute("read_chunk", listOf(directory, "probe.bin"), offset = 32 * 65536L + 17, limit = 65536).getJSONArray("bytes").length() == 0)
-            val measured = execute("measure", listOf(directory, "probe.bin"), offset = 32 * 65536L + 17).getJSONArray("bytes")
+            val measured = execute("measure", listOf(directory, "probe.bin"), maxBytes = 32 * 65536L + 17).getJSONArray("bytes")
             check(measured.length() == 40)
             val measuredBytes = ByteArray(40) { measured.getInt(it).toByte() }
             var measuredSize = 0L
             for (i in 0 until 8) measuredSize = measuredSize or ((measuredBytes[i].toLong() and 255L) shl (i * 8))
             check(measuredSize == 32 * 65536L + 17)
             check(measuredBytes.copyOfRange(8, 40).contentEquals(expectedDigest))
-            denied { execute("measure", listOf(directory, "probe.bin"), offset = 32 * 65536L + 16) }
-            val writeToken = execute("open_write", listOf(directory, "stream.bin"), limit = 1, offset = 0).getString("stream")
+            denied { execute("measure", listOf(directory, "probe.bin"), maxBytes = 32 * 65536L + 16) }
+            val writeToken = execute("open_write", listOf(directory, "stream.bin"), writeMode = BackupTrees.WRITE_MODE_CREATE, offset = 0).getString("stream")
             val streamDigest = java.security.MessageDigest.getInstance("SHA-256")
             var streamOffset = 0L
             for (chunkIndex in 0 until 5) {
@@ -121,17 +128,17 @@ fun verifySelectedBackupFolder(instrumentation: Instrumentation) {
             }
             denied { execute("stream_write", stream = writeToken, offset = 0, data = "AAAA") }
             denied { execute("stream_write", stream = writeToken, offset = streamOffset, data = "bad") }
-            execute("close_stream", stream = writeToken, limit = 1)
-            denied { execute("close_stream", stream = writeToken, limit = 1) }
-            execute("close_stream", stream = writeToken, limit = 0)
+            execute("close_stream", stream = writeToken, sync = true)
+            denied { execute("close_stream", stream = writeToken, sync = true) }
+            execute("close_stream", stream = writeToken, sync = false)
             val appendTail = ByteArray(137) { ((it * 13) % 251).toByte() }
             streamDigest.update(appendTail)
-            val appendToken = execute("open_write", listOf(directory, "stream.bin"), limit = 3, offset = streamOffset).getString("stream")
+            val appendToken = execute("open_write", listOf(directory, "stream.bin"), writeMode = BackupTrees.WRITE_MODE_APPEND, offset = streamOffset).getString("stream")
             execute("stream_write", stream = appendToken, offset = streamOffset, data = Base64.encodeToString(appendTail, Base64.NO_WRAP))
             streamOffset += appendTail.size
-            execute("close_stream", stream = appendToken, limit = 1)
+            execute("close_stream", stream = appendToken, sync = true)
             val streamExpected = streamDigest.digest()
-            val streamMeasured = execute("measure", listOf(directory, "stream.bin"), offset = streamOffset).getJSONArray("bytes")
+            val streamMeasured = execute("measure", listOf(directory, "stream.bin"), maxBytes = streamOffset).getJSONArray("bytes")
             check(streamMeasured.length() == 40)
             check(ByteArray(32) { streamMeasured.getInt(it + 8).toByte() }.contentEquals(streamExpected))
             val openRead = execute("open_read", listOf(directory, "stream.bin"), offset = 0)
@@ -149,7 +156,7 @@ fun verifySelectedBackupFolder(instrumentation: Instrumentation) {
             check(readDigest.digest().contentEquals(streamExpected))
             val tailEncoded = execute("stream_read", stream = readToken, offset = streamOffset - appendTail.size, limit = 524288).getString("data")
             check(Base64.decode(tailEncoded, Base64.NO_WRAP).contentEquals(appendTail))
-            execute("close_stream", stream = readToken, limit = 0)
+            execute("close_stream", stream = readToken, sync = false)
         } finally {
             runCatching { execute("remove_file", listOf(directory, "stream.bin")) }
             execute("remove_file", listOf(directory, "probe.bin"))
@@ -167,6 +174,7 @@ fun verifySelectedBackupFolder(instrumentation: Instrumentation) {
     } catch (error: Throwable) {
         result.putString("zedone_backup_folder", "failed")
         result.putString("failure_type", error.javaClass.simpleName)
+        result.putString("failure_message", error.message ?: "")
     }
     instrumentation.finish(if (success) Activity.RESULT_OK else Activity.RESULT_CANCELED, result)
 }

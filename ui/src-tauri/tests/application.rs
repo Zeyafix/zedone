@@ -107,6 +107,11 @@ async fn owner_control_refuses_business_and_space_keys_and_browser_origins() {
             .oneshot(request.body(Body::from(r#"{"action":"status"}"#)).unwrap())
             .await
             .unwrap();
+        assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
+        assert_eq!(
+            response.headers().get("x-content-type-options").unwrap(),
+            "nosniff"
+        );
         let value: Value =
             serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
         assert_eq!(

@@ -14,6 +14,7 @@ import javax.crypto.SecretKeyFactory
 
 class SecretStoreInstrumentation : Instrumentation() {
     private var backupFolderProbe = false
+    private var backupTreesProbe = false
     private var backupFolderRelease: String? = null
     private var cleanupSecrets: String? = null
     private var snapshotStreams = false
@@ -23,6 +24,7 @@ class SecretStoreInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         backupFolderProbe = arguments?.getString("backup_folder_probe") == "true"
+        backupTreesProbe = arguments?.getString("backup_trees_probe") == "true"
         backupFolderRelease = arguments?.getString("backup_folder_release")
         cleanupSecrets = arguments?.getString("installation_cleanup_secrets")
         snapshotStreams = arguments?.getString("snapshot_streams") == "true"
@@ -38,6 +40,10 @@ class SecretStoreInstrumentation : Instrumentation() {
         }
         if (snapshotStreams) {
             verifySnapshotStreams(this)
+            return
+        }
+        if (backupTreesProbe) {
+            verifyBackupTrees(this)
             return
         }
         cleanupSecrets?.let {
@@ -181,7 +187,9 @@ class SecretStoreInstrumentation : Instrumentation() {
         } catch (error: Throwable) {
             result.putString("zedone_secrets", "failed")
             result.putString("stage", stage)
-            result.putString("failure", error.toString())
+            result.putString("failure_type", error.javaClass.simpleName)
+            result.putString("failure_message", error.message ?: "")
+            result.putString("failure", "${error.javaClass.simpleName}: ${error.message ?: ""}")
         } finally {
             runCatching { store.remove() }
             runCatching { pending.remove() }

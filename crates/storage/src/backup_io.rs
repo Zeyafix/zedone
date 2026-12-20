@@ -28,6 +28,12 @@ pub struct TreeRequest {
     pub data: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_bytes: Option<u64>,
     pub limit: usize,
     pub offset: u64,
 }
@@ -192,12 +198,14 @@ fn parse_saf_parts(path: &Path) -> Option<StorageResult<(String, Vec<String>)>> 
     })())
 }
 
-fn external_with_offset(
+fn external_request(
     path: &Path,
     operation: &str,
     bytes: Option<&[u8]>,
     limit: usize,
     offset: u64,
+    write_mode: Option<&str>,
+    max_bytes: Option<u64>,
 ) -> Option<StorageResult<TreeReply>> {
     let parsed = parse_saf_parts(path)?;
     Some((|| {
@@ -209,16 +217,30 @@ fn external_with_offset(
             bytes: bytes.map(Vec::from),
             data: None,
             stream: None,
+            write_mode: write_mode.map(str::to_owned),
+            sync: None,
+            max_bytes,
             limit,
             offset,
         })
     })())
 }
 
+fn external_with_offset(
+    path: &Path,
+    operation: &str,
+    bytes: Option<&[u8]>,
+    limit: usize,
+    offset: u64,
+) -> Option<StorageResult<TreeReply>> {
+    external_request(path, operation, bytes, limit, offset, None, None)
+}
+
 fn stream_call(
     operation: &str,
     token: &str,
     data: Option<String>,
+    sync: Option<bool>,
     limit: usize,
     offset: u64,
 ) -> StorageResult<TreeReply> {
@@ -229,6 +251,9 @@ fn stream_call(
         bytes: None,
         data,
         stream: Some(token.into()),
+        write_mode: None,
+        sync,
+        max_bytes: None,
         limit,
         offset,
     })
@@ -316,7 +341,7 @@ pub fn measure(path: &Path, limit: usize) -> StorageResult<(usize, [u8; 32])> {
     if limit == 0 {
         return Err(StorageError::InvalidDatabase);
     }
-    if let Some(reply) = external_with_offset(path, "measure", None, 0, limit as u64) {
+    if let Some(reply) = external_request(path, "measure", None, 0, 0, None, Some(limit as u64)) {
         let reply = reply?;
         if reply.bytes.len() != 40 {
             return Err(StorageError::InvalidDatabase);
@@ -445,9 +470,19 @@ pub fn mkdir(path: &Path) -> StorageResult<()> {
 
 #[derive(Clone, Copy)]
 enum WriteMode {
-    Create = 1,
-    Truncate = 2,
-    Append = 3,
+    Create,
+    Truncate,
+    Append,
+}
+
+impl WriteMode {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Create => "create",
+            Self::Truncate => "truncate",
+            Self::Append => "append",
+        }
+    }
 }
 
 struct ExternalWriter {
@@ -458,8 +493,16 @@ struct ExternalWriter {
 
 impl ExternalWriter {
     fn open(path: &Path, mode: WriteMode, offset: u64) -> StorageResult<Self> {
-        let reply = external_with_offset(path, "open_write", None, mode as usize, offset)
-            .ok_or(StorageError::InvalidDatabase)??;
+        let reply = external_request(
+            path,
+            "open_write",
+            None,
+            0,
+            offset,
+            Some(mode.as_str()),
+            None,
+        )
+        .ok_or(StorageError::InvalidDatabase)??;
         let token = reply.stream.ok_or(StorageError::InvalidDatabase)?;
         if !valid_stream_token(&token) {
             return Err(StorageError::InvalidDatabase);
@@ -481,7 +524,7 @@ impl ExternalWriter {
             .ok_or_else(|| std::io::Error::other("backup stream closed"))?;
         let len = self.buf.len() as u64;
         let encoded = encode_base64(&self.buf);
-        stream_call("stream_write", token, Some(encoded), 0, self.offset)
+        stream_call("stream_write", token, Some(encoded), None, 0, self.offset)
             .map_err(|_| std::io::Error::other("backup stream write failed"))?;
         self.offset = self
             .offset
@@ -494,7 +537,7 @@ impl ExternalWriter {
     fn finish(mut self) -> StorageResult<()> {
         io(self.flush_chunk())?;
         let token = self.stream.take().ok_or(StorageError::Unavailable)?;
-        stream_call("close_stream", &token, None, 1, 0)?;
+        stream_call("close_stream", &token, None, Some(true), 0, 0)?;
         Ok(())
     }
 }
@@ -502,7 +545,7 @@ impl ExternalWriter {
 impl Drop for ExternalWriter {
     fn drop(&mut self) {
         if let Some(token) = self.stream.take() {
-            let _ = stream_call("close_stream", &token, None, 0, 0);
+            let _ = stream_call("close_stream", &token, None, Some(false), 0, 0);
         }
     }
 }
@@ -612,7 +655,7 @@ impl Drop for BackupReader {
         if let Self::External { stream, .. } = self
             && let Some(token) = stream.take()
         {
-            let _ = stream_call("close_stream", &token, None, 0, 0);
+            let _ = stream_call("close_stream", &token, None, Some(false), 0, 0);
         }
     }
 }
@@ -635,8 +678,9 @@ impl Read for BackupReader {
                     let token = stream
                         .as_deref()
                         .ok_or_else(|| std::io::Error::other("backup stream closed"))?;
-                    let reply = stream_call("stream_read", token, None, STREAM_CHUNK_BYTES, *pos)
-                        .map_err(|_| std::io::Error::other("backup stream read failed"))?;
+                    let reply =
+                        stream_call("stream_read", token, None, None, STREAM_CHUNK_BYTES, *pos)
+                            .map_err(|_| std::io::Error::other("backup stream read failed"))?;
                     let encoded = reply
                         .data
                         .ok_or_else(|| std::io::Error::other("missing stream data"))?;
@@ -692,7 +736,7 @@ pub(crate) fn open_reader_any(path: &Path) -> StorageResult<(BackupReader, u64)>
         let token = reply.stream.ok_or(StorageError::InvalidDatabase)?;
         if !valid_stream_token(&token) || reply.bytes.len() != 8 {
             if valid_stream_token(&token) {
-                let _ = stream_call("close_stream", &token, None, 0, 0);
+                let _ = stream_call("close_stream", &token, None, Some(false), 0, 0);
             }
             return Err(StorageError::InvalidDatabase);
         }
@@ -837,9 +881,17 @@ pub(crate) fn cleanup_capable(path: &Path) -> StorageResult<()> {
 }
 
 pub(crate) fn remove_checked(path: &Path, bytes: u64, digest: [u8; 32]) -> StorageResult<()> {
-    external_chunk(path, "remove_checked", Some(&digest), bytes)
-        .ok_or(StorageError::InvalidDatabase)?
-        .map(|_| ())
+    external_request(
+        path,
+        "remove_checked",
+        Some(&digest),
+        0,
+        0,
+        None,
+        Some(bytes),
+    )
+    .ok_or(StorageError::InvalidDatabase)?
+    .map(|_| ())
 }
 
 pub fn remove_dir(path: &Path) -> StorageResult<()> {
@@ -918,6 +970,9 @@ fn external_chunk(
             bytes: bytes.map(Vec::from),
             data: None,
             stream: None,
+            write_mode: None,
+            sync: None,
+            max_bytes: None,
             limit: 65536,
             offset,
         })?;

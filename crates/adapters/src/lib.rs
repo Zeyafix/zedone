@@ -281,7 +281,7 @@ fn value<T: serde::Serialize>(execution: Execution<T>) -> Result<Execution<Value
     })
 }
 
-fn decode_key(key: &str) -> Result<[u8; 32], CommandError> {
+pub fn decode_key(key: &str) -> Result<[u8; 32], CommandError> {
     let denied = || CommandError {
         code: ErrorCode::AccessDenied,
     };

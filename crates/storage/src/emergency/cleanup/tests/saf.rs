@@ -50,7 +50,7 @@ impl TreeBackend for Tree {
             }
             "remove_checked" => {
                 let bytes = fs::read(&path).map_err(io)?;
-                assert_eq!(bytes.len() as u64, request.offset);
+                assert_eq!(bytes.len() as u64, request.max_bytes.unwrap());
                 assert_eq!(Sha256::digest(bytes).as_slice(), request.bytes.unwrap());
                 fs::remove_file(path).map_err(io)?;
             }

@@ -20,6 +20,7 @@ pub mod installation;
 pub mod instance;
 #[cfg(windows)]
 pub mod tray;
+#[cfg(not(target_os = "android"))]
 pub mod web;
 #[cfg(windows)]
 pub mod windows_host;
@@ -50,11 +51,13 @@ pub struct Shell {
             std::sync::Arc<dyn zedone_adapters::device_control::DeviceControl>,
         )>,
     >,
+    #[cfg(not(target_os = "android"))]
     maintenance_listener: tokio::sync::Mutex<Option<zedone_adapters::maintenance::LocalListener>>,
 }
 
 impl Shell {
     pub async fn shutdown(&self) -> Result<(), zedone_core::error::CommandError> {
+        #[cfg(not(target_os = "android"))]
         if let Some(listener) = self.maintenance_listener.lock().await.take() {
             listener.shutdown().await;
         }
@@ -97,6 +100,7 @@ impl Shell {
             devices,
             maintenance: None,
             resumed_devices: std::sync::Mutex::new(None),
+            #[cfg(not(target_os = "android"))]
             maintenance_listener: tokio::sync::Mutex::new(None),
         }
     }
@@ -290,7 +294,10 @@ pub async fn open_shell_with_backup_default(
                 controller.register_device(device.clone());
                 *shell.resumed_devices.lock().expect("new lock") = Some((0, device));
             }
-            *shell.maintenance_listener.get_mut() = controller.start_loopback().await.ok();
+            #[cfg(not(target_os = "android"))]
+            {
+                *shell.maintenance_listener.get_mut() = controller.start_loopback().await.ok();
+            }
             shell.maintenance = Some(controller);
         }
         Err(_) => {

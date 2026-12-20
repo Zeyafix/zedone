@@ -54,12 +54,7 @@ impl Drop for SecretsCleanupGuard {
                     .build()
                 {
                     rt.block_on(async {
-                        for slot in [
-                            Slot::ChannelIdentity,
-                            Slot::PendingPairing,
-                            Slot::ConnectedPairing,
-                            Slot::OutgoingInvitation,
-                        ] {
+                        for slot in Slot::ALL {
                             let _ = store.remove(slot).await;
                         }
                     });

@@ -70,6 +70,28 @@ impl Maintenance {
             .close();
         Ok(())
     }
+    pub(super) async fn reopen_service(&self) -> Result<(), zedone_storage::StorageError> {
+        let db = Storage::open_with_backup_default(self.path.clone(), self.backup_default.clone())
+            .await?;
+        if let Err(error) = db.recover_editing_sessions().await {
+            let _ = db.shutdown().await;
+            return Err(error);
+        }
+        let mut reopened = Service::new(db);
+        if self.cleanup_background {
+            reopened = reopened.with_daily_backups();
+        }
+        if self.reopen_updates {
+            reopened = reopened.with_github_updates();
+        }
+        *self
+            .service
+            .lock()
+            .map_err(|_| zedone_storage::StorageError::Unavailable)? = Some(reopened);
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        Ok(())
+    }
+
     pub async fn owner_access(&self, key: &str) -> Result<(), CommandError> {
         let engine = self.engine.clone();
         let key = key.to_owned();
@@ -310,44 +332,17 @@ impl Maintenance {
                 code: ErrorCode::OutcomeUnknown,
             })?
             .map_err(CommandError::from)?;
-            match Storage::open_with_backup_default(self.path.clone(), self.backup_default.clone())
-                .await
-            {
-                Ok(db) => {
-                    if let Err(error) = db.recover_editing_sessions().await {
-                        let _ = db.shutdown().await;
-                        let engine = self.engine.clone();
-                        let reason = format!("{error}");
-                        let _ = tokio::task::spawn_blocking(move || {
-                            engine
-                                .lock()
-                                .map_err(|_| zedone_storage::StorageError::Unavailable)?
-                                .activate_failed(reason)
-                        })
-                        .await;
-                        return Err(error.into());
-                    }
-                    let mut reopened = Service::new(db).with_daily_backups();
-                    if self.reopen_updates {
-                        reopened = reopened.with_github_updates();
-                    }
-                    *self.service.lock().map_err(|_| CommandError {
-                        code: ErrorCode::Unavailable,
-                    })? = Some(reopened);
-                    self.generation.fetch_add(1, Ordering::AcqRel);
-                }
-                Err(error) => {
-                    let engine = self.engine.clone();
-                    let reason = format!("{error}");
-                    let _ = tokio::task::spawn_blocking(move || {
-                        engine
-                            .lock()
-                            .map_err(|_| zedone_storage::StorageError::Unavailable)?
-                            .activate_failed(reason)
-                    })
-                    .await;
-                    return Err(error.into());
-                }
+            if let Err(error) = self.reopen_service().await {
+                let engine = self.engine.clone();
+                let reason = format!("{error}");
+                let _ = tokio::task::spawn_blocking(move || {
+                    engine
+                        .lock()
+                        .map_err(|_| zedone_storage::StorageError::Unavailable)?
+                        .activate_failed(reason)
+                })
+                .await;
+                return Err(error.into());
             }
         }
         let ready = self.service().is_some();

@@ -440,12 +440,7 @@ async fn acceptance_server() {
     )
     .await;
     listener.shutdown().await;
-    for slot in [
-        Slot::PendingPairing,
-        Slot::ConnectedPairing,
-        Slot::ChannelIdentity,
-        Slot::OutgoingInvitation,
-    ] {
+    for slot in Slot::ALL {
         store.remove(slot).await.unwrap();
     }
     db.shutdown().await.unwrap();

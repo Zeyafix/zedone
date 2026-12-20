@@ -1,13 +1,12 @@
 use super::*;
-use crate::{Storage, access::PendingAccess};
-use serde_json::json;
-use std::{
-    sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+use crate::{
+    Storage,
+    access::PendingAccess,
+    test_support::{FixedClock as TestClock, sid},
 };
+use serde_json::json;
+use std::sync::Arc;
 use zedone_core::{
-    access::Clock,
-    command::CommandResult,
     error::ErrorCode,
     invitations::{self, InvitationStatus, InvitationVerifier},
     pairing::{self, *},
@@ -15,15 +14,6 @@ use zedone_core::{
     wire::{CommandRequest, decode_request},
 };
 mod long_offline;
-struct TestClock(u64);
-impl Clock for TestClock {
-    fn now(&self) -> CommandResult<SystemTime> {
-        Ok(UNIX_EPOCH + Duration::from_millis(self.0))
-    }
-}
-fn sid(n: u8) -> String {
-    format!("{n:032x}")
-}
 fn submit_request(n: u8) -> CommandRequest<RequestPairing> {
     CommandRequest {
         id: [n; 16],

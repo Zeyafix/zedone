@@ -1,12 +1,12 @@
-use crate::{Stage, Storage, StorageError, access::PendingAccess, spaces::snapshot_indexed};
-use rusqlite::Connection;
-use std::{
-    sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+use crate::{
+    Stage, Storage, StorageError, access::PendingAccess, spaces::snapshot_indexed,
+    test_support::EpochClock as FixedClock,
 };
+use rusqlite::Connection;
+use std::sync::Arc;
 use tempfile::TempDir;
 use zedone_core::{
-    access::{Clock, Credential},
+    access::Credential,
     card_history::{self as core_card_history, ReadCardHistory},
     cards::{self as core_cards, CardStore, CreateCard, EditCard, ListCards, ReadCard, TrashCard},
     cleanup::{self as core_cleanup, InspectTrash, PurgeTrash, TrashSelection},
@@ -19,13 +19,6 @@ use zedone_core::{
     tags::{self as core_tags, CreateTag, ListTags, SetCardTag},
     wire::CommandRequest,
 };
-
-struct FixedClock;
-impl Clock for FixedClock {
-    fn now(&self) -> zedone_core::command::CommandResult<SystemTime> {
-        Ok(UNIX_EPOCH + Duration::from_millis(1_700_000_000_000))
-    }
-}
 
 fn hex(v: u64) -> String {
     format!("{v:032x}")
@@ -802,7 +795,7 @@ fn parse_change_deps_prefix_matches_automerge_deps_across_fanin_sizes() {
     let (root_hash, _) = tx.commit();
     let root_change = base.get_change_by_hash(&root_hash.unwrap()).unwrap();
     assert_eq!(
-        crate::document::parse_change_deps_prefix(root_change.raw_bytes()),
+        crate::automerge_wire::parse_change_deps_prefix(root_change.raw_bytes()),
         Some(root_change.deps().to_vec())
     );
 
@@ -815,7 +808,7 @@ fn parse_change_deps_prefix_matches_automerge_deps_across_fanin_sizes() {
         let change = fork.get_change_by_hash(&h.unwrap()).unwrap();
         let prefix_len = change.raw_bytes().len().min(512);
         assert_eq!(
-            crate::document::parse_change_deps_prefix(&change.raw_bytes()[..prefix_len]),
+            crate::automerge_wire::parse_change_deps_prefix(&change.raw_bytes()[..prefix_len]),
             Some(change.deps().to_vec())
         );
         branches.push(fork);
@@ -828,9 +821,11 @@ fn parse_change_deps_prefix_matches_automerge_deps_across_fanin_sizes() {
     let (merge_hash, _) = tx.commit();
     let merge_change = base.get_change_by_hash(&merge_hash.unwrap()).unwrap();
     assert_eq!(merge_change.deps().len(), 21);
-    assert!(crate::document::parse_change_deps_prefix(&merge_change.raw_bytes()[..512]).is_none());
+    assert!(
+        crate::automerge_wire::parse_change_deps_prefix(&merge_change.raw_bytes()[..512]).is_none()
+    );
     assert_eq!(
-        crate::document::parse_change_deps_prefix(merge_change.raw_bytes()),
+        crate::automerge_wire::parse_change_deps_prefix(merge_change.raw_bytes()),
         Some(merge_change.deps().to_vec())
     );
 }

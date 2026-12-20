@@ -599,11 +599,12 @@ workspace:
         - contract.rs
     zedone-storage:
       path: crates/storage
-      source_files: 120
+      source_files: 123
       modules:
         - access
         - access_session
         - archive_stage
+        - automerge_wire
         - backup_catalog
         - backup_io
         - card_history
@@ -626,6 +627,7 @@ workspace:
         - ownership
         - pairing
         - problem_state
+        - recorded_blob
         - recovery
         - recovery_flags
         - restore_backup
@@ -637,6 +639,7 @@ workspace:
         - sync_control
         - sync_engine
         - tags
+        - test_support
         - updates
         - version
       dependencies:
@@ -730,7 +733,7 @@ ui:
   client_modules:
     - commands.ts
 policies:
-  comment_policy_files: 360
+  comment_policy_files: 363
   comment_violations: 0
   third_party_components:
     total: 194

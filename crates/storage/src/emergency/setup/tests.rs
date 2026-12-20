@@ -403,6 +403,7 @@ async fn pending_survives_reopen_and_can_be_cancelled_only_before_commit() {
 
 #[cfg(not(target_os = "android"))]
 #[tokio::test]
+#[ignore]
 async fn setup_child_exits_at_durable_boundary() {
     let Some(root) = std::env::var_os("ZEDONE_SETUP_CHILD_ROOT") else {
         return;
@@ -445,6 +446,7 @@ async fn restart_delivers_the_same_administrator_after_each_process_exit() {
         let root = tempfile::tempdir().unwrap();
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
+                "--ignored",
                 "--exact",
                 "emergency::setup::tests::setup_child_exits_at_durable_boundary",
             ])

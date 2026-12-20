@@ -506,9 +506,7 @@ pub(crate) fn prepare_import_bytes(
         let rewritten = Change::from(decoded);
         let new_hash = rewritten.hash();
         let raw_bytes = rewritten.raw_bytes();
-        if raw_bytes.len() <= 8
-            || raw_bytes[8] != 1
-            || raw_bytes[4..8] != new_hash.as_ref()[..4]
+        if !crate::automerge_wire::has_matching_change_checksum(raw_bytes, new_hash.as_ref())
             || !seen_new.insert(new_hash)
         {
             return Err(invalid());

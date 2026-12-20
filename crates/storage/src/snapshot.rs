@@ -621,12 +621,8 @@ pub(crate) fn verify_raw_change_hash(
     if expected_hash.len() != DIGEST {
         return Err(SnapshotError::Invalid);
     }
-    if bytes.len() > 8
-        && bytes[0..4] == [0x85, 0x6f, 0x4a, 0x83]
-        && bytes[8] == 1
-        && bytes[4..8] == expected_hash[..4]
-    {
-        if Sha256::digest(&bytes[8..]).as_slice() == expected_hash {
+    if crate::automerge_wire::has_matching_change_checksum(bytes, expected_hash) {
+        if crate::automerge_wire::raw_change_sha256_matches(bytes, expected_hash) {
             return Ok(());
         }
         return Err(SnapshotError::Invalid);
@@ -727,11 +723,13 @@ fn check_limits(bytes: usize, changes: usize, limits: SnapshotLimits) -> Result<
 }
 
 pub(crate) fn parse_change(bytes: &[u8]) -> Result<Change, SnapshotError> {
-    if bytes.get(8) != Some(&1) {
+    if !crate::automerge_wire::has_change_header(bytes) {
         return Err(SnapshotError::Invalid);
     }
     let change = Change::try_from(bytes).map_err(|_| SnapshotError::Invalid)?;
-    if change.raw_bytes() != bytes || bytes[4..8] != change.hash().as_ref()[..4] {
+    if change.raw_bytes() != bytes
+        || !crate::automerge_wire::has_matching_change_checksum(bytes, change.hash().as_ref())
+    {
         return Err(SnapshotError::Invalid);
     }
     Ok(change)

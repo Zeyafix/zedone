@@ -251,7 +251,12 @@ async fn interrupted_problem_deletion_resumes_from_durable_manifest_without_touc
     save(&e.directory.join("test-command.json"), &command).unwrap();
     drop(e);
     let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "emergency::tests::crash_child", "--nocapture"])
+        .args([
+            "--ignored",
+            "--exact",
+            "emergency::tests::crash_child",
+            "--nocapture",
+        ])
         .env("ZEDONE_EMERGENCY_TEST_DB", &f.path)
         .env("ZEDONE_EMERGENCY_CRASH", "problem_delete")
         .status()
@@ -275,7 +280,12 @@ async fn owner_can_explicitly_continue_after_lost_agent_intention_without_repeat
     save(&e.directory.join("test-command.json"), &command).unwrap();
     drop(e);
     let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "emergency::tests::crash_child", "--nocapture"])
+        .args([
+            "--ignored",
+            "--exact",
+            "emergency::tests::crash_child",
+            "--nocapture",
+        ])
         .env("ZEDONE_EMERGENCY_TEST_DB", &f.path)
         .env("ZEDONE_EMERGENCY_CRASH", "database_replaced")
         .status()
@@ -548,6 +558,7 @@ async fn rollback_restores_raw_bytes_keeps_gate_closed_and_allows_new_explicit_r
 }
 
 #[test]
+#[ignore]
 fn crash_child() {
     let Some(path) = std::env::var_os("ZEDONE_EMERGENCY_TEST_DB") else {
         return;
@@ -576,7 +587,12 @@ async fn interrupted_rollback_keeps_gate_closed_and_resumes_only_the_saved_comma
         save(&e.directory.join("test-command.json"), &command).unwrap();
         drop(e);
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "emergency::tests::crash_child", "--nocapture"])
+            .args([
+                "--ignored",
+                "--exact",
+                "emergency::tests::crash_child",
+                "--nocapture",
+            ])
             .env("ZEDONE_EMERGENCY_TEST_DB", &f.path)
             .env("ZEDONE_EMERGENCY_CRASH", point)
             .status()
@@ -610,7 +626,12 @@ async fn interrupted_replace_remains_closed_until_exact_same_explicit_command_an
         save(&e.directory.join("test-command.json"), &command).unwrap();
         drop(e);
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "emergency::tests::crash_child", "--nocapture"])
+            .args([
+                "--ignored",
+                "--exact",
+                "emergency::tests::crash_child",
+                "--nocapture",
+            ])
             .env("ZEDONE_EMERGENCY_TEST_DB", &f.path)
             .env("ZEDONE_EMERGENCY_CRASH", point)
             .status()

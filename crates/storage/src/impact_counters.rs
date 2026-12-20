@@ -1,12 +1,9 @@
-use std::{
-    sync::Arc,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
-};
+use std::{sync::Arc, time::Instant};
 
 use serde::Serialize;
 use tempfile::TempDir;
 use zedone_core::{
-    access::{Clock, Credential},
+    access::Credential,
     cards::{
         self as core_cards, CreateCard, EditCard, ListCards, ReadCard, RestoreCard, TrashCard,
     },
@@ -21,15 +18,10 @@ use zedone_core::{
     wire::{CommandRequest, CommandResponse},
 };
 
-use crate::{Storage, access::PendingAccess, document::set_test_document_actor, sync_engine};
-
-struct FixedClock;
-
-impl Clock for FixedClock {
-    fn now(&self) -> zedone_core::command::CommandResult<SystemTime> {
-        Ok(UNIX_EPOCH + Duration::from_millis(1_700_000_000_000))
-    }
-}
+use crate::{
+    Storage, access::PendingAccess, document::set_test_document_actor, sync_engine,
+    test_support::EpochClock as FixedClock,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 struct MutationCounters {

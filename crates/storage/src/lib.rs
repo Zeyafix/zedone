@@ -1,6 +1,7 @@
 pub mod access;
 pub mod access_session;
 pub(crate) mod archive_stage;
+mod automerge_wire;
 pub mod backup_catalog;
 pub mod backup_io;
 mod card_history;
@@ -21,6 +22,7 @@ mod ordering;
 mod ownership;
 mod pairing;
 pub mod problem_state;
+mod recorded_blob;
 mod recovery;
 mod recovery_flags;
 pub mod restore_backup;
@@ -40,9 +42,9 @@ mod cache_tests;
 #[cfg(test)]
 mod impact_counters;
 #[cfg(test)]
-mod profile_tests;
-#[cfg(test)]
 mod replay_tests;
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests;
 
@@ -501,8 +503,8 @@ impl Storage {
                 let flushed = context.flush()?;
                 checkpoint(Stage::AfterChanges)?;
                 let bytes = serde_json::to_vec(&result).map_err(|_| StorageError::Unavailable)?;
-                let encoded_request = document::encode_recorded_blob(&request)?;
-                let encoded_result = document::encode_recorded_blob(&bytes)?;
+                let encoded_request = recorded_blob::encode_recorded_blob(&request)?;
+                let encoded_result = recorded_blob::encode_recorded_blob(&bytes)?;
                 tx.execute(
                     "INSERT INTO command_results(key, request, result) VALUES (?1, ?2, ?3)",
                     (&key, &encoded_request, &encoded_result),

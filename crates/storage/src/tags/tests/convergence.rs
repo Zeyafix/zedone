@@ -6,22 +6,7 @@ mod names;
 mod resolution;
 
 async fn copy(db: &Storage, path: std::path::PathBuf, admin: &Arc<PendingAccess>) -> Storage {
-    let page = db
-        .transact(|tx| crate::sync_engine::page(tx.read().document(&sid(1))?, &sid(1), &vec![]))
-        .await
-        .unwrap();
-    let remote = Storage::open(path).await.unwrap();
-    let owner = admin.clone();
-    remote
-        .transact(move |tx| {
-            tx.bootstrap_access(&owner)?;
-            let selection = tx.read().sync_selection(&sid(1), &sid(99))?;
-            tx.set_sync_selected(&sid(1), &sid(99), true, selection.version)?;
-            tx.receive_sync_page(&sid(1), &sid(99), owner.subject(), &page)
-        })
-        .await
-        .unwrap();
-    remote
+    crate::test_support::copy_space(db, path, admin, &sid(1)).await
 }
 
 async fn deliver(from: &Storage, to: &Storage, reverse: bool) {

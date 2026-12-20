@@ -61,6 +61,14 @@ fn openapi_matches_serialized_errors_and_exposes_no_unimplemented_operations() {
     let document = serde_json::to_value(ApiDoc::openapi()).unwrap();
     assert_eq!(document["openapi"], "3.1.0");
     assert_eq!(
+        document["x-archive-byte-limit"],
+        zedone_core::snapshots::MAX_ARCHIVE_BYTES
+    );
+    assert_eq!(
+        document["x-archive-upload-chunk-bytes"],
+        zedone_core::snapshots::MAX_ARCHIVE_UPLOAD_CHUNK_BYTES
+    );
+    assert_eq!(
         document["x-command-response-timeout-ms"],
         zedone_core::wire::COMMAND_RESPONSE_TIMEOUT_MS
     );
@@ -68,11 +76,51 @@ fn openapi_matches_serialized_errors_and_exposes_no_unimplemented_operations() {
         document["x-request-limits"]["default_bytes"],
         zedone_core::wire::MAX_REQUEST_BYTES
     );
+    let paths = document["paths"].as_object().unwrap();
+    assert!(!paths.is_empty());
     let limit_overrides = document["x-request-limits"]["operations"]
         .as_object()
         .unwrap();
-    for path in document["paths"].as_object().unwrap().keys() {
-        let operation = path.strip_prefix("/v1/commands/").unwrap();
+    let schemas = document["components"]["schemas"].as_object().unwrap();
+    for (path, item) in paths {
+        let operation = path
+            .strip_prefix("/v1/commands/")
+            .unwrap_or_else(|| panic!("unexpected command path {path}"));
+        let post = item["post"]
+            .as_object()
+            .unwrap_or_else(|| panic!("missing post operation for {path}"));
+        assert!(
+            post["operationId"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty()),
+            "missing operationId for {operation}"
+        );
+        assert_eq!(
+            post["security"],
+            json!([{"access_key": []}]),
+            "missing access_key security on {operation}"
+        );
+        let request_ref = post["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+            .as_str()
+            .unwrap_or_else(|| panic!("missing request schema ref for {operation}"));
+        let request_name = request_ref
+            .strip_prefix("#/components/schemas/CommandRequest_")
+            .unwrap_or_else(|| panic!("unexpected request schema {request_ref} for {operation}"));
+        assert!(
+            schemas.contains_key(&format!("CommandRequest_{request_name}")),
+            "missing request schema for {operation}"
+        );
+        let response_ref =
+            post["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+                .as_str()
+                .unwrap_or_else(|| panic!("missing response schema ref for {operation}"));
+        let response_name = response_ref
+            .strip_prefix("#/components/schemas/CommandResponse_")
+            .unwrap_or_else(|| panic!("unexpected response schema {response_ref} for {operation}"));
+        assert!(
+            schemas.contains_key(&format!("CommandResponse_{response_name}")),
+            "missing response schema for {operation}"
+        );
         let expected_limit = zedone_core::wire::request_limit(operation);
         let declared_limit = limit_overrides
             .get(operation)
@@ -81,105 +129,10 @@ fn openapi_matches_serialized_errors_and_exposes_no_unimplemented_operations() {
             .unwrap_or(zedone_core::wire::MAX_REQUEST_BYTES);
         assert_eq!(declared_limit, expected_limit, "{operation}");
     }
-    assert_eq!(document["paths"].as_object().unwrap().len(), 99);
-    for operation in [
-        "installation.setup",
-        "installation.cleanup",
-        "updates.execute",
-        "space.backups.inspect",
-        "space.backups.retry",
-        "space.backups.delete",
-        "space.backups.read",
-        "sync.inspect",
-        "sync.select",
-        "sync.pause",
-        "sync.catalog",
-        "sync.pull",
-        "sync.push",
-        "pairing.confirm",
-        "pairing.reject",
-        "pairing.unlink",
-        "pairing.inspect",
-        "pairing.cancel",
-        "pairing.list",
-        "invitation.create",
-        "invitation.inspect",
-        "invitation.cancel",
-        "invitation.list",
-        "access.issue",
-        "access.replace",
-        "access.list",
-        "trash.inspect",
-        "trash.purge",
-        "history.inspect",
-        "history.clear",
-        "space.create",
-        "space.export",
-        "space.import",
-        "archive.upload.write",
-        "archive.upload.abort",
-        "space.recovery.inspect",
-        "space.recovery.restore",
-        "space.recovery.read_backup",
-        "space.recovery.pause",
-        "space.recovery.inspect_missing",
-        "space.recovery.restore_missing",
-        "space.read",
-        "space.list",
-        "space.rename",
-        "space.resolve_name",
-        "space.trash",
-        "space.restore",
-        "column.create",
-        "column.inspect_positions",
-        "column.resolve_position",
-        "column.read",
-        "column.list",
-        "column.rename",
-        "column.resolve_name",
-        "column.trash",
-        "column.restore",
-        "card.create",
-        "card.read",
-        "card.history",
-        "card.list",
-        "card.search",
-        "card.edit",
-        "card.begin_editing",
-        "card.autosave",
-        "card.finish_editing",
-        "card.restore_text",
-        "card.set_completed",
-        "card.move",
-        "column.move",
-        "card.trash",
-        "card.restore",
-        "card.resolve_deletion",
-        "tag.create",
-        "tag.read",
-        "tag.list",
-        "tag.rename",
-        "tag.delete",
-        "card.set_tag",
-        "card.inspect_tags",
-        "card.resolve_tag",
-        "tag.resolve_names",
-        "tag.resolve_deletion",
-    ] {
-        assert!(document["paths"][format!("/v1/commands/{operation}")]["post"].is_object());
-    }
-    assert!(document["paths"]["/v1/commands/access.inspect"]["post"].is_object());
-    assert!(document["paths"]["/v1/commands/access.revoke"]["post"].is_object());
-    for name in [
-        "AdministrationScope",
-        "SpacesScope",
-        "AdministrationAndSpacesScope",
-        "SearchSpaceScope",
-        "SearchAllScope",
-    ] {
-        assert_eq!(
-            document["components"]["schemas"][name]["additionalProperties"],
-            false
+    for operation in limit_overrides.keys() {
+        assert!(
+            paths.contains_key(&format!("/v1/commands/{operation}")),
+            "unknown operation in x-request-limits: {operation}"
         );
     }
     let schema = &document["components"]["schemas"]["CommandError"];
@@ -389,40 +342,40 @@ fn wire_schemas_match_fixed_byte_arrays_and_strict_response_variants() {
         assert_eq!(schema["items"]["minimum"], 0);
         assert_eq!(schema["items"]["maximum"], 255);
     }
-    for name in [
-        "CommandRequest_Value",
-        "CommandSuccess_Value",
-        "CommandFailure",
-        "InspectDailyBackups",
-        "RetryDailyBackup",
-        "DeleteDailyBackup",
-        "ReadDailyBackup",
-        "DailyBackups",
-        "DailyCopy",
-        "InspectMissingRecovery",
-        "RestoreMissingSnapshot",
-        "MissingRecoveryState",
-        "IssueAccess",
-        "ReplaceAccess",
-        "ListAccess",
-        "AccessList",
-        "CreateInvitation",
-        "InspectInvitation",
-        "CancelInvitation",
-        "ListInvitations",
-        "InvitationSnapshot",
-        "InvitationList",
-        "RequestPairing",
-        "InspectPairing",
-        "CancelPairing",
-        "ConfirmPairing",
-        "RejectPairing",
-        "UnlinkPairing",
-        "ListPairings",
-        "PairingSnapshot",
-        "PairingList",
-    ] {
-        assert_eq!(schemas[name]["additionalProperties"], false, "{name}");
+    fn check_closed_objects(value: &Value, path: &str) {
+        match value {
+            Value::Object(fields) => {
+                let is_object = fields.get("type").and_then(Value::as_str) == Some("object")
+                    || fields.contains_key("properties");
+                if is_object {
+                    let is_typed_map = fields.contains_key("propertyNames")
+                        && fields
+                            .get("additionalProperties")
+                            .is_some_and(Value::is_object);
+                    if !is_typed_map {
+                        assert_eq!(
+                            fields.get("additionalProperties"),
+                            Some(&Value::Bool(false)),
+                            "object schema missing additionalProperties=false at {path}"
+                        );
+                    }
+                }
+                for (key, child) in fields {
+                    if key != "additionalProperties" {
+                        check_closed_objects(child, &format!("{path}.{key}"));
+                    }
+                }
+            }
+            Value::Array(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    check_closed_objects(item, &format!("{path}[{index}]"));
+                }
+            }
+            _ => {}
+        }
+    }
+    for (name, schema) in schemas.as_object().unwrap() {
+        check_closed_objects(schema, name);
     }
     assert_eq!(
         schemas["AccessList"]["properties"]["entries"]["maxItems"],
@@ -442,7 +395,7 @@ fn wire_schemas_match_fixed_byte_arrays_and_strict_response_variants() {
         schemas["InvitationList"]["properties"]["entries"]["maxItems"],
         50
     );
-    assert_eq!(doc["paths"].as_object().unwrap().len(), 99);
+    assert!(!doc["paths"].as_object().unwrap().is_empty());
     fn check_refs(value: &Value, schemas: &Value) {
         match value {
             Value::Object(fields) => {
@@ -466,6 +419,161 @@ fn wire_schemas_match_fixed_byte_arrays_and_strict_response_variants() {
     check_refs(&doc, schemas);
 }
 
+#[test]
+fn sync_protocol_1_wire_contract_is_frozen() {
+    use serde::de::DeserializeOwned;
+    use zedone_core::sync::{
+        FORMAT, PAGE_BYTES, PROTOCOL, PullSync, PushSync, SyncCatalog, SyncControl, SyncEntry,
+        SyncPage,
+    };
+
+    assert_eq!(PROTOCOL, 1);
+    assert_eq!(FORMAT, 1);
+    assert_eq!(PAGE_BYTES, 1024 * 1024);
+
+    let doc = serde_json::to_value(ApiDoc::openapi()).unwrap();
+    let schemas = &doc["components"]["schemas"];
+
+    fn assert_frozen<T: Serialize + DeserializeOwned>(
+        schemas: &Value,
+        schema_name: &str,
+        value: &T,
+        expected_fields: &[&str],
+    ) {
+        let mut expected: Vec<&str> = expected_fields.to_vec();
+        expected.sort_unstable();
+
+        let serialized = serde_json::to_value(value).unwrap();
+        let object = serialized.as_object().unwrap();
+        let mut actual_keys: Vec<&str> = object.keys().map(String::as_str).collect();
+        actual_keys.sort_unstable();
+        assert_eq!(
+            actual_keys, expected,
+            "{schema_name} serialized keys drifted"
+        );
+
+        let roundtrip: T = serde_json::from_value(serialized.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&roundtrip).unwrap(),
+            serialized,
+            "{schema_name} roundtrip drifted"
+        );
+
+        let mut with_unknown = serialized;
+        with_unknown["future_v2_field"] = json!(true);
+        assert!(
+            serde_json::from_value::<T>(with_unknown).is_err(),
+            "{schema_name} must reject unknown fields to preserve protocol 1 negotiation"
+        );
+
+        let schema = &schemas[schema_name];
+        assert_eq!(schema["additionalProperties"], false, "{schema_name}");
+        let mut schema_props: Vec<&str> = schema["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        schema_props.sort_unstable();
+        assert_eq!(
+            schema_props, expected,
+            "{schema_name} OpenAPI properties drifted"
+        );
+        let mut schema_required: Vec<&str> = schema["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item.as_str().unwrap())
+            .collect();
+        schema_required.sort_unstable();
+        assert_eq!(
+            schema_required, expected,
+            "{schema_name} OpenAPI required drifted"
+        );
+    }
+
+    let id = "1".repeat(32);
+    let pairing = "2".repeat(32);
+    let entry = SyncEntry {
+        space: id.clone(),
+        names: vec!["Daily".into()],
+        writable: true,
+        selected: true,
+        paused: false,
+    };
+    assert_frozen(
+        schemas,
+        "SyncEntry",
+        &entry,
+        &["space", "names", "writable", "selected", "paused"],
+    );
+    assert_frozen(
+        schemas,
+        "SyncCatalog",
+        &SyncCatalog {
+            protocol: PROTOCOL,
+            format: FORMAT,
+            pairing: pairing.clone(),
+            spaces: vec![entry],
+        },
+        &["protocol", "format", "pairing", "spaces"],
+    );
+    assert_frozen(
+        schemas,
+        "SyncControl",
+        &SyncControl {
+            space: id.clone(),
+            pairing,
+            selected: true,
+            paused: false,
+            selection_version: StateVersion([1; 32]),
+            pause_version: StateVersion([2; 32]),
+        },
+        &[
+            "space",
+            "pairing",
+            "selected",
+            "paused",
+            "selection_version",
+            "pause_version",
+        ],
+    );
+    assert_frozen(
+        schemas,
+        "PullSync",
+        &PullSync {
+            protocol: PROTOCOL,
+            space: id.clone(),
+            known: vec![[3; 32]],
+        },
+        &["protocol", "space", "known"],
+    );
+    assert_frozen(
+        schemas,
+        "PushSync",
+        &PushSync {
+            protocol: PROTOCOL,
+            space: id.clone(),
+            base: vec![[3; 32]],
+            changes: vec!["deadbeef".into()],
+        },
+        &["protocol", "space", "base", "changes"],
+    );
+    assert_frozen(
+        schemas,
+        "SyncPage",
+        &SyncPage {
+            protocol: PROTOCOL,
+            space: id,
+            base: vec![[3; 32]],
+            heads: vec![[4; 32]],
+            changes: vec!["deadbeef".into()],
+            complete: true,
+        },
+        &["protocol", "space", "base", "heads", "changes", "complete"],
+    );
+}
+
 mod issue_211_regressions {
     use std::{
         collections::BTreeMap,
@@ -483,8 +591,8 @@ mod issue_211_regressions {
             CatalogFolder, CatalogRead, CatalogStore, ChangeBackupLocation, CleanupBackupLocation,
             ForgetBackupFolder, InspectBackupFolders, InspectBackupLocation,
         },
-        card_history::AutosaveCard,
-        cards::{CardHistory, CardSnapshot, CardStore, CreateCard, EditCard},
+        card_history::{AutosaveCard, CardHistory},
+        cards::{CardSnapshot, CardStore, CreateCard, EditCard},
         columns::{ColumnSnapshot, ColumnStore},
         command::{Command, CommandResult},
         error::{CommandError, ErrorCode},

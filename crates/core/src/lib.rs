@@ -52,9 +52,9 @@ use utoipa::OpenApi;
         columns::trash, columns::restore, columns::resolve_name, columns::resolve_deletion, ordering::move_column, ordering::move_card,
         placements::inspect, placements::resolve,
         column_positions::inspect, column_positions::resolve,
-        cards::create, cards::read, cards::history, cards::list, cards::edit, cards::resolve_text,
+        cards::create, cards::read, card_history::history, cards::list, cards::edit, cards::resolve_text,
         cards::set_completed, cards::trash, cards::restore, cards::resolve_deletion,
-        cards::begin_editing, cards::autosave, cards::finish_editing, cards::restore_text,
+        card_history::begin_editing, card_history::autosave, card_history::finish_editing, card_history::restore_text,
         tags::create, tags::read, tags::list, tags::rename, tags::delete, tags::set_card_tag,
         tag_assignments::inspect, tag_assignments::resolve,
         tag_names::resolve,
@@ -80,6 +80,59 @@ pub fn openapi_document() -> serde_json::Value {
 struct DeliveryPolicy;
 impl utoipa::Modify for DeliveryPolicy {
     fn modify(&self, document: &mut utoipa::openapi::OpenApi) {
+        use utoipa::openapi::{
+            RefOr,
+            schema::{AdditionalProperties, Schema},
+        };
+
+        fn seal_one_of_objects(schema: &mut RefOr<Schema>) {
+            let RefOr::T(schema) = schema else {
+                return;
+            };
+            match schema {
+                Schema::Object(object) => {
+                    for property in object.properties.values_mut() {
+                        seal_one_of_objects(property);
+                    }
+                }
+                Schema::OneOf(one_of) => {
+                    for item in &mut one_of.items {
+                        if let RefOr::T(Schema::Object(object)) = item
+                            && !object.properties.is_empty()
+                            && object.additional_properties.is_none()
+                        {
+                            object.additional_properties =
+                                Some(Box::new(AdditionalProperties::FreeForm(false)));
+                        }
+                        seal_one_of_objects(item);
+                    }
+                }
+                Schema::AnyOf(any_of) => {
+                    for item in &mut any_of.items {
+                        seal_one_of_objects(item);
+                    }
+                }
+                Schema::AllOf(all_of) => {
+                    for item in &mut all_of.items {
+                        seal_one_of_objects(item);
+                    }
+                }
+                Schema::Array(array) => {
+                    if let utoipa::openapi::schema::ArrayItems::RefOrSchema(item) = &mut array.items
+                    {
+                        seal_one_of_objects(item);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if let Some(components) = document.components.as_mut() {
+            for schema in components.schemas.values_mut() {
+                seal_one_of_objects(schema);
+            }
+        }
+
         let mut operations = serde_json::Map::new();
         for path in document.paths.paths.keys() {
             if let Some(operation) = path.strip_prefix("/v1/commands/") {
@@ -90,6 +143,14 @@ impl utoipa::Modify for DeliveryPolicy {
             }
         }
         let extensions = document.extensions.get_or_insert_default();
+        extensions.insert(
+            "x-archive-byte-limit".into(),
+            serde_json::json!(snapshots::MAX_ARCHIVE_BYTES),
+        );
+        extensions.insert(
+            "x-archive-upload-chunk-bytes".into(),
+            serde_json::json!(snapshots::MAX_ARCHIVE_UPLOAD_CHUNK_BYTES),
+        );
         extensions.insert(
             "x-command-response-timeout-ms".into(),
             serde_json::json!(wire::COMMAND_RESPONSE_TIMEOUT_MS),

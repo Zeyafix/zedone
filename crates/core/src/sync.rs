@@ -351,3 +351,284 @@ pub fn push(
         },
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::BTreeMap,
+        time::{Duration, SystemTime, UNIX_EPOCH},
+    };
+
+    use super::*;
+    use crate::{
+        access::{AccessTransaction, Grant, GrantScope, ResolvedAccess},
+        access_commands::{AccessList, AccessScope, AccessSnapshot, AccessStore, KeyVerifier},
+        invitations::{InvitationRecord, InvitationStore, InvitationVerifier},
+        pairing::{PairingRecord, PairingSnapshot, PendingVerifier, RequestPairing},
+        replay::{RecordedCommand, ReplayTransaction},
+        spaces::SpaceSnapshot,
+    };
+
+    struct FixedClock;
+    impl Clock for FixedClock {
+        fn now(&self) -> CommandResult<SystemTime> {
+            Ok(UNIX_EPOCH + Duration::from_secs(100))
+        }
+    }
+
+    struct MockSyncTx {
+        subject: String,
+        space: String,
+        permission: SpacePermission,
+        push_calls: usize,
+    }
+
+    impl AccessTransaction for MockSyncTx {
+        fn resolve_access(&mut self, _: &Credential<'_>) -> CommandResult<Option<ResolvedAccess>> {
+            Ok(Some(ResolvedAccess {
+                subject: self.subject.clone(),
+                grant: Grant {
+                    subject: self.subject.clone(),
+                    scope: GrantScope::Spaces(BTreeMap::from([(
+                        self.space.clone(),
+                        self.permission,
+                    )])),
+                    expires_at: None,
+                    revoked: false,
+                },
+            }))
+        }
+    }
+
+    impl ReplayTransaction for MockSyncTx {
+        fn recorded(&mut self, _: &[u8]) -> CommandResult<Option<RecordedCommand>> {
+            Ok(None)
+        }
+        fn record(&mut self, _: &[u8], _: &RecordedCommand) -> CommandResult<()> {
+            Ok(())
+        }
+        fn digest_bytes(&self, _: &[u8]) -> [u8; 32] {
+            [0; 32]
+        }
+    }
+
+    impl SpaceStore for MockSyncTx {
+        fn create_space(&mut self, _: &str, _: &str, _: &str) -> CommandResult<SpaceSnapshot> {
+            unreachable!()
+        }
+        fn space_snapshot(&mut self, _: &str) -> CommandResult<SpaceSnapshot> {
+            unreachable!()
+        }
+        fn spaces_for_subject(&mut self, _: &str) -> CommandResult<Vec<SpaceSnapshot>> {
+            unreachable!()
+        }
+        fn rename_space(&mut self, _: &str, _: &str) -> CommandResult<()> {
+            unreachable!()
+        }
+        fn set_space_lifecycle(&mut self, _: &str, _: &str) -> CommandResult<()> {
+            unreachable!()
+        }
+    }
+
+    impl AccessStore for MockSyncTx {
+        fn access_snapshot(&mut self, _: &str) -> CommandResult<Option<AccessSnapshot>> {
+            unreachable!()
+        }
+        fn revoke_subject(&mut self, _: &str) -> CommandResult<()> {
+            unreachable!()
+        }
+        fn issue_subject(
+            &mut self,
+            _: &str,
+            _: KeyVerifier,
+            _: &AccessScope,
+            _: Option<SystemTime>,
+        ) -> CommandResult<()> {
+            unreachable!()
+        }
+        fn replace_subject(
+            &mut self,
+            _: &str,
+            _: KeyVerifier,
+            _: &AccessScope,
+            _: Option<SystemTime>,
+        ) -> CommandResult<()> {
+            unreachable!()
+        }
+        fn list_access(&mut self, _: Option<&str>) -> CommandResult<AccessList> {
+            unreachable!()
+        }
+    }
+
+    impl InvitationStore for MockSyncTx {
+        fn invitation(&mut self, _: &str) -> CommandResult<Option<InvitationRecord>> {
+            unreachable!()
+        }
+        fn insert_invitation(
+            &mut self,
+            _: &str,
+            _: InvitationVerifier,
+            _: i64,
+            _: i64,
+        ) -> CommandResult<()> {
+            unreachable!()
+        }
+        fn cancel_invitation(&mut self, _: &str) -> CommandResult<()> {
+            unreachable!()
+        }
+        fn invitations(&mut self, _: Option<&str>) -> CommandResult<Vec<InvitationRecord>> {
+            unreachable!()
+        }
+    }
+
+    impl PairingStore for MockSyncTx {
+        fn pairing(&mut self, id: &str) -> CommandResult<Option<PairingRecord>> {
+            Ok(Some(PairingRecord {
+                snapshot: PairingSnapshot {
+                    request: id.into(),
+                    invitation: format!("{:032x}", 3),
+                    label: "Peer".into(),
+                    created_at_unix_ms: 1,
+                    status: PairingStatus::Confirmed,
+                    subject: Some(id.into()),
+                    version: StateVersion([1; 32]),
+                },
+                verifier: PendingVerifier([0; 32]),
+                access_verifier: KeyVerifier([0; 32]),
+            }))
+        }
+        fn insert_pairing(
+            &mut self,
+            _: &RequestPairing,
+            _: PendingVerifier,
+            _: i64,
+        ) -> CommandResult<()> {
+            unreachable!()
+        }
+        fn fail_invitation(&mut self, _: &str) -> CommandResult<()> {
+            unreachable!()
+        }
+        fn cancel_pairing(&mut self, _: &str) -> CommandResult<()> {
+            unreachable!()
+        }
+        fn decide_pairing(&mut self, _: &str, _: bool) -> CommandResult<()> {
+            unreachable!()
+        }
+        fn pairings(&mut self, _: Option<&str>) -> CommandResult<Vec<PairingSnapshot>> {
+            unreachable!()
+        }
+        fn verifier_matches(&self, _: &[u8; 32], _: &[u8; 32]) -> bool {
+            unreachable!()
+        }
+    }
+
+    impl SyncStore for MockSyncTx {
+        fn sync_catalog_spaces(&mut self, _: &str) -> CommandResult<Vec<SpaceSnapshot>> {
+            unreachable!()
+        }
+        fn sync_control(&mut self, space: &str, pairing: &str) -> CommandResult<SyncControl> {
+            Ok(SyncControl {
+                space: space.into(),
+                pairing: pairing.into(),
+                selected: true,
+                paused: false,
+                selection_version: StateVersion([2; 32]),
+                pause_version: StateVersion([3; 32]),
+            })
+        }
+        fn select_sync(&mut self, _: &SelectSync) -> CommandResult<SyncControl> {
+            unreachable!()
+        }
+        fn pause_sync(&mut self, _: &PauseSync) -> CommandResult<SyncControl> {
+            unreachable!()
+        }
+        fn sync_space_exists(&mut self, _: &str) -> CommandResult<bool> {
+            Ok(true)
+        }
+        fn pull_sync(&mut self, _: &str, _: &str, _: &Heads) -> CommandResult<SyncPage> {
+            unreachable!()
+        }
+        fn push_sync(
+            &mut self,
+            space: &str,
+            _: &str,
+            base: &Heads,
+            _: &[String],
+        ) -> CommandResult<SyncPage> {
+            self.push_calls += 1;
+            Ok(SyncPage {
+                protocol: PROTOCOL,
+                space: space.into(),
+                base: base.clone(),
+                heads: Vec::new(),
+                changes: Vec::new(),
+                complete: true,
+            })
+        }
+    }
+
+    #[test]
+    fn push_with_empty_changes_requires_read_while_non_empty_requires_read_write() {
+        let space = format!("{:032x}", 1);
+        let mut tx = MockSyncTx {
+            subject: format!("{:032x}", 9),
+            space: space.clone(),
+            permission: SpacePermission::Read,
+            push_calls: 0,
+        };
+        let cred = Credential(&[4; 32]);
+        let empty = CommandRequest {
+            id: [1; 16],
+            operation: PushSync::NAME.into(),
+            parameters: PushSync {
+                protocol: PROTOCOL,
+                space: space.clone(),
+                base: Vec::new(),
+                changes: Vec::new(),
+            },
+        };
+        let page = push(&mut tx, &cred, &FixedClock, &empty).unwrap();
+        assert!(!page.replayed);
+        assert!(page.result.complete);
+        assert_eq!(tx.push_calls, 1);
+
+        let non_empty = CommandRequest {
+            id: [2; 16],
+            operation: PushSync::NAME.into(),
+            parameters: PushSync {
+                protocol: PROTOCOL,
+                space: space.clone(),
+                base: Vec::new(),
+                changes: vec!["aa".into()],
+            },
+        };
+        assert_eq!(
+            push(&mut tx, &cred, &FixedClock, &non_empty)
+                .unwrap_err()
+                .code,
+            ErrorCode::AccessDenied
+        );
+        assert_eq!(tx.push_calls, 1);
+
+        let wrong_protocol = CommandRequest {
+            id: [3; 16],
+            operation: PushSync::NAME.into(),
+            parameters: PushSync {
+                protocol: PROTOCOL + 1,
+                space,
+                base: Vec::new(),
+                changes: Vec::new(),
+            },
+        };
+        assert_eq!(
+            push(&mut tx, &cred, &FixedClock, &wrong_protocol)
+                .unwrap_err()
+                .code,
+            ErrorCode::IncompatibleSync
+        );
+
+        tx.permission = SpacePermission::ReadWrite;
+        push(&mut tx, &cred, &FixedClock, &non_empty).unwrap();
+        assert_eq!(tx.push_calls, 2);
+    }
+}

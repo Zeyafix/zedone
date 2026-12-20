@@ -1,6 +1,4 @@
-use crate::card_history::{
-    self, AutosaveCard, BeginCardEditing, FinishCardEditing, RestoreCardText,
-};
+use crate::card_history::{AutosaveCard, CardHistory};
 use crate::{
     access::{Clock, Credential, RequiredAccess, SpacePermission},
     columns::ColumnStore,
@@ -12,16 +10,6 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CardTextVersion {
-    pub id: String,
-    pub subject: String,
-    pub sequence: u64,
-    pub title: String,
-    pub description: String,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -41,30 +29,6 @@ pub struct CardSnapshot {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deletion_conflict: bool,
     pub version: StateVersion,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CardHistory {
-    pub space: String,
-    pub card: String,
-    pub versions: Vec<CardTextVersion>,
-    pub next: Option<String>,
-    pub version: StateVersion,
-}
-
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ReadCardHistory {
-    pub space: String,
-    pub card: String,
-    pub after: Option<String>,
-    pub limit: u16,
-    pub expected: Option<StateVersion>,
-}
-impl Command for ReadCardHistory {
-    const NAME: &'static str = "card.history";
-    type Output = CardHistory;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -273,44 +237,91 @@ pub trait CardStore: ColumnStore {
     fn set_card_completed(&mut self, space: &str, card: &str, completed: bool)
     -> CommandResult<()>;
 }
-fn error(code: ErrorCode) -> CommandError {
-    CommandError { code }
-}
-fn validate<C: Command>(
+
+pub(crate) fn validate<C: Command>(
     request: &CommandRequest<C>,
     space: &str,
     card: Option<&str>,
 ) -> CommandResult<()> {
     if request.operation != C::NAME || !valid_id(space) || card.is_some_and(|s| !valid_id(s)) {
-        return Err(error(ErrorCode::InvalidRequest));
+        return Err(CommandError::invalid());
     }
     Ok(())
 }
-fn title(value: &str) -> CommandResult<()> {
+pub(crate) fn title(value: &str) -> CommandResult<()> {
     if value.trim().is_empty() {
-        return Err(error(ErrorCode::InvalidRequest));
+        return Err(CommandError::invalid());
     }
     Ok(())
 }
 fn active(state: SpaceState) -> CommandResult<()> {
     match state {
         SpaceState::Active => Ok(()),
-        SpaceState::Conflicted => Err(error(ErrorCode::Conflict)),
-        SpaceState::Trashed => Err(error(ErrorCode::InvalidRequest)),
+        SpaceState::Conflicted => Err(CommandError::new(ErrorCode::Conflict)),
+        SpaceState::Trashed => Err(CommandError::invalid()),
     }
 }
 pub(crate) fn parents(tx: &mut impl CardStore, space: &str, column: &str) -> CommandResult<()> {
     active(tx.space_state(space)?)?;
     active(tx.column_state(space, column)?)
 }
-fn required(space: &str, permission: SpacePermission) -> [RequiredAccess<'_>; 1] {
+pub(crate) fn required(space: &str, permission: SpacePermission) -> [RequiredAccess<'_>; 1] {
     [RequiredAccess::Space {
         id: space,
         permission,
     }]
 }
-fn command_id(id: &[u8; 16]) -> String {
+pub(crate) fn command_id(id: &[u8; 16]) -> String {
     id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn require_unconflicted(before: &CardSnapshot) -> CommandResult<()> {
+    if before.state == SpaceState::Conflicted
+        || before.titles.len() != 1
+        || before.descriptions.len() != 1
+        || before.columns.len() != 1
+        || before.positions.len() != 1
+        || before.completed.len() != 1
+    {
+        return Err(CommandError::new(ErrorCode::Conflict));
+    }
+    Ok(())
+}
+
+pub(crate) fn mutate_active_card<C, S, F>(
+    tx: &mut S,
+    credential: &Credential<'_>,
+    clock: &impl Clock,
+    request: &CommandRequest<C>,
+    target: (&str, &str, StateVersion),
+    apply: F,
+) -> CommandResult<Execution<CardSnapshot>>
+where
+    C: Command<Output = CardSnapshot>,
+    S: CardStore,
+    F: FnOnce(&mut S, &str, &CardSnapshot) -> CommandResult<()>,
+{
+    let (space, card, expected) = target;
+    validate(request, space, Some(card))?;
+    replay::execute_as(
+        tx,
+        credential,
+        clock,
+        &required(space, SpacePermission::ReadWrite),
+        request.id,
+        &request.parameters,
+        |tx, subject| {
+            let before = tx.card_snapshot(space, card)?;
+            replay::require_current(expected, before.version)?;
+            require_unconflicted(&before)?;
+            parents(tx, space, &before.columns[0])?;
+            if before.state != SpaceState::Active {
+                return Err(CommandError::invalid());
+            }
+            apply(tx, subject, &before)?;
+            tx.card_snapshot(space, card)
+        },
+    )
 }
 
 #[utoipa::path(post, path = "/v1/commands/card.create", operation_id = "card_create", request_body = CommandRequest<CreateCard>, responses((status = 200, body = CommandResponse<CardSnapshot>)), security(("access_key" = [])))]
@@ -323,7 +334,7 @@ pub fn create(
     let p = &request.parameters;
     validate(request, &p.space, Some(&p.card))?;
     if !valid_id(&p.column) {
-        return Err(error(ErrorCode::InvalidRequest));
+        return Err(CommandError::invalid());
     }
     title(&p.title)?;
     replay::execute_as(
@@ -358,52 +369,6 @@ pub fn read(
     )
 }
 
-#[utoipa::path(post, path = "/v1/commands/card.history", operation_id = "card_history", request_body = CommandRequest<ReadCardHistory>, responses((status = 200, body = CommandResponse<CardHistory>)), security(("access_key" = [])))]
-pub fn history(
-    tx: &mut impl CardStore,
-    credential: &Credential<'_>,
-    clock: &impl Clock,
-    request: &CommandRequest<ReadCardHistory>,
-) -> CommandResult<Execution<CardHistory>> {
-    let p = &request.parameters;
-    validate(request, &p.space, Some(&p.card))?;
-    if !(1..=100).contains(&p.limit) || (p.after.is_some() && p.expected.is_none()) {
-        return Err(error(ErrorCode::InvalidRequest));
-    }
-    replay::execute_read::<ReadCardHistory, _>(
-        tx,
-        credential,
-        clock,
-        &required(&p.space, SpacePermission::Read),
-        request.id,
-        |tx| {
-            tx.settle_card_history(&p.space, &p.card, card_history::now_ms(clock)?)?;
-            let mut history = tx.card_history(&p.space, &p.card)?;
-            if let Some(expected) = p.expected {
-                replay::require_current(expected, history.version)?;
-            }
-            let start = match &p.after {
-                None => 0,
-                Some(after) => {
-                    history
-                        .versions
-                        .iter()
-                        .position(|v| &v.id == after)
-                        .ok_or_else(|| error(ErrorCode::InvalidRequest))?
-                        + 1
-                }
-            };
-            let end = (start + usize::from(p.limit)).min(history.versions.len());
-            history.next = if end < history.versions.len() {
-                Some(history.versions[end - 1].id.clone())
-            } else {
-                None
-            };
-            history.versions = history.versions.drain(start..end).collect();
-            Ok(history)
-        },
-    )
-}
 pub(crate) fn sort_cards(cards: &mut [CardSnapshot]) {
     cards.sort_by(|a, b| {
         a.columns
@@ -441,131 +406,24 @@ pub fn list(
         },
     )
 }
-enum Change<'a> {
-    BeginEditing,
-    Autosave(&'a AutosaveCard),
-    FinishEditing(&'a str),
-    RestoreText(&'a str),
-    Edit(&'a EditCard),
-    SetCompleted(bool),
-    Trash,
-    Restore(&'a RestoreCard),
-}
-fn change<C: Command<Output = CardSnapshot>>(
-    tx: &mut impl crate::ordering::OrderStore,
-    credential: &Credential<'_>,
-    clock: &impl Clock,
-    request: &CommandRequest<C>,
-    target: (&str, &str, StateVersion),
-    action: Change<'_>,
-) -> CommandResult<Execution<CardSnapshot>> {
-    let (space, card, expected) = target;
-    validate(request, space, Some(card))?;
-    replay::execute_as(
-        tx,
-        credential,
-        clock,
-        &required(space, SpacePermission::ReadWrite),
-        request.id,
-        &request.parameters,
-        |tx, subject| {
-            let before = tx.card_snapshot(space, card)?;
-            replay::require_current(expected, before.version)?;
-            if before.state == SpaceState::Conflicted
-                || before.titles.len() != 1
-                || before.descriptions.len() != 1
-                || before.columns.len() != 1
-                || before.positions.len() != 1
-                || before.completed.len() != 1
-            {
-                return Err(error(ErrorCode::Conflict));
-            }
-            if !matches!(action, Change::Restore(_)) {
-                parents(tx, space, &before.columns[0])?;
-            }
-            let command = command_id(&request.id);
-            match action {
-                Change::BeginEditing if before.state == SpaceState::Active => {
-                    tx.begin_card_editing(space, card, subject, &command)?;
-                }
-                Change::Autosave(p) if before.state == SpaceState::Active => {
-                    tx.autosave_card(p, subject, &command, card_history::now_ms(clock)?)?;
-                }
-                Change::FinishEditing(session) if before.state == SpaceState::Active => {
-                    tx.finish_card_editing(space, card, subject, session)?;
-                }
-                Change::RestoreText(version) if before.state == SpaceState::Active => {
-                    tx.restore_card_text(space, card, version, subject, &command)?;
-                }
-                Change::Edit(p) if before.state == SpaceState::Active => {
-                    tx.edit_card(p, subject, &command)?
-                }
-                Change::SetCompleted(completed) if before.state == SpaceState::Active => {
-                    if before.completed != [completed] {
-                        tx.set_card_completed(space, card, completed)?;
-                    }
-                }
-                Change::Trash if before.state == SpaceState::Active => {
-                    tx.set_card_lifecycle(space, card, &format!("trash:{subject}:{command}"))?
-                }
-                Change::Restore(p) if before.state == SpaceState::Trashed => {
-                    let source = tx.column_snapshot(space, &before.columns[0])?;
-                    if source.state == SpaceState::Conflicted
-                        && source
-                            .deletion_groups
-                            .iter()
-                            .any(|group| before.deletion_groups.contains(group))
-                    {
-                        return Err(error(ErrorCode::Conflict));
-                    }
-                    let column = p.column.as_deref().unwrap_or(&before.columns[0]);
-                    if !valid_id(column) || p.column.is_some() != p.expected_column.is_some() {
-                        return Err(error(ErrorCode::InvalidRequest));
-                    }
-                    parents(tx, space, column)?;
-                    let target = tx.column_snapshot(space, column)?;
-                    if let Some(expected) = p.expected_column {
-                        replay::require_current(expected, target.version)?;
-                    }
-                    if target.names.len() != 1 {
-                        return Err(error(ErrorCode::Conflict));
-                    }
-                    if column != before.columns[0] {
-                        let last = tx.column_last_card_rank(space, column)?;
-                        let rank = crate::ordering::Rank::between(last.as_deref(), None, card)?;
-                        tx.place_card(
-                            space,
-                            card,
-                            &crate::ordering::CardPlacement {
-                                column: column.into(),
-                                rank,
-                            },
-                        )?;
-                    }
-                    tx.set_card_lifecycle(space, card, "active")?
-                }
-                _ => return Err(error(ErrorCode::InvalidRequest)),
-            }
-            tx.card_snapshot(space, card)
-        },
-    )
-}
+
 #[utoipa::path(post, path = "/v1/commands/card.edit", operation_id = "card_edit", request_body = CommandRequest<EditCard>, responses((status = 200, body = CommandResponse<CardSnapshot>)), security(("access_key" = [])))]
 pub fn edit(
-    tx: &mut impl crate::ordering::OrderStore,
+    tx: &mut impl CardStore,
     credential: &Credential<'_>,
     clock: &impl Clock,
     request: &CommandRequest<EditCard>,
 ) -> CommandResult<Execution<CardSnapshot>> {
     let p = &request.parameters;
     title(&p.title)?;
-    change(
+    let command = command_id(&request.id);
+    mutate_active_card(
         tx,
         credential,
         clock,
         request,
         (&p.space, &p.card, p.expected),
-        Change::Edit(p),
+        |tx, subject, _| tx.edit_card(p, subject, &command),
     )
 }
 #[utoipa::path(post, path = "/v1/commands/card.resolve_text", operation_id = "card_resolve_text", request_body = CommandRequest<ResolveCardText>, responses((status = 200, body = CommandResponse<CardSnapshot>)), security(("access_key" = [])))]
@@ -589,7 +447,7 @@ pub fn resolve_text(
             let before = tx.card_snapshot(&p.space, &p.card)?;
             replay::require_current(p.expected, before.version)?;
             if before.titles.len() < 2 && before.descriptions.len() < 2 {
-                return Err(error(ErrorCode::Conflict));
+                return Err(CommandError::new(ErrorCode::Conflict));
             }
             tx.edit_card(
                 &EditCard {
@@ -608,36 +466,44 @@ pub fn resolve_text(
 }
 #[utoipa::path(post, path = "/v1/commands/card.set_completed", operation_id = "card_set_completed", request_body = CommandRequest<SetCardCompleted>, responses((status = 200, body = CommandResponse<CardSnapshot>)), security(("access_key" = [])))]
 pub fn set_completed(
-    tx: &mut impl crate::ordering::OrderStore,
+    tx: &mut impl CardStore,
     credential: &Credential<'_>,
     clock: &impl Clock,
     request: &CommandRequest<SetCardCompleted>,
 ) -> CommandResult<Execution<CardSnapshot>> {
     let p = &request.parameters;
-    change(
+    mutate_active_card(
         tx,
         credential,
         clock,
         request,
         (&p.space, &p.card, p.expected),
-        Change::SetCompleted(p.completed),
+        |tx, _, before| {
+            if before.completed != [p.completed] {
+                tx.set_card_completed(&p.space, &p.card, p.completed)?;
+            }
+            Ok(())
+        },
     )
 }
 #[utoipa::path(post, path = "/v1/commands/card.trash", operation_id = "card_trash", request_body = CommandRequest<TrashCard>, responses((status = 200, body = CommandResponse<CardSnapshot>)), security(("access_key" = [])))]
 pub fn trash(
-    tx: &mut impl crate::ordering::OrderStore,
+    tx: &mut impl CardStore,
     credential: &Credential<'_>,
     clock: &impl Clock,
     request: &CommandRequest<TrashCard>,
 ) -> CommandResult<Execution<CardSnapshot>> {
     let p = &request.parameters;
-    change(
+    let command = command_id(&request.id);
+    mutate_active_card(
         tx,
         credential,
         clock,
         request,
         (&p.space, &p.card, p.expected),
-        Change::Trash,
+        |tx, subject, _| {
+            tx.set_card_lifecycle(&p.space, &p.card, &format!("trash:{subject}:{command}"))
+        },
     )
 }
 #[utoipa::path(post, path = "/v1/commands/card.restore", operation_id = "card_restore", request_body = CommandRequest<RestoreCard>, responses((status = 200, body = CommandResponse<CardSnapshot>)), security(("access_key" = [])))]
@@ -648,13 +514,57 @@ pub fn restore(
     request: &CommandRequest<RestoreCard>,
 ) -> CommandResult<Execution<CardSnapshot>> {
     let p = &request.parameters;
-    change(
+    validate(request, &p.space, Some(&p.card))?;
+    replay::execute_as(
         tx,
         credential,
         clock,
-        request,
-        (&p.space, &p.card, p.expected),
-        Change::Restore(p),
+        &required(&p.space, SpacePermission::ReadWrite),
+        request.id,
+        p,
+        |tx, _| {
+            let before = tx.card_snapshot(&p.space, &p.card)?;
+            replay::require_current(p.expected, before.version)?;
+            require_unconflicted(&before)?;
+            if before.state != SpaceState::Trashed {
+                return Err(CommandError::invalid());
+            }
+            let source = tx.column_snapshot(&p.space, &before.columns[0])?;
+            if source.state == SpaceState::Conflicted
+                && source
+                    .deletion_groups
+                    .iter()
+                    .any(|group| before.deletion_groups.contains(group))
+            {
+                return Err(CommandError::new(ErrorCode::Conflict));
+            }
+            let column = p.column.as_deref().unwrap_or(&before.columns[0]);
+            if !valid_id(column) || p.column.is_some() != p.expected_column.is_some() {
+                return Err(CommandError::invalid());
+            }
+            parents(tx, &p.space, column)?;
+            let target = tx.column_snapshot(&p.space, column)?;
+            if let Some(expected) = p.expected_column {
+                replay::require_current(expected, target.version)?;
+            }
+            if target.names.len() != 1 {
+                return Err(CommandError::new(ErrorCode::Conflict));
+            }
+            if column != before.columns[0] {
+                let last = tx.column_last_card_rank(&p.space, column)?;
+                let rank = crate::ordering::Rank::between(last.as_deref(), None, &p.card)?;
+                tx.place_card(
+                    &p.space,
+                    &p.card,
+                    &crate::ordering::CardPlacement {
+                        column: column.into(),
+                        rank,
+                    },
+                )?;
+            }
+            tx.set_card_lifecycle(&p.space, &p.card, "active")?;
+            tx.card_snapshot(&p.space, &p.card)
+        },
     )
 }
 
@@ -678,7 +588,7 @@ pub fn resolve_deletion(
             let before = tx.card_snapshot(&p.space, &p.card)?;
             replay::require_current(p.expected, before.version)?;
             if !before.deletion_conflict {
-                return Err(error(ErrorCode::Conflict));
+                return Err(CommandError::new(ErrorCode::Conflict));
             }
             for column in &before.columns {
                 parents(tx, &p.space, column)?;
@@ -689,94 +599,10 @@ pub fn resolve_deletion(
                 before
                     .deletion_groups
                     .first()
-                    .ok_or_else(|| error(ErrorCode::Conflict))?
+                    .ok_or_else(|| CommandError::new(ErrorCode::Conflict))?
             };
             tx.set_card_lifecycle(&p.space, &p.card, lifecycle)?;
             tx.card_snapshot(&p.space, &p.card)
         },
-    )
-}
-
-#[utoipa::path(post, path = "/v1/commands/card.begin_editing", operation_id = "card_begin_editing", request_body = CommandRequest<BeginCardEditing>, responses((status = 200, body = CommandResponse<CardSnapshot>)), security(("access_key" = [])))]
-pub fn begin_editing(
-    tx: &mut impl crate::ordering::OrderStore,
-    credential: &Credential<'_>,
-    clock: &impl Clock,
-    request: &CommandRequest<BeginCardEditing>,
-) -> CommandResult<Execution<CardSnapshot>> {
-    let p = &request.parameters;
-
-    change(
-        tx,
-        credential,
-        clock,
-        request,
-        (&p.space, &p.card, p.expected),
-        Change::BeginEditing,
-    )
-}
-
-#[utoipa::path(post, path = "/v1/commands/card.autosave", operation_id = "card_autosave", request_body = CommandRequest<AutosaveCard>, responses((status = 200, body = CommandResponse<CardSnapshot>)), security(("access_key" = [])))]
-pub fn autosave(
-    tx: &mut impl crate::ordering::OrderStore,
-    credential: &Credential<'_>,
-    clock: &impl Clock,
-    request: &CommandRequest<AutosaveCard>,
-) -> CommandResult<Execution<CardSnapshot>> {
-    let p = &request.parameters;
-    title(&p.title)?;
-    if !valid_id(&p.session) {
-        return Err(error(ErrorCode::InvalidRequest));
-    }
-    change(
-        tx,
-        credential,
-        clock,
-        request,
-        (&p.space, &p.card, p.expected),
-        Change::Autosave(p),
-    )
-}
-
-#[utoipa::path(post, path = "/v1/commands/card.finish_editing", operation_id = "card_finish_editing", request_body = CommandRequest<FinishCardEditing>, responses((status = 200, body = CommandResponse<CardSnapshot>)), security(("access_key" = [])))]
-pub fn finish_editing(
-    tx: &mut impl crate::ordering::OrderStore,
-    credential: &Credential<'_>,
-    clock: &impl Clock,
-    request: &CommandRequest<FinishCardEditing>,
-) -> CommandResult<Execution<CardSnapshot>> {
-    let p = &request.parameters;
-    if !valid_id(&p.session) {
-        return Err(error(ErrorCode::InvalidRequest));
-    }
-    change(
-        tx,
-        credential,
-        clock,
-        request,
-        (&p.space, &p.card, p.expected),
-        Change::FinishEditing(&p.session),
-    )
-}
-
-#[utoipa::path(post, path = "/v1/commands/card.restore_text", operation_id = "card_restore_text", request_body = CommandRequest<RestoreCardText>, responses((status = 200, body = CommandResponse<CardSnapshot>)), security(("access_key" = [])))]
-pub fn restore_text(
-    tx: &mut impl crate::ordering::OrderStore,
-    credential: &Credential<'_>,
-    clock: &impl Clock,
-    request: &CommandRequest<RestoreCardText>,
-) -> CommandResult<Execution<CardSnapshot>> {
-    let p = &request.parameters;
-    let parts: Vec<_> = p.text_version.split(':').collect();
-    if parts.len() != 2 || !parts.iter().all(|part| valid_id(part)) {
-        return Err(error(ErrorCode::InvalidRequest));
-    }
-    change(
-        tx,
-        credential,
-        clock,
-        request,
-        (&p.space, &p.card, p.expected),
-        Change::RestoreText(&p.text_version),
     )
 }

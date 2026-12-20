@@ -9,15 +9,17 @@ use tempfile::TempDir;
 use zedone_core::ordering::Rank::Legacy;
 use zedone_core::{
     access::{Clock, Credential, GrantScope, SpacePermission},
-    cards::{
-        self as core, CreateCard, EditCard, ListCards, ReadCard, ReadCardHistory, RestoreCard,
-        TrashCard,
-    },
+    card_history::{CardHistory, CardTextVersion, ReadCardHistory},
+    cards::{CreateCard, EditCard, ListCards, ReadCard, RestoreCard, TrashCard},
     columns::{ColumnStore, CreateColumn, TrashColumn},
     command::Command,
     spaces::{self, CreateSpace},
     wire::CommandRequest,
 };
+mod core {
+    pub use zedone_core::card_history::*;
+    pub use zedone_core::cards::*;
+}
 struct Now;
 impl Clock for Now {
     fn now(&self) -> CommandResult<SystemTime> {

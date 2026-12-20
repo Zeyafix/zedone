@@ -13,7 +13,8 @@ use automerge::{
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use zedone_core::{
-    cards::{CardHistory, CardSnapshot, CardStore, CardTextVersion, CreateCard, EditCard},
+    card_history::{CardHistory, CardTextVersion},
+    cards::{CardSnapshot, CardStore, CreateCard, EditCard},
     command::CommandResult,
     error::{CommandError, ErrorCode},
     ordering::{Rank, RankPart},

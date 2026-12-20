@@ -33,11 +33,12 @@ use zedone_core::{
         ForgetBackupFolder, InspectBackupFolders, InspectBackupLocation,
     },
     backups::{DeleteDailyBackup, InspectDailyBackups, ReadDailyBackup, RetryDailyBackup},
-    card_history::{AutosaveCard, BeginCardEditing, FinishCardEditing, RestoreCardText},
+    card_history::{
+        AutosaveCard, BeginCardEditing, FinishCardEditing, ReadCardHistory, RestoreCardText,
+    },
     cards::{
         self as core_cards, CardSnapshot, CardStore, CreateCard, EditCard, ListCards, ReadCard,
-        ReadCardHistory, ResolveCardDeletion, ResolveCardText, RestoreCard, SetCardCompleted,
-        TrashCard,
+        ResolveCardDeletion, ResolveCardText, RestoreCard, SetCardCompleted, TrashCard,
     },
     cleanup::{
         ClearHistory, InspectHistory, InspectTrash, PurgeTrash, ResolvePurge, TrashSelection,

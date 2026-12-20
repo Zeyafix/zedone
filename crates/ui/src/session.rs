@@ -8,10 +8,10 @@ use tokio::sync::watch;
 use zedone_adapters::CommandClient;
 use zedone_core::{
     backup_catalog::InspectBackupLocation,
-    card_history::{AutosaveCard, BeginCardEditing, FinishCardEditing, RestoreCardText},
-    cards::{
-        CreateCard, EditCard, ReadCard, ReadCardHistory, RestoreCard, SetCardCompleted, TrashCard,
+    card_history::{
+        AutosaveCard, BeginCardEditing, FinishCardEditing, ReadCardHistory, RestoreCardText,
     },
+    cards::{CreateCard, EditCard, ReadCard, RestoreCard, SetCardCompleted, TrashCard},
     cleanup::{ClearHistory, InspectHistory, InspectTrash, PurgeTrash, TrashSelection},
     columns::{CreateColumn, ReadColumn, RenameColumn, RestoreColumn, TrashColumn},
     error::{CommandError, ErrorCode},

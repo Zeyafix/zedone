@@ -1,5 +1,19 @@
 import type { components } from "../api/schema";
-import { prepare, type IntentionStore } from "../client/commands";
+import { prepare, type IntentionStore, type Results } from "../client/commands";
+
+function typedResults(
+  space: Results["space.read"],
+  history: Results["card.history"],
+  catalog: Results["sync.catalog"],
+  access: Results["access.inspect"],
+) {
+  const spaceId: string = space.space;
+  const versionCount: number = history.versions.length;
+  const protocol: number = catalog.protocol;
+  const subject: string = access.subject;
+  return { spaceId, versionCount, protocol, subject };
+}
+void typedResults;
 
 function typedCommands(store: IntentionStore) {
   void prepare("2".repeat(32), "access.inspect", { subject: "1".repeat(32) }, store);

@@ -206,19 +206,12 @@ pub(crate) fn sort_spaces(spaces: &mut [SpaceSnapshot]) {
     });
 }
 
-fn error(code: ErrorCode) -> CommandError {
-    CommandError { code }
-}
 pub(crate) fn valid_id(id: &str) -> bool {
-    id.len() == 32
-        && id != "00000000000000000000000000000000"
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    crate::command::valid_object_id(id)
 }
 fn validate<C: Command>(request: &CommandRequest<C>, space: Option<&str>) -> CommandResult<()> {
     if request.operation != C::NAME || space.is_some_and(|id| !valid_id(id)) {
-        return Err(error(ErrorCode::InvalidRequest));
+        return Err(CommandError::invalid());
     }
     Ok(())
 }
@@ -338,7 +331,7 @@ fn change<C: Command<Output = SpaceSnapshot>>(
                         _ => before.names.len() != 1,
                     })
             {
-                return Err(error(ErrorCode::Conflict));
+                return Err(CommandError::new(ErrorCode::Conflict));
             }
             match action {
                 Change::Rename(name) | Change::ResolveName(name)
@@ -367,7 +360,7 @@ fn change<C: Command<Output = SpaceSnapshot>>(
                 Change::Restore if before.state == SpaceState::Trashed => {
                     let contents = lifecycle_scope(&before)?;
                     let [group] = before.deletion_groups.as_slice() else {
-                        return Err(error(ErrorCode::Conflict));
+                        return Err(CommandError::new(ErrorCode::Conflict));
                     };
                     let column_updates: Vec<(&str, &str)> = contents
                         .columns
@@ -385,13 +378,10 @@ fn change<C: Command<Output = SpaceSnapshot>>(
                 }
                 Change::ResolveDeletion(keep) => {
                     if before.state != SpaceState::Conflicted {
-                        return Err(error(ErrorCode::Conflict));
+                        return Err(CommandError::new(ErrorCode::Conflict));
                     }
                     let group = crate::columns::deletion_choice(&before.deletion_groups, keep)?;
-                    let contents = before
-                        .contents
-                        .as_ref()
-                        .ok_or_else(|| error(ErrorCode::InvalidRequest))?;
+                    let contents = before.contents.as_ref().ok_or_else(CommandError::invalid)?;
                     let mut column_updates = Vec::new();
                     for column in &contents.columns {
                         if let Some(lifecycle) = crate::columns::member_choice(
@@ -429,7 +419,7 @@ fn change<C: Command<Output = SpaceSnapshot>>(
                     }
                     tx.apply_lifecycles(space, &card_updates, &column_updates, Some(group))?;
                 }
-                _ => return Err(error(ErrorCode::InvalidRequest)),
+                _ => return Err(CommandError::invalid()),
             }
             tx.space_snapshot(space)
         },
@@ -473,10 +463,7 @@ pub fn resolve_name(
 }
 
 pub(crate) fn lifecycle_scope(space: &SpaceSnapshot) -> CommandResult<&SpaceContents> {
-    let contents = space
-        .contents
-        .as_ref()
-        .ok_or_else(|| error(ErrorCode::InvalidRequest))?;
+    let contents = space.contents.as_ref().ok_or_else(CommandError::invalid)?;
     if contents.columns.iter().any(|c| {
         c.state == SpaceState::Conflicted
             || c.names.len() != 1
@@ -491,7 +478,7 @@ pub(crate) fn lifecycle_scope(space: &SpaceSnapshot) -> CommandResult<&SpaceCont
             .iter()
             .any(|t| t.state == crate::tags::TagState::Conflicted)
     {
-        return Err(error(ErrorCode::Conflict));
+        return Err(CommandError::new(ErrorCode::Conflict));
     }
     Ok(contents)
 }

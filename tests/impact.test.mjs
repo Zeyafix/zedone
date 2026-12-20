@@ -4,13 +4,17 @@ import { sampleCard, summary } from "../scripts/migration-workload.mjs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
+  buildCargoProbeCommand,
   collectNativeUi,
   compareBenchmarks,
   formatYamlDiff,
+  parseImpactArgs,
+  resolveImpactAxes,
   runBenchmark,
   toYaml,
   verifySnapshots,
 } from "../scripts/impact.mjs";
+import { nativeScenarios } from "../scripts/check-native-ui.mjs";
 
 const root = resolve(import.meta.dir, "..");
 
@@ -231,4 +235,64 @@ test("benchmark comparison computes exact deltas and rejects outputs outside .re
   expect(cmp.storage_timings_ms.card_list_200_ms).toEqual({ before: 10, after: 12, delta: 2, delta_pct: 20 });
   expect(cmp.native_ui_timings_ms.snapshot_probe_ms).toEqual({ before: 1000, after: 800, delta: -200, delta_pct: -20 });
   expect(() => runBenchmark(root, { output: "impact/forbidden.yaml" })).toThrow(".reports/");
+});
+
+test("core and native impact scopes partition all axes without overlap and match probe targets", () => {
+  const core = resolveImpactAxes("core");
+  const native = resolveImpactAxes("native");
+  const all = resolveImpactAxes("all");
+
+  expect(core).toEqual(["quality", "perf-counters"]);
+  expect(native).toEqual(["native-ui"]);
+  expect(all).toEqual(["quality", "perf-counters", "native-ui"]);
+  expect(core.filter(axis => native.includes(axis))).toEqual([]);
+  expect([...core, ...native].sort()).toEqual([...all].sort());
+  expect(() => resolveImpactAxes("unknown")).toThrow("Unknown impact scope");
+
+  expect(parseImpactArgs(["--check"])).toEqual({ mode: "--check", scope: "all", output: null, compare: null });
+  expect(parseImpactArgs(["--check", "--core"])).toEqual({ mode: "--check", scope: "core", output: null, compare: null });
+  expect(parseImpactArgs(["--update", "--native"])).toEqual({ mode: "--update", scope: "native", output: null, compare: null });
+  expect(parseImpactArgs(["--bench", "--output", ".reports/a.yaml", "--compare", ".reports/b.yaml"])).toEqual({
+    mode: "--bench",
+    scope: "all",
+    output: ".reports/a.yaml",
+    compare: ".reports/b.yaml",
+  });
+  for (const invalid of [
+    [],
+    ["--check", "--update"],
+    ["--check", "--core", "--native"],
+    ["--update", "--native", "--core"],
+    ["--bench", "--core"],
+    ["--bench", "--native"],
+    ["--check", "--output", ".reports/a.yaml"],
+    ["--update", "--compare", ".reports/b.yaml"],
+    ["--check", "--unknown"],
+  ]) {
+    expect(() => parseImpactArgs(invalid)).toThrow();
+  }
+
+  const perfProbe = buildCargoProbeCommand("perf-counters");
+  expect(perfProbe.command).toContain("--workspace");
+  expect(perfProbe.command).toContain("--all-features");
+  expect(perfProbe.command).toContain("impact_counters::emit_impact_counters_json");
+
+  const benchProbe = buildCargoProbeCommand("storage-bench");
+  expect(benchProbe.command).toContain("--workspace");
+  expect(benchProbe.command).toContain("--all-features");
+  expect(benchProbe.command).toContain("impact_counters::emit_impact_bench_json");
+
+  const nativeProbe = buildCargoProbeCommand("native-ui");
+  expect(nativeProbe.command).toContain("-p");
+  expect(nativeProbe.command).toContain("zedone-ui");
+  expect(nativeProbe.command).toContain("--test");
+  expect(nativeProbe.command).toContain("workspace_flows");
+  expect(nativeProbe.command).not.toContain("--workspace");
+  expect(nativeProbe.command).not.toContain("--all-features");
+  expect(nativeProbe.command).toContain("emit_native_ui_impact_json");
+  expect(() => buildCargoProbeCommand("unknown")).toThrow("Unknown Rust impact probe");
+
+  const nativeImpactScenario = nativeScenarios.find(item => item.id === "native-impact-snapshot");
+  expect(nativeImpactScenario).toBeDefined();
+  expect(nativeImpactScenario.args).toEqual(["scripts/impact.mjs", "--check", "--native"]);
 });

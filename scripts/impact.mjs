@@ -215,25 +215,56 @@ export function collectQuality(root = defaultRoot) {
   };
 }
 
-function runCargoProbe(root, testName, marker) {
-  const env = { ...process.env, CARGO_TARGET_DIR: resolve(root, "target") };
-  const result = Bun.spawnSync(
-    [
+export function resolveImpactAxes(scope = "all") {
+  if (scope === "all") return ["quality", "perf-counters", "native-ui"];
+  if (scope === "core") return ["quality", "perf-counters"];
+  if (scope === "native") return ["native-ui"];
+  throw new Error(`Unknown impact scope: ${scope}`);
+}
+
+export function buildCargoProbeCommand(probe) {
+  const specs = {
+    "perf-counters": {
+      targetArgs: ["--workspace", "--all-features"],
+      testName: "impact_counters::emit_impact_counters_json",
+      marker: "ZEDONE_IMPACT_COUNTERS_JSON:",
+    },
+    "storage-bench": {
+      targetArgs: ["--workspace", "--all-features"],
+      testName: "impact_counters::emit_impact_bench_json",
+      marker: "ZEDONE_IMPACT_BENCH_JSON:",
+    },
+    "native-ui": {
+      targetArgs: ["-p", "zedone-ui", "--test", "workspace_flows"],
+      testName: "emit_native_ui_impact_json",
+      marker: "ZEDONE_NATIVE_UI_IMPACT_JSON:",
+    },
+  };
+  assert.ok(Object.hasOwn(specs, probe), `Unknown Rust impact probe: ${probe}`);
+  const spec = specs[probe];
+  return {
+    command: [
       "cargo",
       `+${versions.rust}`,
       "test",
-      "--workspace",
-      "--all-features",
+      ...spec.targetArgs,
       "--locked",
       "--offline",
-      testName,
+      spec.testName,
       "--",
       "--ignored",
       "--exact",
       "--nocapture",
     ],
-    { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
-  );
+    testName: spec.testName,
+    marker: spec.marker,
+  };
+}
+
+function runCargoProbe(root, probe) {
+  const { command, testName, marker } = buildCargoProbeCommand(probe);
+  const env = { ...process.env, CARGO_TARGET_DIR: resolve(root, "target") };
+  const result = Bun.spawnSync(command, { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   if (result.exitCode !== 0) {
     throw new Error(`Rust impact probe ${testName} failed:\n${result.stderr.toString()}\n${result.stdout.toString()}`);
   }
@@ -246,21 +277,13 @@ function runCargoProbe(root, testName, marker) {
 }
 
 export function collectPerfCounters(root = defaultRoot) {
-  const report = runCargoProbe(
-    root,
-    "impact_counters::emit_impact_counters_json",
-    "ZEDONE_IMPACT_COUNTERS_JSON:",
-  );
+  const report = runCargoProbe(root, "perf-counters");
   assert.equal(report.schema_version, 1);
   return report;
 }
 
 export function collectNativeUi(root = defaultRoot) {
-  const report = runCargoProbe(
-    root,
-    "emit_native_ui_impact_json",
-    "ZEDONE_NATIVE_UI_IMPACT_JSON:",
-  );
+  const report = runCargoProbe(root, "native-ui");
   assert.equal(report.schema_version, 1);
   return report;
 }
@@ -295,11 +318,7 @@ export function runBenchmark(root = defaultRoot, { output = null, compare = null
   mkdirSync(dirname(targetPath), { recursive: true });
 
   const gitSha = Bun.spawnSync(["git", "rev-parse", "--short", "HEAD"], { cwd: root, stdout: "pipe", stderr: "pipe" }).stdout.toString().trim() || "unknown";
-  const storageBench = runCargoProbe(
-    root,
-    "impact_counters::emit_impact_bench_json",
-    "ZEDONE_IMPACT_BENCH_JSON:",
-  );
+  const storageBench = runCargoProbe(root, "storage-bench");
 
   const uiStart = performance.now();
   collectNativeUi(root);
@@ -387,10 +406,9 @@ export async function verifySnapshots(
   }
 }
 
-async function main() {
-  const args = Bun.argv.slice(2);
+export function parseImpactArgs(args) {
   let mode = null;
-  let scope = "all";
+  let scope = null;
   let output = null;
   let compare = null;
   for (let i = 0; i < args.length; i++) {
@@ -399,8 +417,10 @@ async function main() {
       assert.ok(!mode, "Specify only one mode: --check, --update, or --bench");
       mode = arg;
     } else if (arg === "--core") {
+      assert.ok(!scope, "Specify at most one scope: --core or --native");
       scope = "core";
     } else if (arg === "--native") {
+      assert.ok(!scope, "Specify at most one scope: --core or --native");
       scope = "native";
     } else if (arg === "--output") {
       output = args[++i];
@@ -413,6 +433,16 @@ async function main() {
     }
   }
   assert.ok(mode, "Usage: bun scripts/impact.mjs <--check|--update|--bench> [--core|--native] [--output PATH] [--compare PATH]");
+  if (mode === "--bench") {
+    assert.equal(scope, null, "--bench does not accept --core or --native");
+  } else {
+    assert.ok(!output && !compare, "--output and --compare are only supported with --bench");
+  }
+  return { mode, scope: scope || "all", output, compare };
+}
+
+async function main() {
+  const { mode, scope, output, compare } = parseImpactArgs(Bun.argv.slice(2));
 
   if (mode === "--bench") {
     const result = runBenchmark(defaultRoot, { output, compare });
@@ -423,11 +453,7 @@ async function main() {
     return;
   }
 
-  const selected =
-    scope === "native"
-      ? ["native-ui"]
-      : ["quality", "perf-counters", "native-ui"];
-  await verifySnapshots(defaultRoot, selected, { update: mode === "--update" });
+  await verifySnapshots(defaultRoot, resolveImpactAxes(scope), { update: mode === "--update" });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

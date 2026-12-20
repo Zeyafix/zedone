@@ -157,6 +157,14 @@ assert.deepEqual([...hostTests.probes, ...hostBuild.probes], hostFull.probes);
 for (const guard of ["check-host-ci-suites.mjs", "check-android-ci-suites.mjs"]) {
   assert.ok(hostTests.calls.some(call => call.some(arg => arg.endsWith(guard))), `Host tests must run ${guard}`);
 }
+assert.ok(
+  hostTests.calls.some(call => call[1] === resolve(productRoot, "scripts/impact.mjs") && call[2] === "--check" && call[3] === "--core"),
+  "Host product suite must own core impact snapshots",
+);
+assert.ok(
+  !hostTests.calls.some(call => call[1] === resolve(productRoot, "scripts/impact.mjs") && call.includes("--native")),
+  "Host product suite must not duplicate native impact snapshot ownership",
+);
 assert.ok(hostBuild.calls.some(call => call.includes("--lib") && call.includes("--bins") && call.includes("--release")));
 const nativeRuntime = await productDispatch("--android-runtime");
 assert.ok(nativeRuntime.calls.some(call => call.includes("--lib") && call.includes("--bins") && call.includes("--release")), "Runtime must execute release CLI/exporter");

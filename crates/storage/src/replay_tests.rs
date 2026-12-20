@@ -719,7 +719,12 @@ async fn process_stop_and_reopen_replays_only_a_committed_command() {
         let (dir, storage, command) = setup().await;
         storage.shutdown().await.unwrap();
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "replay_tests::replay_crash_child", "--nocapture"])
+            .args([
+                "--ignored",
+                "--exact",
+                "replay_tests::replay_crash_child",
+                "--nocapture",
+            ])
             .env("ZEDONE_REPLAY_CRASH_DB", dir.path().join("device.db"))
             .env("ZEDONE_REPLAY_CRASH_STAGE", format!("{stage:?}"))
             .status()
@@ -906,6 +911,7 @@ async fn result_serialization_failure_cannot_commit_the_handler_effect() {
 }
 
 #[tokio::test]
+#[ignore]
 async fn replay_crash_child() {
     let Some(path) = std::env::var_os("ZEDONE_REPLAY_CRASH_DB") else {
         return;
@@ -948,19 +954,19 @@ fn tokens_are_fixed_size_scoped_and_independent_of_map_insertion_order() {
 #[tokio::test]
 async fn compressed_command_results_roundtrip_legacy_compat_and_corruption_refusal() {
     let small = br#"{"ok":true}"#;
-    let encoded_small = crate::document::encode_recorded_blob(small).unwrap();
+    let encoded_small = crate::recorded_blob::encode_recorded_blob(small).unwrap();
     assert_eq!(encoded_small, small);
     assert_eq!(
-        crate::document::decode_recorded_blob(encoded_small).unwrap(),
+        crate::recorded_blob::decode_recorded_blob(encoded_small).unwrap(),
         small
     );
 
     let magic_prefixed = b"\0ZEDZLIBraw-payload";
-    let encoded_magic = crate::document::encode_recorded_blob(magic_prefixed).unwrap();
+    let encoded_magic = crate::recorded_blob::encode_recorded_blob(magic_prefixed).unwrap();
     assert!(encoded_magic.starts_with(b"\0ZEDZLIB"));
     assert_ne!(encoded_magic, magic_prefixed);
     assert_eq!(
-        crate::document::decode_recorded_blob(encoded_magic).unwrap(),
+        crate::recorded_blob::decode_recorded_blob(encoded_magic).unwrap(),
         magic_prefixed
     );
 
@@ -968,23 +974,23 @@ async fn compressed_command_results_roundtrip_legacy_compat_and_corruption_refus
         "{{\"text\":\"{}\"}}",
         "Контрольная заметка P09.01 ".repeat(80)
     );
-    let encoded_large = crate::document::encode_recorded_blob(repetitive.as_bytes()).unwrap();
+    let encoded_large = crate::recorded_blob::encode_recorded_blob(repetitive.as_bytes()).unwrap();
     assert!(encoded_large.starts_with(b"\0ZEDZLIB"));
     assert!(encoded_large.len() * 5 < repetitive.len());
     assert_eq!(
-        crate::document::decode_recorded_blob(encoded_large.clone()).unwrap(),
+        crate::recorded_blob::decode_recorded_blob(encoded_large.clone()).unwrap(),
         repetitive.as_bytes()
     );
 
     let mut trailing = encoded_large.clone();
     trailing.push(0x42);
     assert_eq!(
-        crate::document::decode_recorded_blob(trailing).unwrap_err(),
+        crate::recorded_blob::decode_recorded_blob(trailing).unwrap_err(),
         StorageError::InvalidDatabase
     );
     let truncated = encoded_large[..encoded_large.len() - 4].to_vec();
     assert_eq!(
-        crate::document::decode_recorded_blob(truncated).unwrap_err(),
+        crate::recorded_blob::decode_recorded_blob(truncated).unwrap_err(),
         StorageError::InvalidDatabase
     );
 
@@ -1477,505 +1483,4 @@ async fn read_commands_never_persist_command_results_and_mutation_receipts_stay_
     assert!(replayed.replayed);
     assert_eq!(replayed.result, edited.result);
     storage.shutdown().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "Reproducible DEC-009 (#173) k1 storage-growth and replay-safety artifact"]
-async fn dec_009_k1_command_results_growth_artifact() {
-    use automerge::{ObjType, transaction::Transactable};
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use zedone_core::command::Command;
-    use zedone_core::ordering::Rank;
-
-    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-    let next_id = || {
-        let n = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let mut id = [0u8; 16];
-        id[0] = 0xd9;
-        id[8..16].copy_from_slice(&n.to_be_bytes());
-        id
-    };
-    let hex = |v: u64| format!("{v:032x}");
-    let desc = |index: usize| {
-        let lines = if index.is_multiple_of(10) { 200 } else { 20 };
-        (0..lines)
-            .map(|l| {
-                format!(
-                    "{:03} Контрольная заметка P09.01: мысли, задачи и точный исходный текст {:05}.",
-                    l + 1,
-                    index
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-
-    let dir = TempDir::new().unwrap();
-    let db = dir.path().join("dec-009-k1.sqlite");
-    let storage = Storage::open(&db).await.unwrap();
-    let admin = std::sync::Arc::new(crate::access::PendingAccess::generate().unwrap());
-    let space = hex(1);
-    let columns: Vec<String> = (0..10).map(|c| hex(2 + c as u64)).collect();
-
-    let a = admin.clone();
-    let sp = space.clone();
-    let cols = columns.clone();
-    let subject: String = storage
-        .transact(move |ctx| {
-            ctx.bootstrap_access(&a)?;
-            zedone_core::spaces::create(
-                ctx,
-                &a.credential(),
-                &TestClock,
-                &zedone_core::wire::CommandRequest {
-                    id: next_id(),
-                    operation: zedone_core::spaces::CreateSpace::NAME.into(),
-                    parameters: zedone_core::spaces::CreateSpace {
-                        space: sp.clone(),
-                        name: "P09 k1 1".into(),
-                    },
-                },
-            )?;
-            for (idx, col) in cols.iter().enumerate() {
-                zedone_core::columns::create(
-                    ctx,
-                    &a.credential(),
-                    &TestClock,
-                    &zedone_core::wire::CommandRequest {
-                        id: next_id(),
-                        operation: zedone_core::columns::CreateColumn::NAME.into(),
-                        parameters: zedone_core::columns::CreateColumn {
-                            space: sp.clone(),
-                            column: col.clone(),
-                            name: format!("Колонка {}", idx + 1),
-                        },
-                    },
-                )?;
-            }
-            let subj: String = ctx.connection().query_row(
-                "SELECT subject FROM access_bootstrap WHERE singleton = 1",
-                [],
-                |r| r.get(0),
-            )?;
-            Ok(subj)
-        })
-        .await
-        .unwrap();
-
-    let sp = space.clone();
-    let cols = columns.clone();
-    let subj = subject.clone();
-    let mut recorded_mutations = 11usize;
-    let (sample_create_id, sample_create_params, sample_edit_id, sample_edit_params) = storage
-        .transact(move |ctx| {
-            let mut s_cid = [0u8; 16];
-            let mut s_cparams = None;
-            let mut s_eid = [0u8; 16];
-            let mut s_eparams = None;
-            for i in 0..1000usize {
-                let card = hex(0x10_000 + i as u64);
-                let col = &cols[i % 10];
-                let rank = Rank::Legacy((i / 10) as u64);
-                let title = format!("Карточка {:05} P09 k1", i);
-                let description = desc(i);
-                let create_ver = format!("{subj}:{}", hex(0x100_000 + i as u64));
-                ctx.edit(&sp, |doc| {
-                    let obj = doc.put_object(ROOT, format!("card:{card}"), ObjType::Map)?;
-                    doc.put(&obj, "format", "zedone.card.v1")?;
-                    doc.put(&obj, "title", title.as_str())?;
-                    doc.put(&obj, "description", description.as_str())?;
-                    doc.put(&obj, "column", col.as_str())?;
-                    crate::ordering::put_rank(doc, &obj, &rank)?;
-                    doc.put(&obj, "completed", false)?;
-                    doc.put_object(&obj, "tags", ObjType::Map)?;
-                    doc.put(&obj, "lifecycle", "active")?;
-                    let history = doc.put_object(&obj, "history", ObjType::Map)?;
-                    crate::cards::append_version(doc, &history, &create_ver, 0, &title, &description)
-                })?;
-                let cid = next_id();
-                let cparams = zedone_core::cards::CreateCard {
-                    space: sp.clone(),
-                    card: card.clone(),
-                    column: col.clone(),
-                    title: title.clone(),
-                    description: description.clone(),
-                };
-                let ckey = replay::canonical_json(&("zedone.command.v1", subj.as_str(), cid))?;
-                let creq = replay::canonical_json(&(1, "card.create", &cparams))?;
-                let cres = serde_json::to_vec(&serde_json::json!({
-                    "space": sp, "card": card, "titles": [title], "descriptions": [description],
-                    "columns": [col], "positions": [rank], "completed": [false], "placements": [],
-                    "tags": [], "state": "active", "deletion_groups": [], "deletion_conflict": false,
-                    "version": vec![0u8; 32]
-                }))
-                .unwrap();
-                ctx.record(
-                    &ckey,
-                    &replay::RecordedCommand {
-                        request: creq,
-                        result: cres,
-                    },
-                )?;
-                if i == 0 {
-                    s_cid = cid;
-                    s_cparams = Some(cparams);
-                }
-                if (i / 10).is_multiple_of(5) {
-                    for edit in 1..=10u64 {
-                        let new_title = format!("{title} · {edit}");
-                        let ver_id =
-                            format!("{subj}:{}", hex(0x1_000_000 + (i as u64) * 16 + edit));
-                        let card_obj = crate::cards::object(ctx.read().document(&sp)?, &card)?;
-                        let hist_obj =
-                            crate::cards::map(ctx.read().document(&sp)?, &card_obj, "history")?;
-                        ctx.edit(&sp, |doc| {
-                            doc.put(&card_obj, "title", new_title.as_str())?;
-                            doc.put(&card_obj, "description", description.as_str())?;
-                            crate::cards::append_version(
-                                doc,
-                                &hist_obj,
-                                &ver_id,
-                                edit,
-                                &new_title,
-                                &description,
-                            )
-                        })?;
-                        let eid = next_id();
-                        let eparams = zedone_core::cards::EditCard {
-                            space: sp.clone(),
-                            card: card.clone(),
-                            title: new_title.clone(),
-                            description: description.clone(),
-                            expected: StateVersion([edit as u8; 32]),
-                        };
-                        let ekey =
-                            replay::canonical_json(&("zedone.command.v1", subj.as_str(), eid))?;
-                        let ereq = replay::canonical_json(&(1, "card.edit", &eparams))?;
-                        let eres = serde_json::to_vec(&serde_json::json!({
-                            "space": sp, "card": card, "titles": [new_title], "descriptions": [description],
-                            "columns": [col], "positions": [rank], "completed": [false], "placements": [],
-                            "tags": [], "state": "active", "deletion_groups": [], "deletion_conflict": false,
-                            "version": vec![edit as u8; 32]
-                        }))
-                        .unwrap();
-                        ctx.record(
-                            &ekey,
-                            &replay::RecordedCommand {
-                                request: ereq,
-                                result: eres,
-                            },
-                        )?;
-                        if i == 0 && edit == 10 {
-                            s_eid = eid;
-                            s_eparams = Some(eparams);
-                        }
-                    }
-                }
-                if i % 10 == 9 {
-                    let group = format!(
-                        "trash:{}:{}",
-                        hex(0x2_000_000 + i as u64),
-                        hex(0x3_000_000 + i as u64)
-                    );
-                    let card_obj = crate::cards::object(ctx.read().document(&sp)?, &card)?;
-                    ctx.edit(&sp, |doc| {
-                        doc.put(&card_obj, "lifecycle", group.as_str())?;
-                        Ok(())
-                    })?;
-                    let tid = next_id();
-                    let tparams = zedone_core::cards::TrashCard {
-                        space: sp.clone(),
-                        card: card.clone(),
-                        expected: StateVersion([9u8; 32]),
-                    };
-                    let tkey = replay::canonical_json(&("zedone.command.v1", subj.as_str(), tid))?;
-                    let treq = replay::canonical_json(&(1, "card.trash", &tparams))?;
-                    let tres = serde_json::to_vec(&serde_json::json!({
-                        "space": sp, "card": card, "titles": [title], "descriptions": [description],
-                        "columns": [col], "positions": [rank], "completed": [false], "placements": [],
-                        "tags": [], "state": "trashed", "deletion_groups": [group], "deletion_conflict": false,
-                        "version": vec![9u8; 32]
-                    }))
-                    .unwrap();
-                    ctx.record(
-                        &tkey,
-                        &replay::RecordedCommand {
-                            request: treq,
-                            result: tres,
-                        },
-                    )?;
-                }
-            }
-            Ok((
-                s_cid,
-                s_cparams.unwrap(),
-                s_eid,
-                s_eparams.unwrap(),
-            ))
-        })
-        .await
-        .unwrap();
-    recorded_mutations += 1000 + 2000 + 100;
-
-    let (rows_before_reads, bytes_before_reads): (i64, i64) = storage
-        .read(|ctx| {
-            Ok(ctx.connection().query_row(
-                "SELECT count(*), coalesce(sum(length(request) + length(result)), 0) FROM command_results",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?)
-        })
-        .await
-        .unwrap();
-    assert_eq!(rows_before_reads as usize, recorded_mutations);
-
-    let a = admin.clone();
-    let sp = space.clone();
-    let export = storage
-        .transact(move |ctx| {
-            Ok(zedone_core::snapshots::export(
-                ctx,
-                &a.credential(),
-                &TestClock,
-                &zedone_core::wire::CommandRequest {
-                    id: next_id(),
-                    operation: zedone_core::snapshots::ExportSpace::NAME.into(),
-                    parameters: zedone_core::snapshots::ExportSpace { space: sp },
-                },
-            )?)
-        })
-        .await
-        .unwrap();
-    assert!(!export.replayed);
-    assert!(export.result.archive.len() > 20_000_000);
-
-    for cycle in 0..30usize {
-        let a = admin.clone();
-        let sp = space.clone();
-        let target_card = hex(0x10_000 + (cycle % 10) as u64);
-        storage
-            .transact(move |ctx| {
-                assert!(
-                    !zedone_core::spaces::list(
-                        ctx,
-                        &a.credential(),
-                        &TestClock,
-                        &zedone_core::wire::CommandRequest {
-                            id: next_id(),
-                            operation: "space.list".into(),
-                            parameters: zedone_core::spaces::ListSpaces {
-                                include_trashed: true,
-                                include_contents: None,
-                            },
-                        },
-                    )?
-                    .replayed
-                );
-                assert!(
-                    !zedone_core::spaces::read(
-                        ctx,
-                        &a.credential(),
-                        &TestClock,
-                        &zedone_core::wire::CommandRequest {
-                            id: next_id(),
-                            operation: "space.read".into(),
-                            parameters: zedone_core::spaces::ReadSpace {
-                                space: sp.clone(),
-                                include_column_contents: None,
-                            },
-                        },
-                    )?
-                    .replayed
-                );
-                assert!(
-                    !zedone_core::columns::list(
-                        ctx,
-                        &a.credential(),
-                        &TestClock,
-                        &zedone_core::wire::CommandRequest {
-                            id: next_id(),
-                            operation: "column.list".into(),
-                            parameters: zedone_core::columns::ListColumns {
-                                space: sp.clone(),
-                                include_trashed: true,
-                            },
-                        },
-                    )?
-                    .replayed
-                );
-                assert!(
-                    !zedone_core::cards::list(
-                        ctx,
-                        &a.credential(),
-                        &TestClock,
-                        &zedone_core::wire::CommandRequest {
-                            id: next_id(),
-                            operation: "card.list".into(),
-                            parameters: zedone_core::cards::ListCards {
-                                space: sp.clone(),
-                                include_trashed: true,
-                            },
-                        },
-                    )?
-                    .replayed
-                );
-                assert!(
-                    !zedone_core::tags::list(
-                        ctx,
-                        &a.credential(),
-                        &TestClock,
-                        &zedone_core::wire::CommandRequest {
-                            id: next_id(),
-                            operation: "tag.list".into(),
-                            parameters: zedone_core::tags::ListTags {
-                                space: sp.clone(),
-                                include_deleted: false,
-                            },
-                        },
-                    )?
-                    .replayed
-                );
-                assert!(
-                    !zedone_core::card_history::history(
-                        ctx,
-                        &a.credential(),
-                        &TestClock,
-                        &zedone_core::wire::CommandRequest {
-                            id: next_id(),
-                            operation: "card.history".into(),
-                            parameters: zedone_core::card_history::ReadCardHistory {
-                                space: sp.clone(),
-                                card: target_card,
-                                after: None,
-                                limit: 100,
-                                expected: None,
-                            },
-                        },
-                    )?
-                    .replayed
-                );
-                assert!(
-                    !zedone_core::search::search(
-                        ctx,
-                        &a.credential(),
-                        &TestClock,
-                        &zedone_core::wire::CommandRequest {
-                            id: next_id(),
-                            operation: "card.search".into(),
-                            parameters: zedone_core::search::SearchCards {
-                                query: "P09 k1".into(),
-                                scope: zedone_core::search::SearchScope::space(sp),
-                            },
-                        },
-                    )?
-                    .replayed
-                );
-                Ok(())
-            })
-            .await
-            .unwrap();
-    }
-
-    let (rows_after_reads, req_bytes, res_bytes, changes_rows, changes_bytes): (
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-    ) = storage
-        .read(|ctx| {
-            let (rows, req_b, res_b): (i64, i64, i64) = ctx.connection().query_row(
-                "SELECT count(*), coalesce(sum(length(request)), 0), coalesce(sum(length(result)), 0) FROM command_results",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )?;
-            let (c_rows, c_bytes): (i64, i64) = ctx.connection().query_row(
-                "SELECT count(*), coalesce(sum(length(bytes)), 0) FROM changes",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?;
-            Ok((rows, req_b, res_b, c_rows, c_bytes))
-        })
-        .await
-        .unwrap();
-    assert_eq!(rows_after_reads, rows_before_reads);
-    assert_eq!(req_bytes + res_bytes, bytes_before_reads);
-
-    storage.shutdown().await.unwrap();
-    let db_file_bytes = std::fs::metadata(&db).unwrap().len();
-
-    let storage = Storage::open(&db).await.unwrap();
-    let a = admin.clone();
-    let cparams = sample_create_params;
-    let replay_create = storage
-        .transact(move |ctx| {
-            Ok(zedone_core::cards::create(
-                ctx,
-                &a.credential(),
-                &TestClock,
-                &zedone_core::wire::CommandRequest {
-                    id: sample_create_id,
-                    operation: "card.create".into(),
-                    parameters: cparams,
-                },
-            )?)
-        })
-        .await
-        .unwrap();
-    assert!(replay_create.replayed);
-
-    let a = admin.clone();
-    let mut bad_edit = sample_edit_params;
-    bad_edit.title = "Tampered".into();
-    let mismatch = storage
-        .transact(move |ctx| {
-            Ok(zedone_core::cards::edit(
-                ctx,
-                &a.credential(),
-                &TestClock,
-                &zedone_core::wire::CommandRequest {
-                    id: sample_edit_id,
-                    operation: "card.edit".into(),
-                    parameters: bad_edit,
-                },
-            )?)
-        })
-        .await;
-    assert_code(mismatch, ErrorCode::CommandMismatch);
-    storage.shutdown().await.unwrap();
-
-    let amplification_ratio = (req_bytes + res_bytes) as f64 / changes_bytes as f64;
-    assert!(amplification_ratio < 1.0);
-    let artifact = serde_json::json!({
-        "issue": "#173",
-        "decision": "DEC-009 / ADR-0098",
-        "profile": "k1",
-        "baseline_before": {
-            "total_db_bytes": 4_916_502_528_u64,
-            "command_results_rows": 6173,
-            "command_results_request_bytes": 15_682_321_u64,
-            "command_results_result_bytes": 4_853_343_048_u64,
-            "changes_rows": 3231,
-            "changes_bytes": 20_242_085_u64,
-            "amplification_ratio": 240.54
-        },
-        "after": {
-            "total_db_bytes": db_file_bytes,
-            "command_results_rows": rows_after_reads,
-            "command_results_request_bytes": req_bytes,
-            "command_results_result_bytes": res_bytes,
-            "read_only_added_rows": rows_after_reads - rows_before_reads,
-            "read_only_added_bytes": (req_bytes + res_bytes) - bytes_before_reads,
-            "changes_rows": changes_rows,
-            "changes_bytes": changes_bytes,
-            "amplification_ratio": amplification_ratio,
-            "export_hex_len": export.result.archive.len(),
-            "replay_after_restart_ok": true,
-            "command_mismatch_refused": true
-        }
-    });
-    println!(
-        "DEC_009_ARTIFACT_JSON={}",
-        serde_json::to_string_pretty(&artifact).unwrap()
-    );
 }

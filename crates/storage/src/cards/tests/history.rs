@@ -680,6 +680,7 @@ async fn autosave_and_restoration_rollback_text_pending_history_and_receipt_toge
 }
 
 #[test]
+#[ignore]
 fn history_crash_child() {
     let Ok(path) = std::env::var("ZEDONE_HISTORY_CRASH_DB") else {
         return;
@@ -725,6 +726,7 @@ async fn real_process_exit_during_series_recovery_preserves_one_version_and_fres
         storage.shutdown().await.unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
+                "--ignored",
                 "--exact",
                 "cards::tests::history::history_crash_child",
                 "--nocapture",

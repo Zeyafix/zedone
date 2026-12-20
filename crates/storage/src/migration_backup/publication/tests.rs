@@ -473,6 +473,7 @@ async fn dropped_response_keeps_committed_witness_for_reconciliation() {
 }
 
 #[tokio::test]
+#[ignore]
 async fn crash_child() {
     let Ok(root) = std::env::var("ZEDONE_BACKUP_CRASH_ROOT") else {
         return;
@@ -649,6 +650,7 @@ async fn process_termination_restart_never_promotes_an_uncommitted_candidate() {
         storage.shutdown().await.unwrap();
         let status = Command::new(std::env::current_exe().unwrap())
             .args([
+                "--ignored",
                 "--exact",
                 "migration_backup::publication::tests::crash_child",
                 "--nocapture",

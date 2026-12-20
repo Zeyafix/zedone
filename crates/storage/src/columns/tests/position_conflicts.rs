@@ -3,47 +3,13 @@ use zedone_core::{
     cards::{self, CardStore, CreateCard, SetCardCompleted},
     column_positions::{self, InspectColumnPositions, ResolveColumnPosition},
     ordering::{self, MoveColumn},
-    sync::SyncStore,
 };
 
 async fn copy(db: &Storage, path: std::path::PathBuf, admin: &Arc<PendingAccess>) -> Storage {
-    let page = db
-        .transact(|tx| crate::sync_engine::page(tx.read().document(&sid(1))?, &sid(1), &vec![]))
-        .await
-        .unwrap();
-    let remote = Storage::open(path).await.unwrap();
-    let owner = admin.clone();
-    remote
-        .transact(move |tx| {
-            tx.bootstrap_access(&owner)?;
-            let selection = tx.read().sync_selection(&sid(1), &sid(99))?;
-            tx.set_sync_selected(&sid(1), &sid(99), true, selection.version)?;
-            tx.receive_sync_page(&sid(1), &sid(99), owner.subject(), &page)
-        })
-        .await
-        .unwrap();
-    remote
+    crate::test_support::copy_space(db, path, admin, &sid(1)).await
 }
 async fn exchange(a: &Storage, b: &Storage) {
-    let mut pages = Vec::new();
-    for db in [a, b] {
-        pages.push(
-            db.transact(|tx| {
-                crate::sync_engine::page(tx.read().document(&sid(1))?, &sid(1), &vec![])
-            })
-            .await
-            .unwrap(),
-        );
-    }
-    for (db, page) in [(a, pages.remove(1)), (b, pages.remove(0))] {
-        db.transact(move |tx| {
-            tx.push_sync(&sid(1), "test", &vec![], &page.changes)?;
-            tx.push_sync(&sid(1), "test", &vec![], &page.changes)?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    }
+    crate::test_support::exchange_space(a, b, &sid(1)).await;
 }
 async fn move_to(
     db: &Storage,

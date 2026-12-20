@@ -331,6 +331,7 @@ async fn a_crash_before_or_after_commit_recovers_without_losing_prior_files_or_r
         db.shutdown().await.unwrap();
         let status = Command::new(std::env::current_exe().unwrap())
             .args([
+                "--ignored",
                 "--exact",
                 "daily_backup::tests::daily_crash_child",
                 "--nocapture",
@@ -361,6 +362,7 @@ async fn a_crash_before_or_after_commit_recovers_without_losing_prior_files_or_r
     }
 }
 #[tokio::test]
+#[ignore]
 async fn daily_crash_child() {
     let Some(dir) = std::env::var_os("ZEDONE_DAILY_CHILD") else {
         return;

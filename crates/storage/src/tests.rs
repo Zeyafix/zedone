@@ -834,7 +834,7 @@ async fn abrupt_process_exit_recovers_all_or_nothing_at_every_boundary() {
         storage.shutdown().await.unwrap();
         let path = dir.path().join("device.db");
         let status = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "tests::crash_child", "--nocapture"])
+            .args(["--ignored", "--exact", "tests::crash_child", "--nocapture"])
             .env("ZEDONE_STORAGE_CRASH_DB", &path)
             .env("ZEDONE_STORAGE_CRASH_STAGE", format!("{stage:?}"))
             .status()
@@ -857,6 +857,7 @@ async fn abrupt_process_exit_recovers_all_or_nothing_at_every_boundary() {
 }
 
 #[tokio::test]
+#[ignore]
 async fn crash_child() {
     let Some(path) = std::env::var_os("ZEDONE_STORAGE_CRASH_DB") else {
         return;

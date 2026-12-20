@@ -373,6 +373,7 @@ async fn preflight_does_not_create_missing_or_initialize_empty_files() {
 }
 
 #[test]
+#[ignore]
 fn hot_journal_child() {
     let Some(path) = std::env::var_os("ZEDONE_SCHEMA_HOT_JOURNAL_CHILD") else {
         return;
@@ -394,7 +395,12 @@ async fn readonly_preflight_does_not_roll_back_a_future_database_hot_journal() {
     connection.pragma_update(None, "user_version", 99).unwrap();
     connection.close().unwrap();
     let status = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "schema::tests::hot_journal_child", "--nocapture"])
+        .args([
+            "--ignored",
+            "--exact",
+            "schema::tests::hot_journal_child",
+            "--nocapture",
+        ])
         .env("ZEDONE_SCHEMA_HOT_JOURNAL_CHILD", &path)
         .status()
         .unwrap();

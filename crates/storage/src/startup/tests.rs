@@ -494,6 +494,7 @@ async fn cancelled_wait_retains_one_attempt_and_retry_waits_for_its_result() {
 }
 
 #[test]
+#[ignore]
 fn migration_crash_child() {
     let Ok(root) = std::env::var("ZEDONE_MIGRATION_CRASH_ROOT") else {
         return;
@@ -529,6 +530,7 @@ async fn process_crash_restarts_at_source_or_target_and_never_commits_intermedia
         let (root, path, options) = fixture();
         let output = Command::new(std::env::current_exe().unwrap())
             .args([
+                "--ignored",
                 "--exact",
                 "startup::tests::migration_crash_child",
                 "--nocapture",

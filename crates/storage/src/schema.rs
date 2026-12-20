@@ -194,6 +194,22 @@ fn check_integrity_with(connection: &Connection, pragma: &str) -> StorageResult<
     Ok(())
 }
 
+const SQLITE_HEADER_BYTES: usize = 100;
+const SQLITE_HEADER_FILE_CHANGE_COUNTER: std::ops::Range<usize> = 24..28;
+const SQLITE_HEADER_DATABASE_SIZE_PAGES: std::ops::Range<usize> = 28..32;
+const SQLITE_HEADER_VERSION_VALID_FOR: std::ops::Range<usize> = 92..96;
+
+fn read_sqlite_header_u32(
+    header: &[u8; SQLITE_HEADER_BYTES],
+    range: std::ops::Range<usize>,
+) -> u32 {
+    u32::from_be_bytes(
+        header[range]
+            .try_into()
+            .expect("4-byte SQLite header field"),
+    )
+}
+
 fn check_file_bounds(connection: &Connection, path: Option<&Path>) -> StorageResult<()> {
     let page_count: i64 = connection.pragma_query_value(None, "page_count", |r| r.get(0))?;
     let page_size: i64 = connection.pragma_query_value(None, "page_size", |r| r.get(0))?;
@@ -224,19 +240,19 @@ fn check_file_bounds(connection: &Connection, path: Option<&Path>) -> StorageRes
             if main_len < expected_bytes {
                 return Err(StorageError::InvalidDatabase);
             }
-            if main_len >= 100 {
+            if main_len >= SQLITE_HEADER_BYTES as u64 {
                 let mut file =
                     std::fs::File::open(&db_path).map_err(|_| StorageError::Unavailable)?;
-                let mut header = [0u8; 100];
+                let mut header = [0u8; SQLITE_HEADER_BYTES];
                 std::io::Read::read_exact(&mut file, &mut header)
                     .map_err(|_| StorageError::Unavailable)?;
                 let change_counter =
-                    u32::from_be_bytes([header[24], header[25], header[26], header[27]]);
-                let header_pages = u64::from(u32::from_be_bytes([
-                    header[28], header[29], header[30], header[31],
-                ]));
-                let valid_for =
-                    u32::from_be_bytes([header[92], header[93], header[94], header[95]]);
+                    read_sqlite_header_u32(&header, SQLITE_HEADER_FILE_CHANGE_COUNTER);
+                let header_pages = u64::from(read_sqlite_header_u32(
+                    &header,
+                    SQLITE_HEADER_DATABASE_SIZE_PAGES,
+                ));
+                let valid_for = read_sqlite_header_u32(&header, SQLITE_HEADER_VERSION_VALID_FOR);
                 if header_pages > 0 && change_counter == valid_for {
                     let header_bytes = header_pages
                         .checked_mul(page_size as u64)

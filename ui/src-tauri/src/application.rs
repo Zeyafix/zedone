@@ -128,38 +128,22 @@ async fn dispatch(
     State(application): State<Arc<Application>>,
     headers: HeaderMap,
     body: Result<Bytes, axum::extract::rejection::BytesRejection>,
-) -> Json<CommandResponse<serde_json::Value>> {
+) -> (
+    [(&'static str, &'static str); 2],
+    Json<CommandResponse<serde_json::Value>>,
+) {
     let result = async {
-        if headers.contains_key("origin")
-            || headers.contains_key("sec-fetch-site")
+        zedone_adapters::http::validate_origin(&headers, None)?;
+        if headers.contains_key("sec-fetch-site")
             || headers.get_all("host").iter().count() != 1
             || headers.get("host").and_then(|h| h.to_str().ok()) != Some("zedone.invalid")
-            || headers.get_all("authorization").iter().count() != 1
         {
-            return Err(CommandError {
-                code: ErrorCode::AccessDenied,
-            });
+            return Err(CommandError::new(ErrorCode::AccessDenied));
         }
-        if headers.get_all("content-type").iter().count() != 1
-            || headers.get("content-type").and_then(|h| h.to_str().ok()) != Some("application/json")
-        {
-            return Err(CommandError {
-                code: ErrorCode::InvalidRequest,
-            });
-        }
-        let key = headers
-            .get("authorization")
-            .and_then(|h| h.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .ok_or(CommandError {
-                code: ErrorCode::AccessDenied,
-            })?;
-        let request: Request = serde_json::from_slice(&body.map_err(|_| CommandError {
-            code: ErrorCode::InvalidRequest,
-        })?)
-        .map_err(|_| CommandError {
-            code: ErrorCode::InvalidRequest,
-        })?;
+        let key = zedone_adapters::http::extract_authorization(&headers, "Bearer ")?;
+        zedone_adapters::http::require_json_content_type(&headers, false)?;
+        let request: Request = serde_json::from_slice(&body.map_err(|_| CommandError::invalid())?)
+            .map_err(|_| CommandError::invalid())?;
         application
             .execute(request.action, key)
             .await
@@ -169,5 +153,5 @@ async fn dispatch(
             })
     }
     .await;
-    Json(result.into())
+    (zedone_adapters::http::SECURITY_HEADERS, Json(result.into()))
 }

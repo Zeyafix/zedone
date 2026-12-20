@@ -22,12 +22,7 @@ impl<S: SecretStore> CleanupSecrets for SecretCleaner<S> {
     }
     fn erase(&self) -> Pin<Box<dyn Future<Output = Result<(), CommandError>> + Send + '_>> {
         Box::pin(async {
-            for slot in [
-                Slot::PendingPairing,
-                Slot::ConnectedPairing,
-                Slot::OutgoingInvitation,
-                Slot::ChannelIdentity,
-            ] {
+            for slot in Slot::ALL {
                 self.store.remove(slot).await.map_err(|_| unavailable())?;
             }
             Ok(())
@@ -204,35 +199,12 @@ impl Maintenance {
             .map_err(|_| unavailable())?
             .cleanup_can_reopen()
             .map_err(CommandError::from)?;
-        if reopen {
-            match Storage::open(self.path.clone()).await {
-                Ok(db) => {
-                    if db.recover_editing_sessions().await.is_err() {
-                        let _ = db.shutdown().await;
-                        self.engine
-                            .lock()
-                            .map_err(|_| unavailable())?
-                            .cleanup_reopen_failed()
-                            .map_err(CommandError::from)?;
-                    } else {
-                        let mut service = Service::new(db);
-                        if self.cleanup_background {
-                            service = service.with_daily_backups();
-                        }
-                        if self.reopen_updates {
-                            service = service.with_github_updates();
-                        }
-                        *self.service.lock().map_err(|_| unavailable())? = Some(service);
-                        self.generation.fetch_add(1, Ordering::AcqRel);
-                    }
-                }
-                Err(_) => self
-                    .engine
-                    .lock()
-                    .map_err(|_| unavailable())?
-                    .cleanup_reopen_failed()
-                    .map_err(CommandError::from)?,
-            }
+        if reopen && self.reopen_service().await.is_err() {
+            self.engine
+                .lock()
+                .map_err(|_| unavailable())?
+                .cleanup_reopen_failed()
+                .map_err(CommandError::from)?;
         }
         self.cleanup_gate.store(false, Ordering::Release);
         Ok(())

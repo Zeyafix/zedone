@@ -186,6 +186,14 @@ export const nativeScenarios = Object.freeze([
     expectedMarkers: ["INSTRUMENTATION_RESULT: zedone_snapshot_streams=passed", "INSTRUMENTATION_CODE: -1"],
   },
   {
+    id: "android-backup-trees",
+    suite: "android",
+    flow: "recovery",
+    kind: "android-instrument",
+    instrumentationArgs: ["-e", "backup_trees_probe", "true"],
+    expectedMarkers: ["INSTRUMENTATION_RESULT: zedone_backup_trees=passed", "INSTRUMENTATION_CODE: -1"],
+  },
+  {
     id: "android-native-host",
     suite: "android",
     flow: "shell",

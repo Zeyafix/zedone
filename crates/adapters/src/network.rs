@@ -65,8 +65,7 @@ pub async fn local_command_for(
         .map_err(|_| ErrorCode::InvalidRequest)?;
     if !address.ip().is_loopback()
         || body.len() > crate::MAX_REQUEST_BYTES
-        || key.len() != 64
-        || !key.bytes().all(|b| b.is_ascii_hexdigit())
+        || crate::decode_key(key).is_err()
     {
         return Err(ErrorCode::InvalidRequest);
     }

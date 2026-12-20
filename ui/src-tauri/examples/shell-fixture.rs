@@ -14,12 +14,7 @@ async fn main() {
             namespace,
             &directory.join("host-locks"),
         );
-        for slot in [
-            Slot::ChannelIdentity,
-            Slot::PendingPairing,
-            Slot::ConnectedPairing,
-            Slot::OutgoingInvitation,
-        ] {
+        for slot in Slot::ALL {
             store.remove(slot).await.unwrap();
         }
         return;

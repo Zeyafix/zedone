@@ -2,7 +2,7 @@ use axum::{
     Json, Router,
     body::to_bytes,
     extract::{Path, Request, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::post,
 };
@@ -14,6 +14,55 @@ use zedone_core::{
 mod import_stream;
 
 use crate::Service;
+
+pub const SECURITY_HEADERS: [(&str, &str); 2] = [
+    ("cache-control", "no-store"),
+    ("x-content-type-options", "nosniff"),
+];
+
+pub fn validate_origin(headers: &HeaderMap, allowed: Option<&str>) -> Result<(), CommandError> {
+    let origins = headers.get_all("origin").iter().collect::<Vec<_>>();
+    if !origins.is_empty() && (origins.len() != 1 || origins[0].to_str().ok() != allowed) {
+        return Err(CommandError::new(ErrorCode::AccessDenied));
+    }
+    Ok(())
+}
+
+pub fn extract_authorization<'a>(
+    headers: &'a HeaderMap,
+    scheme_prefix: &str,
+) -> Result<&'a str, CommandError> {
+    if headers.get_all("authorization").iter().count() != 1 {
+        return Err(CommandError::new(ErrorCode::AccessDenied));
+    }
+    headers
+        .get("authorization")
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.strip_prefix(scheme_prefix))
+        .ok_or(CommandError::new(ErrorCode::AccessDenied))
+}
+
+pub fn require_json_content_type(
+    headers: &HeaderMap,
+    allow_parameters: bool,
+) -> Result<(), CommandError> {
+    if headers.get_all("content-type").iter().count() != 1 {
+        return Err(CommandError::invalid());
+    }
+    let raw = headers
+        .get("content-type")
+        .and_then(|h| h.to_str().ok())
+        .ok_or_else(CommandError::invalid)?;
+    let matches = if allow_parameters {
+        raw.split(';').next().map(str::trim) == Some("application/json")
+    } else {
+        raw == "application/json"
+    };
+    if !matches {
+        return Err(CommandError::invalid());
+    }
+    Ok(())
+}
 
 pub fn router(service: Service) -> Router {
     router_with_origin(service, None)
@@ -67,28 +116,13 @@ async fn dispatch(
 async fn command(state: HttpState, request: Request, operation: &str) -> Response {
     let (parts, body) = request.into_parts();
     let headers = parts.headers;
-    let origins = headers.get_all("origin").iter().collect::<Vec<_>>();
-    if (!origins.is_empty()
-        && (origins.len() != 1 || origins[0].to_str().ok() != state.browser_origin.as_deref()))
-        || headers.get_all("authorization").iter().count() != 1
-    {
+    if validate_origin(&headers, state.browser_origin.as_deref()).is_err() {
         return failure(ErrorCode::AccessDenied);
     }
-    let Some(key) = headers
-        .get("authorization")
-        .and_then(|h| h.to_str().ok())
-        .and_then(|h| h.strip_prefix("Bearer "))
-    else {
+    let Ok(key) = extract_authorization(&headers, "Bearer ") else {
         return failure(ErrorCode::AccessDenied);
     };
-    if headers.get_all("content-type").iter().count() != 1
-        || headers
-            .get("content-type")
-            .and_then(|h| h.to_str().ok())
-            .and_then(|h| h.split(';').next())
-            .map(str::trim)
-            != Some("application/json")
-    {
+    if require_json_content_type(&headers, true).is_err() {
         return failure(ErrorCode::InvalidRequest);
     }
     if operation == "space.import" {
@@ -160,15 +194,7 @@ fn failure(code: ErrorCode) -> Response {
     respond(Err(CommandError { code }).into())
 }
 fn respond(response: CommandResponse<serde_json::Value>) -> Response {
-    (
-        StatusCode::OK,
-        [
-            ("cache-control", "no-store"),
-            ("x-content-type-options", "nosniff"),
-        ],
-        Json(response),
-    )
-        .into_response()
+    (StatusCode::OK, SECURITY_HEADERS, Json(response)).into_response()
 }
 fn respond_json(body: String) -> Response {
     (

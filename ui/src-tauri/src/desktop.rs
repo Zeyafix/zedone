@@ -42,12 +42,9 @@ pub fn owner_key(directory: &Path) -> Result<String> {
     read_key(&directory.join("zedone.sqlite.maintenance/owner.json"))
 }
 fn decode_key(key: &str) -> Result<Vec<u8>> {
-    if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("invalid key".into());
-    }
-    (0..32)
-        .map(|i| u8::from_str_radix(&key[i * 2..i * 2 + 2], 16).map_err(Into::into))
-        .collect()
+    zedone_adapters::decode_key(key)
+        .map(|bytes| bytes.to_vec())
+        .map_err(|_| "invalid key".into())
 }
 pub async fn control(
     directory: &Path,

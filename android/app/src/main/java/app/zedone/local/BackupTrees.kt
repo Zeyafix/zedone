@@ -1,6 +1,7 @@
 package app.zedone.local
 
 import android.content.ContentResolver
+import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract as Docs
@@ -10,8 +11,42 @@ import org.json.JSONObject
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.security.MessageDigest
 import java.util.UUID
+
+internal interface TreeResolver {
+    fun hasReadPermission(tree: Uri): Boolean
+    fun query(uri: Uri, projection: Array<String>): Cursor?
+    fun openInputStream(uri: Uri): InputStream?
+    fun openFileDescriptor(uri: Uri, mode: String): ParcelFileDescriptor?
+    fun createDocument(parentUri: Uri, mimeType: String, displayName: String): Uri?
+    fun renameDocument(documentUri: Uri, displayName: String): Uri?
+    fun deleteDocument(documentUri: Uri): Boolean
+}
+
+private class ContentResolverTreeResolver(private val resolver: ContentResolver) : TreeResolver {
+    override fun hasReadPermission(tree: Uri): Boolean =
+        resolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission }
+
+    override fun query(uri: Uri, projection: Array<String>): Cursor? =
+        resolver.query(uri, projection, null, null, null)
+
+    override fun openInputStream(uri: Uri): InputStream? =
+        resolver.openInputStream(uri)
+
+    override fun openFileDescriptor(uri: Uri, mode: String): ParcelFileDescriptor? =
+        resolver.openFileDescriptor(uri, mode)
+
+    override fun createDocument(parentUri: Uri, mimeType: String, displayName: String): Uri? =
+        Docs.createDocument(resolver, parentUri, mimeType, displayName)
+
+    override fun renameDocument(documentUri: Uri, displayName: String): Uri? =
+        Docs.renameDocument(resolver, documentUri, displayName)
+
+    override fun deleteDocument(documentUri: Uri): Boolean =
+        Docs.deleteDocument(resolver, documentUri)
+}
 
 class BackupTreeArgs {
     var root: String = ""
@@ -20,6 +55,9 @@ class BackupTreeArgs {
     var bytes: List<Int>? = null
     var data: String? = null
     var stream: String? = null
+    var writeMode: String? = null
+    var sync: Boolean? = null
+    var maxBytes: Long? = null
     var limit: Int = 0
     var offset: Long = 0
 
@@ -46,6 +84,9 @@ class BackupTreeArgs {
                 bytes = bytesList
                 data = if (obj.isNull("data") || !obj.has("data")) null else obj.getString("data")
                 stream = if (obj.isNull("stream") || !obj.has("stream")) null else obj.getString("stream")
+                writeMode = if (obj.isNull("write_mode") || !obj.has("write_mode")) null else obj.getString("write_mode")
+                sync = if (obj.isNull("sync") || !obj.has("sync")) null else obj.getBoolean("sync")
+                maxBytes = if (obj.isNull("max_bytes") || !obj.has("max_bytes")) null else obj.getLong("max_bytes")
                 limit = obj.optInt("limit", 0)
                 offset = obj.optLong("offset", 0L)
             }
@@ -54,9 +95,20 @@ class BackupTreeArgs {
 }
 
 object BackupTrees {
-    private const val MAX_STREAM_CHUNK = 524288
+    const val WRITE_MODE_CREATE = "create"
+    const val WRITE_MODE_TRUNCATE = "truncate"
+    const val WRITE_MODE_APPEND = "append"
+    const val MAX_STREAM_CHUNK = 524288
     private const val MAX_BASE64_CHUNK = 699052
     private const val MAX_OPEN_STREAMS = 16
+    private const val MAX_MEASURE_BYTES = 68719476736L
+    private const val READ_CHUNK_BYTES = 65536
+    private const val MAX_INLINE_BYTES = 67108864
+    private const val HASH_BUFFER_BYTES = 262144
+    private val allowedAuthorities = setOf(
+        "com.android.externalstorage.documents",
+        "com.android.providers.downloads.documents",
+    )
     private val projection = arrayOf(
         Docs.Document.COLUMN_DOCUMENT_ID,
         Docs.Document.COLUMN_DISPLAY_NAME,
@@ -124,9 +176,9 @@ object BackupTrees {
         }
     }
 
-    private fun children(resolver: ContentResolver, tree: Uri, id: String): List<Triple<String, String, Boolean>> {
+    private fun children(resolver: TreeResolver, tree: Uri, id: String): List<Triple<String, String, Boolean>> {
         val result = ArrayList<Triple<String, String, Boolean>>()
-        resolver.query(Docs.buildChildDocumentsUriUsingTree(tree, id), projection, null, null, null)?.use { cursor ->
+        resolver.query(Docs.buildChildDocumentsUriUsingTree(tree, id), projection)?.use { cursor ->
             while (cursor.moveToNext()) {
                 require(result.size < 10000)
                 result.add(Triple(cursor.getString(0), cursor.getString(1), cursor.getString(2) == Docs.Document.MIME_TYPE_DIR))
@@ -197,8 +249,7 @@ object BackupTrees {
                 }
             }
             "close_stream" -> {
-                require(args.limit == 0 || args.limit == 1)
-                val sync = args.limit == 1
+                val sync = requireNotNull(args.sync)
                 val handle = synchronized(streams) { streams.remove(token) }
                 if (handle == null) {
                     require(!sync)
@@ -215,7 +266,13 @@ object BackupTrees {
     fun executeJson(resolver: ContentResolver, requestJson: String): String =
         execute(resolver, BackupTreeArgs.fromJson(requestJson)).toString()
 
-    fun execute(resolver: ContentResolver, args: BackupTreeArgs): JSONObject {
+    fun execute(resolver: ContentResolver, args: BackupTreeArgs): JSONObject =
+        executeWith(ContentResolverTreeResolver(resolver), args)
+
+    internal fun executeWith(
+        resolver: TreeResolver,
+        args: BackupTreeArgs,
+    ): JSONObject {
         if (args.operation == "stream_read" || args.operation == "stream_write" || args.operation == "close_stream") {
             return executeStream(args)
         }
@@ -226,10 +283,7 @@ object BackupTrees {
                 Charsets.UTF_8,
             ),
         )
-        require(
-            tree.scheme == "content" &&
-                tree.authority in setOf("com.android.externalstorage.documents", "com.android.providers.downloads.documents"),
-        )
+        require(tree.scheme == "content" && tree.authority in allowedAuthorities)
         require(
             args.path.size <= 2 && args.path.all {
                 it.length in 1..180 && it != "." && it != ".." &&
@@ -237,7 +291,7 @@ object BackupTrees {
             },
         )
         if (args.path.isEmpty() && args.operation in setOf("list", "directory")) {
-            require(resolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission })
+            require(resolver.hasReadPermission(tree))
         }
         var id = Docs.getTreeDocumentId(tree)
         var directory = true
@@ -261,7 +315,7 @@ object BackupTrees {
             "exists" -> Unit
             "directory" -> {
                 require(exists && directory)
-                resolver.query(uri, projection, null, null, null)?.use { cursor ->
+                resolver.query(uri, projection)?.use { cursor ->
                     require(cursor.moveToFirst() && cursor.getString(2) == Docs.Document.MIME_TYPE_DIR)
                 } ?: throw IOException()
             }
@@ -271,7 +325,7 @@ object BackupTrees {
                 val label = if (document.contains(":")) {
                     document.substringAfter(":").ifEmpty { "Память устройства" }
                 } else {
-                    resolver.query(uri, projection, null, null, null)?.use { cursor ->
+                    resolver.query(uri, projection)?.use { cursor ->
                         require(cursor.moveToFirst())
                         cursor.getString(1)
                     } ?: throw IOException()
@@ -287,18 +341,19 @@ object BackupTrees {
                 reply.put("entries", entries)
             }
             "measure" -> {
-                require(exists && !directory && args.offset in 1..68719476736L)
+                val maxBytes = requireNotNull(args.maxBytes)
+                require(exists && !directory && maxBytes in 1..MAX_MEASURE_BYTES)
                 val digest = MessageDigest.getInstance("SHA-256")
                 var count = 0L
                 resolver.openInputStream(uri)?.use { input ->
-                    val buffer = ByteArray(262144)
+                    val buffer = ByteArray(HASH_BUFFER_BYTES)
                     try {
                         while (true) {
                             val size = input.read(buffer)
                             if (size < 0) break
                             require(size > 0)
                             count += size
-                            require(count <= args.offset)
+                            require(count <= maxBytes)
                             digest.update(buffer, 0, size)
                         }
                     } finally {
@@ -338,23 +393,27 @@ object BackupTrees {
                 }
             }
             "open_write" -> {
-                require(args.path.isNotEmpty() && args.limit in 1..3 && args.offset >= 0)
+                val writeMode = args.writeMode
+                require(args.path.isNotEmpty() && args.offset >= 0)
                 synchronized(streams) { require(streams.size < MAX_OPEN_STREAMS) }
-                if (args.limit == 1) require(!exists && args.offset == 0L)
-                if (args.limit == 2) {
-                    require(args.offset == 0L)
-                    if (exists) require(!directory)
+                when (writeMode) {
+                    WRITE_MODE_CREATE -> require(!exists && args.offset == 0L)
+                    WRITE_MODE_TRUNCATE -> {
+                        require(args.offset == 0L)
+                        if (exists) require(!directory)
+                    }
+                    WRITE_MODE_APPEND -> require(exists && !directory)
+                    else -> throw IllegalArgumentException()
                 }
-                if (args.limit == 3) require(exists && !directory)
                 val target = if (exists) {
                     uri
                 } else {
-                    Docs.createDocument(resolver, uri, "application/octet-stream", args.path.last()) ?: throw IOException()
+                    resolver.createDocument(uri, "application/octet-stream", args.path.last()) ?: throw IOException()
                 }
-                resolver.query(target, projection, null, null, null)?.use { cursor ->
+                resolver.query(target, projection)?.use { cursor ->
                     require(cursor.moveToFirst() && cursor.getString(1) == args.path.last())
                 } ?: throw IOException()
-                val mode = if (args.limit == 3) "wa" else "rwt"
+                val mode = if (writeMode == WRITE_MODE_APPEND) "wa" else "rwt"
                 val descriptor = resolver.openFileDescriptor(target, mode) ?: throw IOException()
                 var output: FileOutputStream? = null
                 try {
@@ -376,9 +435,9 @@ object BackupTrees {
                 }
             }
             "read", "read_chunk" -> {
-                require(exists && !directory && args.limit in 1..67108864)
+                require(exists && !directory && args.limit in 1..MAX_INLINE_BYTES)
                 val bytes = if (args.operation == "read_chunk") {
-                    require(args.offset >= 0 && args.limit == 65536)
+                    require(args.offset >= 0 && args.limit == READ_CHUNK_BYTES)
                     resolver.openFileDescriptor(uri, "r")?.use { descriptor ->
                         FileInputStream(descriptor.fileDescriptor).use { input ->
                             if (args.offset > 0) input.channel.position(args.offset)
@@ -417,7 +476,7 @@ object BackupTrees {
             "append" -> {
                 require(exists && !directory && args.offset >= 0)
                 val bytes = args.bytes ?: throw IOException()
-                require(bytes.size <= 65536 && bytes.all { it in 0..255 })
+                require(bytes.size <= READ_CHUNK_BYTES && bytes.all { it in 0..255 })
                 resolver.openFileDescriptor(uri, "wa")?.use { descriptor ->
                     FileOutputStream(descriptor.fileDescriptor).use { output ->
                         require(output.channel.size() == args.offset)
@@ -435,19 +494,18 @@ object BackupTrees {
                 val target = if (exists) {
                     uri
                 } else {
-                    Docs.createDocument(
-                        resolver,
+                    resolver.createDocument(
                         uri,
                         if (writing) "application/octet-stream" else Docs.Document.MIME_TYPE_DIR,
                         args.path.last(),
                     ) ?: throw IOException()
                 }
-                resolver.query(target, projection, null, null, null)?.use { cursor ->
+                resolver.query(target, projection)?.use { cursor ->
                     require(cursor.moveToFirst() && cursor.getString(1) == args.path.last())
                 } ?: throw IOException()
                 if (writing) {
                     val input = args.bytes ?: throw IOException()
-                    require(input.size <= 67108864 && input.all { it in 0..255 })
+                    require(input.size <= MAX_INLINE_BYTES && input.all { it in 0..255 })
                     val bytes = ByteArray(input.size) { input[it].toByte() }
                     try {
                         resolver.openFileDescriptor(target, "rwt")?.use { descriptor ->
@@ -466,7 +524,7 @@ object BackupTrees {
                 require(exists && args.path.isNotEmpty())
                 require(directory == (args.operation == "remove_dir"))
                 if (directory) require(children(resolver, tree, id).isEmpty())
-                require(Docs.deleteDocument(resolver, uri))
+                require(resolver.deleteDocument(uri))
             }
             "rename_file" -> {
                 require(exists && !directory && args.path.isNotEmpty())
@@ -475,40 +533,44 @@ object BackupTrees {
                 val name = String(ByteArray(raw.size) { raw[it].toByte() }, Charsets.UTF_8)
                 require(name != "." && name != ".." && name.all { it.isLetterOrDigit() || it in "-._" })
                 require(children(resolver, tree, parentId).none { it.second == name })
-                val renamed = Docs.renameDocument(resolver, uri, name) ?: throw IOException()
-                resolver.query(renamed, projection, null, null, null)?.use { cursor ->
+                val renamed = resolver.renameDocument(uri, name) ?: throw IOException()
+                resolver.query(renamed, projection)?.use { cursor ->
                     require(cursor.moveToFirst() && cursor.getString(1) == name && cursor.getString(2) != Docs.Document.MIME_TYPE_DIR)
                 } ?: throw IOException()
             }
             "cleanup_capable" -> {
                 require(exists && !directory && args.path.isNotEmpty())
-                resolver.query(uri, arrayOf(Docs.Document.COLUMN_FLAGS), null, null, null)?.use { cursor ->
+                resolver.query(uri, arrayOf(Docs.Document.COLUMN_FLAGS))?.use { cursor ->
                     require(cursor.moveToFirst())
                     val flags = cursor.getInt(0)
                     require(flags and Docs.Document.FLAG_SUPPORTS_RENAME != 0 && flags and Docs.Document.FLAG_SUPPORTS_DELETE != 0)
                 } ?: throw IOException()
             }
             "remove_checked" -> {
-                require(exists && !directory && args.path.isNotEmpty() && args.offset in 0..68719476736L)
+                val expectedBytes = requireNotNull(args.maxBytes)
+                require(exists && !directory && args.path.isNotEmpty() && expectedBytes in 0..MAX_MEASURE_BYTES)
                 val expected = args.bytes ?: throw IOException()
                 require(expected.size == 32 && expected.all { it in 0..255 })
                 val digest = MessageDigest.getInstance("SHA-256")
                 var count = 0L
                 resolver.openInputStream(uri)?.use { input ->
-                    val buffer = ByteArray(262144)
-                    while (true) {
-                        val size = input.read(buffer)
-                        if (size < 0) break
-                        require(size > 0)
-                        count += size
-                        require(count <= args.offset)
-                        digest.update(buffer, 0, size)
+                    val buffer = ByteArray(HASH_BUFFER_BYTES)
+                    try {
+                        while (true) {
+                            val size = input.read(buffer)
+                            if (size < 0) break
+                            require(size > 0)
+                            count += size
+                            require(count <= expectedBytes)
+                            digest.update(buffer, 0, size)
+                        }
+                    } finally {
+                        buffer.fill(0)
                     }
-                    buffer.fill(0)
                 } ?: throw IOException()
-                require(count == args.offset && MessageDigest.isEqual(digest.digest(), ByteArray(32) { expected[it].toByte() }))
+                require(count == expectedBytes && MessageDigest.isEqual(digest.digest(), ByteArray(32) { expected[it].toByte() }))
                 require(children(resolver, tree, parentId).singleOrNull { it.second == args.path.last() }?.first == id)
-                require(Docs.deleteDocument(resolver, uri))
+                require(resolver.deleteDocument(uri))
             }
             "sync" -> require(exists && directory)
             else -> throw IllegalArgumentException()

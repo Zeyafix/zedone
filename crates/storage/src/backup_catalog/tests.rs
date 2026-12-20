@@ -912,7 +912,7 @@ async fn saf_location_change_streams_without_blocking_foreground_and_roundtrips(
                 }
                 "close_stream" => {
                     let token = request.stream.unwrap();
-                    let sync = request.limit == 1;
+                    let sync = request.sync.ok_or(StorageError::InvalidDatabase)?;
                     let removed = self.streams.lock().unwrap().1.remove(&token);
                     if sync {
                         let Some(Handle::Writer { file, path, .. }) = removed else {
@@ -959,7 +959,9 @@ async fn saf_location_change_streams_without_blocking_foreground_and_roundtrips(
                             *self.measure_calls.lock().unwrap() += 1;
                             let bytes =
                                 std::fs::read(&path).map_err(|_| StorageError::Unavailable)?;
-                            if bytes.len() as u64 > request.offset {
+                            let max_bytes =
+                                request.max_bytes.ok_or(StorageError::InvalidDatabase)?;
+                            if bytes.len() as u64 > max_bytes {
                                 return Err(StorageError::InvalidDatabase);
                             }
                             let mut out = Vec::with_capacity(40);
@@ -984,17 +986,19 @@ async fn saf_location_change_streams_without_blocking_foreground_and_roundtrips(
                             reply.stream = Some(token);
                         }
                         "open_write" => {
-                            let file = match request.limit {
-                                1 => std::fs::OpenOptions::new()
+                            let file = match request.write_mode.as_deref() {
+                                Some("create") => std::fs::OpenOptions::new()
                                     .write(true)
                                     .create_new(true)
                                     .open(&path),
-                                2 => std::fs::OpenOptions::new()
+                                Some("truncate") => std::fs::OpenOptions::new()
                                     .write(true)
                                     .create(true)
                                     .truncate(true)
                                     .open(&path),
-                                3 => std::fs::OpenOptions::new().append(true).open(&path),
+                                Some("append") => {
+                                    std::fs::OpenOptions::new().append(true).open(&path)
+                                }
                                 _ => return Err(StorageError::InvalidDatabase),
                             }
                             .map_err(|_| StorageError::Unavailable)?;

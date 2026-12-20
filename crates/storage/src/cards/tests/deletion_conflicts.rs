@@ -5,6 +5,7 @@ use super::{
 use zedone_core::{
     cards::ResolveCardDeletion,
     cleanup::{self, InspectTrash, PurgeTrash, TrashSelection},
+    columns::{self as column_core, RenameColumn, ResolveColumnDeletion},
     ordering::{self, CardPlacement, MoveCard, OrderStore},
     placements::{self, ResolveCardPlacement},
     replay::StateVersion,
@@ -681,4 +682,227 @@ async fn equal_concurrent_choices_converge_and_different_choices_reopen_the_conf
         );
         assert_eq!(merged.titles, ["Edited"]);
     }
+}
+
+async fn lifecycle_values(db: &Storage, card: u8) -> Vec<String> {
+    db.read(move |tx| {
+        let graph = tx.space(&sid(1))?.0;
+        let obj = object(graph, &sid(card))?;
+        let mut values = graph
+            .get_all(&obj, "lifecycle")?
+            .into_iter()
+            .map(|(value, _)| value.as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        values.sort();
+        values.dedup();
+        Ok(values)
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn two_way_card_lifecycle_conflict_reopens_on_opposite_choices_and_converges_on_equal_choices()
+ {
+    for (left_keep, right_keep) in [(true, false), (false, true), (true, true), (false, false)] {
+        let (dir, left, admin) = setup().await;
+        let base = run!(&left, admin, create, creation(1, 9)).unwrap().result;
+        let right = copy(&left, dir.path().join("right.db"), &admin).await;
+        let trashed = run!(&left, admin, trash, trash_card(2, base.version))
+            .unwrap()
+            .result;
+        let trash_group = trashed.deletion_groups[0].clone();
+        run!(
+            &right,
+            admin,
+            edit,
+            edit_req(3, 9, "Edited", "", base.version)
+        )
+        .unwrap();
+        exchange(&left, &right).await;
+        let first_conflict = fresh(&left, &admin, 4, 9).await;
+        run!(
+            &left,
+            admin,
+            resolve_deletion,
+            decision(5, first_conflict.version, true)
+        )
+        .unwrap();
+        run!(
+            &right,
+            admin,
+            resolve_deletion,
+            decision(6, first_conflict.version, false)
+        )
+        .unwrap();
+        exchange(&left, &right).await;
+        let mut expected_two_way = vec!["active".to_owned(), trash_group.clone()];
+        expected_two_way.sort();
+        assert_eq!(lifecycle_values(&left, 9).await, expected_two_way);
+        assert_eq!(lifecycle_values(&right, 9).await, expected_two_way);
+        let two_way = fresh(&left, &admin, 7, 9).await;
+        assert!(two_way.deletion_conflict);
+        run!(
+            &left,
+            admin,
+            resolve_deletion,
+            decision(8, two_way.version, left_keep)
+        )
+        .unwrap();
+        run!(
+            &right,
+            admin,
+            resolve_deletion,
+            decision(9, two_way.version, right_keep)
+        )
+        .unwrap();
+        exchange(&left, &right).await;
+        let merged = fresh(&left, &admin, 10, 9).await;
+        assert_eq!(merged, fresh(&right, &admin, 10, 9).await);
+        if left_keep != right_keep {
+            assert!(merged.deletion_conflict, "({left_keep}, {right_keep})");
+            assert_eq!(merged.state, SpaceState::Conflicted);
+            assert_eq!(lifecycle_values(&left, 9).await, expected_two_way);
+            assert_eq!(lifecycle_values(&right, 9).await, expected_two_way);
+        } else {
+            assert!(!merged.deletion_conflict, "({left_keep}, {right_keep})");
+            assert_eq!(
+                merged.state,
+                if left_keep {
+                    SpaceState::Active
+                } else {
+                    SpaceState::Trashed
+                }
+            );
+            let expected_single = if left_keep {
+                vec!["active".to_owned()]
+            } else {
+                vec![trash_group.clone()]
+            };
+            assert_eq!(lifecycle_values(&left, 9).await, expected_single);
+            assert_eq!(lifecycle_values(&right, 9).await, expected_single);
+        }
+    }
+}
+
+#[tokio::test]
+async fn two_way_column_deletion_conflict_preserves_concurrent_card_lifecycle_choices() {
+    let (dir, left, admin) = setup().await;
+    run!(&left, admin, create, creation(1, 9)).unwrap();
+    let right = copy(&left, dir.path().join("right.db"), &admin).await;
+    let owner = admin.clone();
+    let column_before = left
+        .transact(move |tx| Ok(tx.column_snapshot(&sid(1), &sid(2))?))
+        .await
+        .unwrap();
+    let trashed_column = left
+        .transact(move |tx| {
+            Ok(column_core::trash(
+                tx,
+                &owner.credential(),
+                &Now,
+                &req(
+                    2,
+                    TrashColumn {
+                        space: sid(1),
+                        column: sid(2),
+                        expected: column_before.version,
+                    },
+                ),
+            )?
+            .result)
+        })
+        .await
+        .unwrap();
+    let trash_group = trashed_column.deletion_groups[0].clone();
+    let owner = admin.clone();
+    right
+        .transact(move |tx| {
+            Ok(column_core::rename(
+                tx,
+                &owner.credential(),
+                &Now,
+                &req(
+                    3,
+                    RenameColumn {
+                        space: sid(1),
+                        column: sid(2),
+                        name: "Renamed column".into(),
+                        expected: column_before.version,
+                    },
+                ),
+            )?)
+        })
+        .await
+        .unwrap();
+    exchange(&left, &right).await;
+    let first_conflict = left
+        .transact(|tx| Ok(tx.column_snapshot(&sid(1), &sid(2))?))
+        .await
+        .unwrap();
+    assert_eq!(first_conflict.state, SpaceState::Conflicted);
+    for (db, id, keep) in [(&left, 4, true), (&right, 5, false)] {
+        let owner = admin.clone();
+        db.transact(move |tx| {
+            Ok(column_core::resolve_deletion(
+                tx,
+                &owner.credential(),
+                &Now,
+                &req(
+                    id,
+                    ResolveColumnDeletion {
+                        space: sid(1),
+                        column: sid(2),
+                        expected: first_conflict.version,
+                        keep,
+                    },
+                ),
+            )?)
+        })
+        .await
+        .unwrap();
+    }
+    exchange(&left, &right).await;
+    let mut expected_two_way = vec!["active".to_owned(), trash_group];
+    expected_two_way.sort();
+    assert_eq!(lifecycle_values(&left, 9).await, expected_two_way);
+    assert_eq!(lifecycle_values(&right, 9).await, expected_two_way);
+    let two_way_column = left
+        .transact(|tx| Ok(tx.column_snapshot(&sid(1), &sid(2))?))
+        .await
+        .unwrap();
+    assert_eq!(two_way_column.state, SpaceState::Conflicted);
+    for (db, id, keep) in [(&left, 6, true), (&right, 7, false)] {
+        let owner = admin.clone();
+        db.transact(move |tx| {
+            Ok(column_core::resolve_deletion(
+                tx,
+                &owner.credential(),
+                &Now,
+                &req(
+                    id,
+                    ResolveColumnDeletion {
+                        space: sid(1),
+                        column: sid(2),
+                        expected: two_way_column.version,
+                        keep,
+                    },
+                ),
+            )?)
+        })
+        .await
+        .unwrap();
+    }
+    exchange(&left, &right).await;
+    let merged_column = left
+        .transact(|tx| Ok(tx.column_snapshot(&sid(1), &sid(2))?))
+        .await
+        .unwrap();
+    assert_eq!(merged_column.state, SpaceState::Conflicted);
+    assert_eq!(lifecycle_values(&left, 9).await, expected_two_way);
+    assert_eq!(lifecycle_values(&right, 9).await, expected_two_way);
+    assert_eq!(
+        fresh(&left, &admin, 8, 9).await,
+        fresh(&right, &admin, 8, 9).await
+    );
 }

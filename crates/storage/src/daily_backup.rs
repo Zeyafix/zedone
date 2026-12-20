@@ -637,6 +637,7 @@ impl Storage {
                     }
                 }
                 Plan::CaptureSync => {
+                    let _backup_guard = self.backup_transfer_lock.lock().await;
                     let space_sync = space.clone();
                     self.background_transact(move |ctx| {
                         let s = state(ctx.connection(), &space_sync)?;
@@ -673,6 +674,7 @@ impl Storage {
             .await
     }
     pub async fn retry_daily_cleanup(&self) -> StorageResult<()> {
+        let _backup_guard = self.backup_transfer_lock.lock().await;
         self.background_transact(|ctx| {
             let mut upper = PREFIX.as_bytes().to_vec();
             upper.push(255);

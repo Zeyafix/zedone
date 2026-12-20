@@ -1,4 +1,7 @@
-use crate::{StorageError, StorageResult, WriteContext, space_index::SpaceIndex, state_version};
+use crate::{
+    StorageError, StorageResult, WriteContext, document::put_fresh_scalar, space_index::SpaceIndex,
+    state_version,
+};
 use automerge::{
     Automerge, ROOT, ReadDoc,
     legacy::{Key, ObjectId},
@@ -424,24 +427,16 @@ impl SpaceStore for WriteContext<'_> {
 
     fn rename_space(&mut self, space: &str, name: &str) -> CommandResult<()> {
         Ok(self.edit(space, |doc| {
-            if doc.get_all(ROOT, "name")?.len() > 1 {
-                doc.delete(ROOT, "name")?;
+            let existing = doc.get_all(ROOT, "name")?;
+            if existing.len() == 1 && existing[0].0.as_str() == Some(name) {
+                return Ok(());
             }
-            doc.put(ROOT, "name", name)?;
-            Ok(())
+            put_fresh_scalar(doc, ROOT, "name", name)
         })?)
     }
     fn set_space_lifecycle(&mut self, space: &str, lifecycle: &str) -> CommandResult<()> {
         Ok(self.edit(space, |doc| {
-            if doc
-                .get_all(ROOT, "lifecycle")?
-                .iter()
-                .any(|(value, _)| value.as_str() == Some(lifecycle))
-            {
-                doc.delete(ROOT, "lifecycle")?;
-            }
-            doc.put(ROOT, "lifecycle", lifecycle)?;
-            Ok(())
+            put_fresh_scalar(doc, ROOT, "lifecycle", lifecycle)
         })?)
     }
 }

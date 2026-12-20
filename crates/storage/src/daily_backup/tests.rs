@@ -614,3 +614,46 @@ async fn daily_tick_skips_unchanged_previous_day_space_without_loading_its_docum
     assert_eq!(saved(&db).await.files.len(), 1);
     db.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn retry_daily_cleanup_waits_for_backup_transfer_lock() {
+    let (_dir, db) = fixture().await;
+    assert_eq!(
+        attempt_at(&db, 1, 10, Trigger::Automatic).await.status,
+        DailyStatus::Saved
+    );
+    db.cleanup_daily_backups().await.unwrap();
+    let obsolete_id = saved(&db).await.files[0].id.clone();
+    db.transact(|ctx| {
+        let mut s = state(ctx.connection(), SPACE)?;
+        let copy = s.files.remove(0);
+        s.obsolete.push(copy);
+        save(ctx.connection(), &state_key(SPACE), &s)
+    })
+    .await
+    .unwrap();
+    let obsolete_dir = root(&db).await.join(&obsolete_id);
+    assert!(obsolete_dir.is_dir());
+    let guard = db.backup_transfer_lock.lock().await;
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let db_task = db.clone();
+    let cleanup = tokio::spawn(async move {
+        let _ = started_tx.send(());
+        db_task.retry_daily_cleanup().await
+    });
+    started_rx.await.unwrap();
+    for _ in 0..32 {
+        tokio::task::yield_now().await;
+    }
+    tokio::task::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_millis(50)))
+        .await
+        .unwrap();
+    assert!(!cleanup.is_finished());
+    assert!(obsolete_dir.is_dir());
+    assert_eq!(saved(&db).await.obsolete.len(), 1);
+    drop(guard);
+    cleanup.await.unwrap().unwrap();
+    assert!(!obsolete_dir.exists());
+    assert!(saved(&db).await.obsolete.is_empty());
+    db.shutdown().await.unwrap();
+}

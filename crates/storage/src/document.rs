@@ -1663,6 +1663,24 @@ impl<'a> WriteContext<'a> {
     }
 
     pub fn record(&mut self, key: &[u8], command: &RecordedCommand) -> StorageResult<()> {
+        if key.is_empty() || crate::internal_state::is_reserved_key(key) {
+            return self.checked(Err(StorageError::Unavailable));
+        }
+        self.record_raw(key, command)
+    }
+
+    pub(crate) fn record_internal(
+        &mut self,
+        key: &[u8],
+        command: &RecordedCommand,
+    ) -> StorageResult<()> {
+        if !crate::internal_state::is_reserved_key(key) {
+            return self.checked(Err(StorageError::Unavailable));
+        }
+        self.record_raw(key, command)
+    }
+
+    fn record_raw(&mut self, key: &[u8], command: &RecordedCommand) -> StorageResult<()> {
         let result = (|| -> StorageResult<()> {
             let request = encode_recorded_blob(&command.request)?;
             let payload = encode_recorded_blob(&command.result)?;

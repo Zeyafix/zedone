@@ -1,14 +1,15 @@
 use crate::{
     Storage, StorageError, StorageResult, WriteContext, backup_io as io,
+    internal_state::{
+        self, BACKUP_FOLDER_PREFIX as CAP, BACKUP_LOCATION as KEY,
+        BACKUP_RECOVERY_HOLD as RECOVERY_HOLD,
+    },
     snapshot::{SnapshotLimits, SpaceSnapshot},
 };
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
-use std::{
-    path::{Path, PathBuf},
-    time::{Instant, SystemTime},
-};
+use std::path::{Path, PathBuf};
 use zedone_core::{
     access::{Credential, RequiredAccess, with_authorized},
     backup_catalog::*,
@@ -20,9 +21,7 @@ use zedone_core::{
 };
 
 mod migration;
-pub(crate) const KEY: &[u8] = b"\0zedone/internal/backup-location/v1";
-const CAP: &str = "\0zedone/internal/backup-folder/v1/";
-const RECOVERY_HOLD: &[u8] = b"\0zedone/internal/backup-recovery-hold/v1";
+const MAX_STATE_BYTES: usize = 4_194_304;
 const MAX_CATALOG_BYTES: usize = 1024 * 1024;
 const LIMITS: SnapshotLimits = SnapshotLimits {
     max_bytes: MAX_ARCHIVE_BYTES,
@@ -95,28 +94,10 @@ fn rejected(code: ErrorCode) -> StorageError {
     CommandError { code }.into()
 }
 fn load<T: DeserializeOwned>(c: &Connection, key: &[u8]) -> StorageResult<Option<T>> {
-    let row: Option<(Vec<u8>,Vec<u8>)> = c
-        .query_row(
-            "SELECT substr(request,1,128),substr(result,1,4194305) FROM command_results WHERE key=?1",
-            [key],
-            |r| Ok((r.get(0)?,r.get(1)?)),
-        )
-        .optional()?;
-    row.map(|(request, bytes)| {
-        if request != KEY || bytes.len() > 4194304 {
-            return Err(StorageError::InvalidDatabase);
-        }
-        serde_json::from_slice(&bytes).map_err(|_| StorageError::InvalidDatabase)
-    })
-    .transpose()
+    internal_state::load_json(c, key, KEY, MAX_STATE_BYTES)
 }
 fn save(c: &Connection, key: &[u8], value: &impl Serialize) -> StorageResult<()> {
-    let bytes = serde_json::to_vec(value).map_err(|_| unavailable())?;
-    if bytes.len() > 4194304 {
-        return Err(unavailable());
-    }
-    c.execute("INSERT INTO command_results VALUES (?1,?2,?3) ON CONFLICT(key) DO UPDATE SET request=excluded.request,result=excluded.result", (key, KEY, bytes))?;
-    Ok(())
+    internal_state::save_json(c, key, KEY, value, MAX_STATE_BYTES)
 }
 fn location(c: &Connection) -> StorageResult<Location> {
     let loc: Location = load(c, KEY)?.unwrap_or_default();
@@ -231,17 +212,7 @@ pub(crate) fn cleanup_roots(c: &Connection) -> StorageResult<Vec<PathBuf>> {
     for deletion in loc.deletions {
         roots.insert(PathBuf::from(deletion.root));
     }
-    let mut upper = CAP.as_bytes().to_vec();
-    upper.push(255);
-    let mut q = c.prepare(
-        "SELECT key FROM command_results WHERE key>=?1 AND key<?2 ORDER BY key LIMIT 10001",
-    )?;
-    let keys = q
-        .query_map((CAP.as_bytes(), upper), |r| r.get::<_, Vec<u8>>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    if keys.len() > 10000 {
-        return Err(unavailable());
-    }
+    let keys = internal_state::list_keys_by_prefix(c, CAP, Some(10000))?;
     for key in keys {
         let cap: Capability = load(c, &key)?.ok_or(StorageError::InvalidDatabase)?;
         valid_root(Path::new(&cap.root))?;
@@ -274,19 +245,14 @@ pub(crate) fn forget_for_cleanup(
 }
 pub(crate) fn detach_after_recovery(c: &Connection) -> StorageResult<()> {
     save(c, KEY, &Location::default())?;
-    let mut upper = CAP.as_bytes().to_vec();
-    upper.push(255);
-    c.execute(
-        "DELETE FROM command_results WHERE key>=?1 AND key<?2",
-        (CAP.as_bytes(), upper),
-    )?;
+    internal_state::delete_prefix(c, CAP)?;
     save(c, RECOVERY_HOLD, &true)
 }
 fn root_text(root: &Path) -> StorageResult<String> {
     root.to_str().map(str::to_owned).ok_or_else(unavailable)
 }
 fn cap_key(id: &str) -> Vec<u8> {
-    format!("{CAP}{id}").into_bytes()
+    internal_state::prefixed_key(CAP, id)
 }
 fn capability(c: &Connection, subject: &str, id: &str, write: bool) -> StorageResult<Capability> {
     if !crate::columns::valid_id(id) {
@@ -300,13 +266,7 @@ fn capability(c: &Connection, subject: &str, id: &str, write: bool) -> StorageRe
     Ok(cap)
 }
 fn capabilities(c: &Connection, subject: &str) -> StorageResult<Vec<Capability>> {
-    let mut upper = CAP.as_bytes().to_vec();
-    upper.push(255);
-    let mut q =
-        c.prepare("SELECT key FROM command_results WHERE key>=?1 AND key<?2 ORDER BY key")?;
-    let keys = q
-        .query_map((CAP.as_bytes(), upper), |r| r.get::<_, Vec<u8>>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
+    let keys = internal_state::list_keys_by_prefix(c, CAP, None)?;
     let mut result = Vec::new();
     for key in keys {
         let cap: Capability = load(c, &key)?.ok_or(StorageError::InvalidDatabase)?;
@@ -732,58 +692,6 @@ fn source_matches_prepared(source: &Path, copies: &[CopyRecord]) -> StorageResul
     Ok(true)
 }
 
-fn preflight_subject(
-    connection: &Connection,
-    clock_anchor: &std::sync::Mutex<Option<(Instant, i64)>>,
-    credential: &[u8; 32],
-    command_id: [u8; 16],
-) -> Option<String> {
-    let (subject, expires_ms) = connection
-        .query_row(
-            "SELECT p.subject, p.expires_ms FROM access_keys k JOIN access_principals p ON p.subject = k.subject
-             WHERE k.verifier = ?1 AND k.active = 1 AND p.revoked = 0",
-            [crate::access::verifier(credential).as_slice()],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?)),
-        )
-        .optional()
-        .ok()??;
-    let (calendar_ms, effective_ms) = connection
-        .query_row(
-            "SELECT calendar_ms, effective_ms FROM access_clock WHERE singleton = 1",
-            [],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
-        )
-        .ok()?;
-    let wall_ms = crate::clock::millis(SystemTime::now()).ok()?;
-    if wall_ms < calendar_ms {
-        return None;
-    }
-    let projected = match clock_anchor.lock().ok().and_then(|g| *g) {
-        Some((start, anchor)) => Instant::now()
-            .checked_duration_since(start)
-            .and_then(|d| i64::try_from(d.as_millis()).ok())
-            .and_then(|e| anchor.checked_add(e))
-            .unwrap_or(i64::MAX),
-        None => wall_ms,
-    };
-    let now_ms = wall_ms.max(projected).max(effective_ms);
-    if expires_ms.is_some_and(|exp| now_ms >= exp) {
-        return None;
-    }
-    let key = replay::canonical_json(&("zedone.command.v1", subject.as_str(), command_id)).ok()?;
-    let recorded = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM command_results WHERE key = ?1)",
-            [key.as_slice()],
-            |r| r.get::<_, bool>(0),
-        )
-        .ok()?;
-    if recorded {
-        return None;
-    }
-    Some(subject)
-}
-
 impl Storage {
     pub async fn configure_backup_default(&self, root: PathBuf) -> StorageResult<()> {
         valid_root(&root)?;
@@ -893,10 +801,7 @@ impl Storage {
                             }
                         }
                         if writable {
-                            ctx.connection().execute(
-                                "DELETE FROM command_results WHERE key=?1",
-                                [RECOVERY_HOLD],
-                            )?;
+                            internal_state::delete(ctx.connection(), RECOVERY_HOLD)?;
                         }
                         selected.ok_or_else(unavailable)
                     })();
@@ -924,9 +829,12 @@ impl Storage {
             let preflight = self
                 .read(move |ctx| {
                     let c = ctx.connection();
-                    let Some(subject) =
-                        preflight_subject(c, &clock_anchor, &credential, command_id)
-                    else {
+                    let Some(subject) = crate::clock::preflight_active_command(
+                        c,
+                        &clock_anchor,
+                        &credential,
+                        command_id,
+                    ) else {
                         return Ok(None);
                     };
                     let Ok(cap) = capability(c, &subject, &folder_id, true) else {
@@ -1119,8 +1027,12 @@ impl Storage {
         let preflight = self
             .read(move |ctx| {
                 let c = ctx.connection();
-                let Some(subject) = preflight_subject(c, &clock_anchor, &credential, command_id)
-                else {
+                let Some(subject) = crate::clock::preflight_active_command(
+                    c,
+                    &clock_anchor,
+                    &credential,
+                    command_id,
+                ) else {
                     return Ok(None);
                 };
                 let Ok(loc) = location(c) else {
@@ -1234,10 +1146,7 @@ impl CatalogStore for WriteContext<'_> {
     ) -> CommandResult<BackupFolders> {
         let result = (|| {
             capability(self.connection(), subject, &p.folder, false)?;
-            self.connection().execute(
-                "DELETE FROM command_results WHERE key=?1",
-                [cap_key(&p.folder)],
-            )?;
+            internal_state::delete(self.connection(), &cap_key(&p.folder))?;
             Ok(())
         })();
         self.checked(result)?;

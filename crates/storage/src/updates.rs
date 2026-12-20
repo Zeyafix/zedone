@@ -1,5 +1,7 @@
-use crate::{Storage, StorageError, StorageResult, WriteContext};
-use rusqlite::OptionalExtension;
+use crate::{
+    Storage, StorageError, StorageResult, WriteContext,
+    internal_state::{self, UPDATE_CHECKS as KEY},
+};
 use serde::{Deserialize, Serialize};
 use zedone_core::{
     access::{Clock, Credential, RequiredAccess, with_authorized},
@@ -8,7 +10,7 @@ use zedone_core::{
     wire::CommandRequest,
 };
 
-pub(crate) const KEY: &[u8] = b"\0zedone/internal/update-checks/v1";
+const MAX_STATE_BYTES: usize = 8192;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -62,29 +64,10 @@ fn now(clock: &impl Clock) -> StorageResult<u64> {
     Ok(crate::clock::millis(clock.now()?)? as u64)
 }
 fn load(ctx: &WriteContext<'_>) -> StorageResult<State> {
-    let row: Option<(Vec<u8>, Vec<u8>)> = ctx
-        .connection()
-        .query_row(
-            "SELECT substr(request,1,128),substr(result,1,8193) FROM command_results WHERE key=?1",
-            [KEY],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    match row {
-        Some((request, b)) if request == KEY && b.len() <= 8192 => {
-            serde_json::from_slice(&b).map_err(|_| StorageError::InvalidDatabase)
-        }
-        Some(_) => Err(StorageError::InvalidDatabase),
-        None => Ok(State::default()),
-    }
+    Ok(internal_state::load_json(ctx.connection(), KEY, KEY, MAX_STATE_BYTES)?.unwrap_or_default())
 }
 fn save(ctx: &WriteContext<'_>, s: &State) -> StorageResult<()> {
-    let bytes = serde_json::to_vec(s).map_err(|_| unavailable())?;
-    if bytes.len() > 8192 {
-        return Err(unavailable());
-    }
-    ctx.connection().execute("INSERT INTO command_results VALUES (?1,?1,?2) ON CONFLICT(key) DO UPDATE SET result=excluded.result", (KEY, bytes))?;
-    Ok(())
+    internal_state::save_json(ctx.connection(), KEY, KEY, s, MAX_STATE_BYTES)
 }
 fn version(s: &State) -> StateVersion {
     crate::state_version(&"updates.config.v1", &s.revision).expect("fixed integer serialization")

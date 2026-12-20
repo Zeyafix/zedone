@@ -135,12 +135,15 @@ async fn existing_documents_invitations_receipts_and_bootstrap_cannot_be_claimed
                             (OWNER, [1u8; 32].as_slice()),
                         )?;
                     }
-                    2 | 3 => ctx.record(
-                        if fixture == 2 {
-                            b"old-user-command"
-                        } else {
-                            b"\0zedone/internal/unknown/v1"
+                    2 => ctx.record(
+                        b"old-user-command",
+                        &RecordedCommand {
+                            request: vec![1],
+                            result: vec![2],
                         },
+                    )?,
+                    3 => ctx.record_internal(
+                        b"\0zedone/internal/unknown/v1",
                         &RecordedCommand {
                             request: vec![1],
                             result: vec![2],

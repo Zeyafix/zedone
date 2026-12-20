@@ -503,3 +503,371 @@ async fn capture_rejects_missing_space_limits_and_corrupt_storage_without_writes
     storage.shutdown().await.unwrap();
     assert_eq!(std::fs::read(path).unwrap(), original);
 }
+
+fn to_hex(bytes: &[u8]) -> String {
+    let mut writer = HexWriter::with_byte_capacity(bytes.len());
+    std::io::Write::write_all(&mut writer, bytes).unwrap();
+    writer.into_string()
+}
+
+fn sha256(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
+#[test]
+fn decode_hex_changes_with_digest_roundtrips_and_enforces_limits_version_and_integrity() {
+    let snapshot = fixture();
+    let raw = snapshot.encode(LIMITS).unwrap();
+    let hex = to_hex(&raw);
+    let expected_digest = sha256(&raw);
+
+    let exact = SnapshotLimits {
+        max_bytes: raw.len(),
+        max_changes: 1,
+    };
+    let (decoded, digest) = SpaceSnapshot::decode_hex_changes_with_digest(&hex, exact).unwrap();
+    assert_eq!(decoded.metadata(), snapshot.metadata());
+    assert_eq!(decoded.changes().len(), 1);
+    assert_eq!(decoded.changes()[0].hash(), snapshot.changes()[0].hash());
+    assert_eq!(digest, expected_digest);
+
+    assert_eq!(
+        SpaceSnapshot::decode_hex_changes_with_digest(
+            &hex,
+            SnapshotLimits {
+                max_bytes: raw.len() - 1,
+                ..exact
+            },
+        )
+        .unwrap_err(),
+        SnapshotError::LimitExceeded
+    );
+    assert_eq!(
+        SpaceSnapshot::decode_hex_changes_with_digest(
+            &hex,
+            SnapshotLimits {
+                max_changes: 0,
+                ..exact
+            },
+        )
+        .unwrap_err(),
+        SnapshotError::LimitExceeded
+    );
+
+    let mut future = raw.clone();
+    future[8..12].copy_from_slice(&2_u32.to_le_bytes());
+    reseal(&mut future);
+    assert_eq!(
+        SpaceSnapshot::decode_hex_changes_with_digest(&to_hex(&future), LIMITS).unwrap_err(),
+        SnapshotError::UnsupportedVersion
+    );
+
+    for invalid_hex in [
+        "",
+        "0",
+        "000",
+        &hex.to_ascii_uppercase(),
+        &format!("zz{}", &hex[2..]),
+    ] {
+        assert_eq!(
+            SpaceSnapshot::decode_hex_changes_with_digest(invalid_hex, LIMITS).unwrap_err(),
+            SnapshotError::Invalid
+        );
+    }
+
+    let mut corrupted = raw.clone();
+    corrupted[raw.len() - 1] ^= 1;
+    assert_eq!(
+        SpaceSnapshot::decode_hex_changes_with_digest(&to_hex(&corrupted), LIMITS).unwrap_err(),
+        SnapshotError::Invalid
+    );
+
+    let metadata = metadata_bytes(snapshot.metadata()).unwrap();
+    let change = snapshot.changes()[0].raw_bytes();
+    let duplicate = envelope(&metadata, &[change, change]);
+    assert_eq!(
+        SpaceSnapshot::decode_hex_changes_with_digest(&to_hex(&duplicate), LIMITS).unwrap_err(),
+        SnapshotError::Invalid
+    );
+}
+
+#[test]
+fn verify_header_and_digest_and_read_verified_hex_enforce_limits_metadata_and_eof() {
+    let snapshot = fixture();
+    let raw = snapshot.encode(LIMITS).unwrap();
+    let file_digest = sha256(&raw);
+    let exact = SnapshotLimits {
+        max_bytes: raw.len(),
+        max_changes: 1,
+    };
+
+    let mut cursor = std::io::Cursor::new(raw.clone());
+    cursor.seek(SeekFrom::End(-4)).unwrap();
+    verify_header_and_digest(
+        &mut cursor,
+        raw.len() as u64,
+        &file_digest,
+        SPACE,
+        42,
+        exact,
+    )
+    .unwrap();
+
+    cursor.seek(SeekFrom::Start(7)).unwrap();
+    let hex = read_verified_hex(
+        &mut cursor,
+        raw.len() as u64,
+        &file_digest,
+        SPACE,
+        42,
+        exact,
+    )
+    .unwrap();
+    assert_eq!(hex, to_hex(&raw));
+
+    for limits in [
+        SnapshotLimits {
+            max_bytes: raw.len() - 1,
+            ..exact
+        },
+        SnapshotLimits {
+            max_changes: 0,
+            ..exact
+        },
+    ] {
+        let mut cursor = std::io::Cursor::new(raw.clone());
+        assert_eq!(
+            verify_header_and_digest(
+                &mut cursor,
+                raw.len() as u64,
+                &file_digest,
+                SPACE,
+                42,
+                limits
+            )
+            .unwrap_err(),
+            SnapshotError::LimitExceeded
+        );
+        assert_eq!(
+            read_verified_hex(
+                &mut cursor,
+                raw.len() as u64,
+                &file_digest,
+                SPACE,
+                42,
+                limits
+            )
+            .unwrap_err(),
+            SnapshotError::LimitExceeded
+        );
+    }
+
+    let mut future = raw.clone();
+    future[8..12].copy_from_slice(&2_u32.to_le_bytes());
+    reseal(&mut future);
+    let future_digest = sha256(&future);
+    let mut future_cursor = std::io::Cursor::new(future.clone());
+    assert_eq!(
+        verify_header_and_digest(
+            &mut future_cursor,
+            future.len() as u64,
+            &future_digest,
+            SPACE,
+            42,
+            LIMITS,
+        )
+        .unwrap_err(),
+        SnapshotError::UnsupportedVersion
+    );
+
+    let mut wrong_digest = file_digest;
+    wrong_digest[0] ^= 1;
+    let mut cursor = std::io::Cursor::new(raw.clone());
+    assert_eq!(
+        verify_header_and_digest(
+            &mut cursor,
+            raw.len() as u64,
+            &wrong_digest,
+            SPACE,
+            42,
+            LIMITS
+        )
+        .unwrap_err(),
+        SnapshotError::Invalid
+    );
+    assert_eq!(
+        verify_header_and_digest(
+            &mut cursor,
+            raw.len() as u64,
+            &file_digest,
+            "other",
+            42,
+            LIMITS
+        )
+        .unwrap_err(),
+        SnapshotError::Invalid
+    );
+    assert_eq!(
+        verify_header_and_digest(
+            &mut cursor,
+            raw.len() as u64,
+            &file_digest,
+            SPACE,
+            43,
+            LIMITS
+        )
+        .unwrap_err(),
+        SnapshotError::Invalid
+    );
+
+    let mut with_trailing = raw.clone();
+    with_trailing.push(0);
+    let mut trailing_cursor = std::io::Cursor::new(with_trailing);
+    assert_eq!(
+        verify_header_and_digest(
+            &mut trailing_cursor,
+            raw.len() as u64,
+            &file_digest,
+            SPACE,
+            42,
+            LIMITS,
+        )
+        .unwrap_err(),
+        SnapshotError::Invalid
+    );
+
+    let mut truncated = std::io::Cursor::new(&raw[..raw.len() - 1]);
+    assert_eq!(
+        verify_header_and_digest(
+            &mut truncated,
+            raw.len() as u64,
+            &file_digest,
+            SPACE,
+            42,
+            LIMITS,
+        )
+        .unwrap_err(),
+        SnapshotError::Invalid
+    );
+}
+
+#[test]
+fn scan_stream_verifies_records_order_limits_and_trailing_bytes() {
+    let snapshot = fixture();
+    let raw = snapshot.encode(LIMITS).unwrap();
+    let file_digest = sha256(&raw);
+    let exact = SnapshotLimits {
+        max_bytes: raw.len(),
+        max_changes: 1,
+    };
+
+    let mut cursor = std::io::Cursor::new(raw.clone());
+    cursor.seek(SeekFrom::End(-3)).unwrap();
+    let metadata =
+        verify_archive_stream(&mut cursor, raw.len() as u64, &file_digest, exact).unwrap();
+    assert_eq!(&metadata, snapshot.metadata());
+    verify_stream(
+        &mut cursor,
+        raw.len() as u64,
+        &file_digest,
+        SPACE,
+        42,
+        exact,
+    )
+    .unwrap();
+
+    for limits in [
+        SnapshotLimits {
+            max_bytes: raw.len() - 1,
+            ..exact
+        },
+        SnapshotLimits {
+            max_changes: 0,
+            ..exact
+        },
+    ] {
+        let mut cursor = std::io::Cursor::new(raw.clone());
+        assert_eq!(
+            verify_archive_stream(&mut cursor, raw.len() as u64, &file_digest, limits).unwrap_err(),
+            SnapshotError::LimitExceeded
+        );
+    }
+
+    let mut future = raw.clone();
+    future[8..12].copy_from_slice(&2_u32.to_le_bytes());
+    reseal(&mut future);
+    let future_digest = sha256(&future);
+    let mut future_cursor = std::io::Cursor::new(future.clone());
+    assert_eq!(
+        verify_archive_stream(
+            &mut future_cursor,
+            future.len() as u64,
+            &future_digest,
+            LIMITS,
+        )
+        .unwrap_err(),
+        SnapshotError::UnsupportedVersion
+    );
+
+    let meta = metadata_bytes(snapshot.metadata()).unwrap();
+    let first = snapshot.changes()[0].clone();
+    let mut other_doc = Automerge::new().with_actor(ActorId::from(vec![2]));
+    let second = commit(&mut other_doc, "other", "value");
+    let mut reversed = [first.clone(), second];
+    reversed.sort_by_key(|c| std::cmp::Reverse(c.hash()));
+
+    for bad_archive in [
+        envelope(&meta, &[first.raw_bytes(), first.raw_bytes()]),
+        envelope(&meta, &[reversed[0].raw_bytes(), reversed[1].raw_bytes()]),
+        envelope(&meta, &[b"not-an-automerge-change"]),
+        {
+            let mut extra_body = raw.clone();
+            extra_body.insert(extra_body.len() - DIGEST, 0);
+            reseal(&mut extra_body);
+            extra_body
+        },
+    ] {
+        let digest = sha256(&bad_archive);
+        let mut bad_cursor = std::io::Cursor::new(bad_archive.clone());
+        assert_eq!(
+            verify_archive_stream(&mut bad_cursor, bad_archive.len() as u64, &digest, LIMITS,)
+                .unwrap_err(),
+            SnapshotError::Invalid
+        );
+    }
+
+    let mut with_trailing = raw.clone();
+    with_trailing.push(0);
+    let mut trailing_cursor = std::io::Cursor::new(with_trailing);
+    assert_eq!(
+        verify_archive_stream(&mut trailing_cursor, raw.len() as u64, &file_digest, LIMITS)
+            .unwrap_err(),
+        SnapshotError::Invalid
+    );
+
+    let mut cursor = std::io::Cursor::new(raw.clone());
+    assert_eq!(
+        verify_stream(
+            &mut cursor,
+            raw.len() as u64,
+            &file_digest,
+            "other",
+            42,
+            LIMITS
+        )
+        .unwrap_err(),
+        SnapshotError::Invalid
+    );
+    assert_eq!(
+        verify_stream(
+            &mut cursor,
+            raw.len() as u64,
+            &file_digest,
+            SPACE,
+            43,
+            LIMITS
+        )
+        .unwrap_err(),
+        SnapshotError::Invalid
+    );
+}

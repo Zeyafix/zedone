@@ -599,7 +599,7 @@ workspace:
         - contract.rs
     zedone-storage:
       path: crates/storage
-      source_files: 119
+      source_files: 120
       modules:
         - access
         - access_session
@@ -618,6 +618,7 @@ workspace:
         - impact_counters
         - initial_access
         - installation_cleanup
+        - internal_state
         - invitations
         - lib
         - migration_backup
@@ -729,7 +730,7 @@ ui:
   client_modules:
     - commands.ts
 policies:
-  comment_policy_files: 358
+  comment_policy_files: 359
   comment_violations: 0
   third_party_components:
     total: 194

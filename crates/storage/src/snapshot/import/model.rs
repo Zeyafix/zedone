@@ -985,29 +985,5 @@ pub(crate) fn validate_indexed(
     if !crate::columns::valid_id(space) {
         return Err(invalid());
     }
-    if !crate::spaces::has_supported_contents(graph, index).map_err(|_| invalid())? {
-        return Err(invalid());
-    }
-    crate::spaces::snapshot_summary_indexed(graph, index, space, true).map_err(|_| invalid())?;
-    index.check_memberships_valid().map_err(|_| invalid())?;
-    let tag_map = crate::tags::snapshots(graph, index, space).map_err(|_| invalid())?;
-    for root in graph.keys(automerge::ROOT) {
-        if let Some(column) = root.strip_prefix("column:") {
-            crate::columns::validate_column(graph, index, column).map_err(|_| invalid())?;
-        } else if let Some(card) = root.strip_prefix("card:") {
-            if !crate::columns::valid_id(card) {
-                return Err(invalid());
-            }
-            match crate::cards::snapshot(graph, index, space, card, &tag_map) {
-                Ok(_) => {}
-                Err(crate::StorageError::Rejected(zedone_core::error::CommandError {
-                    code: zedone_core::error::ErrorCode::NotFound,
-                })) => {}
-                Err(_) => return Err(invalid()),
-            }
-            let object = crate::cards::object(graph, card).map_err(|_| invalid())?;
-            crate::cards::history(graph, &object).map_err(|_| invalid())?;
-        }
-    }
-    Ok(())
+    crate::snapshot::export::validate_export_graph(graph, index, space).map_err(|_| invalid())
 }

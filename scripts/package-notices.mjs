@@ -3,7 +3,20 @@ import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-export const noticeInputs = ["bun.lock", "Cargo.lock", "Cargo.toml", "crates/core/Cargo.toml", "crates/storage/Cargo.toml", "crates/adapters/Cargo.toml", "crates/ui/Cargo.toml", "ui/src-tauri/Cargo.lock", "package.json", "ui/src-tauri/Cargo.toml", "ui/src-tauri/gen/android/app/build.gradle.kts", "ui/src-tauri/gen/android/build.gradle.kts", "patches/vue-draggable-plus@0.6.1.patch"];
+export const noticeInputs = [
+  "bun.lock",
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/core/Cargo.toml",
+  "crates/storage/Cargo.toml",
+  "crates/adapters/Cargo.toml",
+  "crates/ui/Cargo.toml",
+  "ui/src-tauri/Cargo.lock",
+  "package.json",
+  "ui/src-tauri/Cargo.toml",
+  "android/app/build.gradle.kts",
+  "android/build.gradle.kts",
+];
 export const digest = value => createHash("sha256").update(value).digest("hex");
 export const inputDigest = value => digest(value.toString().replace(/\r\n/g, "\n"));
 
@@ -19,7 +32,7 @@ export function renderNotices(catalog) {
     });
     return [component.id, `License: ${component.license}`, `Source: ${component.source}`, ...references].join("\n");
   });
-  return "ZeDone third-party notices\n\nThird-party components retain their own licenses. ZeDone's CC BY-NC-SA\nlicense does not restrict rights granted by these components' licenses.\nThis conservative inventory includes build dependencies; it is not a list\nof code necessarily linked into every platform. Component source archives\nare available at the versioned URLs below, including MPL-2.0 source.\nThe vue-draggable-plus patch is in the matching ZeDone source revision.\n\n"
+  return "ZeDone third-party notices\n\nThird-party components retain their own licenses. ZeDone's CC BY-NC-SA\nlicense does not restrict rights granted by these components' licenses.\nThis conservative inventory includes build dependencies; it is not a list\nof code necessarily linked into every platform. Component source archives\nare available at the versioned URLs below, including MPL-2.0 source.\n\n"
     + components.join("\n\n") + "\n\nLICENSE AND NOTICE TEXTS\n\n"
     + [...texts].map(([hash, text]) => `${hash}\n${text.trim()}\n`).join("\n") + "\n";
 }

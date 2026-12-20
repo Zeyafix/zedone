@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import {
   assertAllowedWindowsDlls,
   assertCleanNativeApkEntries,
+  assertKotlinSystemApisOnly,
   assertNoForbiddenCrates,
   parseDumpbinDependents,
 } from "../scripts/check-native-artifacts.mjs";
@@ -13,7 +14,7 @@ import { digest } from "../scripts/package-notices.mjs";
 
 const root = resolve(import.meta.dir, "..");
 
-test("pinned Bun automation scripts and lockfile remain present alongside legacy scripts", () => {
+test("pinned Bun automation keeps native scripts and removes retired web, Vite, Tauri and Playwright deps", () => {
   const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const versions = JSON.parse(readFileSync(resolve(root, "scripts/environment-versions.json"), "utf8"));
   expect(Bun.version).toBe(versions.bun);
@@ -28,11 +29,30 @@ test("pinned Bun automation scripts and lockfile remain present alongside legacy
     "native:build:windows",
     "native:build:android",
     "native:verify:artifacts",
-    "ui:build",
-    "ui:check",
   ]) {
     expect(typeof pkg.scripts[script]).toBe("string");
     expect(pkg.scripts[script].length).toBeGreaterThan(0);
+  }
+  expect(pkg.scripts["ui:build"]).toBeUndefined();
+  expect(pkg.scripts["ui:check"]).toBeUndefined();
+  expect(Object.keys(pkg.dependencies || {})).toEqual([]);
+  for (const retired of ["vue", "vite", "playwright", "@tauri-apps/api", "reka-ui", "markdown-it", "dompurify", "postcss"]) {
+    expect(pkg.devDependencies?.[retired]).toBeUndefined();
+  }
+  expect(existsSync(resolve(root, "ui/src"))).toBe(false);
+  expect(existsSync(resolve(root, "prototype/native-ui"))).toBe(false);
+});
+
+test("Kotlin host files stay confined to Android system APIs", () => {
+  const files = assertKotlinSystemApisOnly(root);
+  expect(files.length).toBeGreaterThan(0);
+  const dir = mkdtempSync(join(tmpdir(), "zedone-kotlin-boundary-"));
+  try {
+    mkdirSync(join(dir, "android/app/src/main/java/app/zedone/local"), { recursive: true });
+    writeFileSync(join(dir, "android/app/src/main/java/app/zedone/local/Bad.kt"), "package app.zedone.local\nimport android.webkit.WebView\n");
+    expect(() => assertKotlinSystemApisOnly(dir)).toThrow("non-system UI/WebView API");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

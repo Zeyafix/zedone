@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -50,6 +50,36 @@ export function assertNoForbiddenCrates(treeOutput, label = "native target") {
   return unique;
 }
 
+export function assertKotlinSystemApisOnly(root = defaultRoot) {
+  const javaRoot = resolve(root, "android/app/src/main/java");
+  assert.ok(existsSync(javaRoot), "Missing android/app/src/main/java");
+  const files = [];
+  function walk(dir) {
+    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, "en"))) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && entry.name.endsWith(".kt")) files.push(full);
+    }
+  }
+  walk(javaRoot);
+  assert.ok(files.length > 0, "Expected Kotlin sources in android/app/src/main/java");
+  const forbiddenImports = [
+    /^\s*import\s+androidx\./m,
+    /^\s*import\s+android\.webkit\./m,
+    /^\s*import\s+com\.google\./m,
+    /^\s*import\s+app\.tauri\./m,
+    /^\s*import\s+org\.jetbrains\.compose\./m,
+  ];
+  for (const file of files) {
+    const text = readFileSync(file, "utf8");
+    const rel = relative(root, file).replaceAll("\\", "/");
+    for (const pattern of forbiddenImports) {
+      assert.ok(!pattern.test(text), `Kotlin source ${rel} imports non-system UI/WebView API matching ${pattern}`);
+    }
+  }
+  return files.map(file => relative(root, file).replaceAll("\\", "/"));
+}
+
 export function parseDumpbinDependents(stdout) {
   const imports = [];
   for (const line of String(stdout || "").split(/\r?\n/)) {
@@ -88,15 +118,13 @@ export function assertCleanNativeApkEntries(entries, expectedAbi) {
   return { abi: expectedAbi, entry_count: normalized.length, forbidden_entries: 0 };
 }
 
-export function inspectCargoTree({ manifestPath, target = null, noDefaultFeatures = true, features = [], root = defaultRoot } = {}) {
+export function inspectCargoTree({ manifestPath, target = null, root = defaultRoot } = {}) {
   const args = [
     "cargo",
     `+${versions.rust}`,
     "tree",
     "--manifest-path",
     manifestPath,
-    ...(noDefaultFeatures ? ["--no-default-features"] : []),
-    ...(features.length ? ["--features", features.join(",")] : []),
     ...(target ? ["--target", target] : []),
     "--prefix",
     "none",
@@ -124,7 +152,7 @@ export function locateWindowsDumpbin() {
 export function verifyWindowsNativeBinary(binaryPath, { root = defaultRoot } = {}) {
   const full = resolve(binaryPath);
   assert.ok(existsSync(full), `Windows native binary not found: ${full}`);
-  const tree = inspectCargoTree({ manifestPath: "ui/src-tauri/Cargo.toml", noDefaultFeatures: true, target: "x86_64-pc-windows-msvc", root });
+  const tree = inspectCargoTree({ manifestPath: "ui/src-tauri/Cargo.toml", target: "x86_64-pc-windows-msvc", root });
   assertNoForbiddenCrates(tree, "Windows native zedone-desktop");
   const dumpbin = locateWindowsDumpbin();
   const deps = Bun.spawnSync([dumpbin, "/DEPENDENTS", full], { cwd: root, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
@@ -138,14 +166,9 @@ export function verifyAndroidNativeApk(apkPath, expectedAbi, { root = defaultRoo
   const full = resolve(apkPath);
   assert.ok(existsSync(full), `Android native APK not found: ${full}`);
   const targetTriple = expectedAbi === "arm64-v8a" ? "aarch64-linux-android" : "x86_64-linux-android";
-  const tree = inspectCargoTree({
-    manifestPath: "ui/src-tauri/Cargo.toml",
-    noDefaultFeatures: true,
-    features: ["native-android"],
-    target: targetTriple,
-    root,
-  });
+  const tree = inspectCargoTree({ manifestPath: "ui/src-tauri/Cargo.toml", target: targetTriple, root });
   assertNoForbiddenCrates(tree, `Android native ${targetTriple}`);
+  assertKotlinSystemApisOnly(root);
   assert.ok(process.env.ANDROID_HOME, "ANDROID_HOME required");
   const exe = process.platform === "win32" ? "aapt.exe" : "aapt";
   const aapt = resolve(process.env.ANDROID_HOME, "build-tools/37.0.0", exe);
@@ -172,15 +195,16 @@ async function main() {
   });
   const report = {};
   if (values["windows-graph"]) {
-    const tree = inspectCargoTree({ manifestPath: "ui/src-tauri/Cargo.toml", noDefaultFeatures: true, target: "x86_64-pc-windows-msvc" });
+    const tree = inspectCargoTree({ manifestPath: "ui/src-tauri/Cargo.toml", target: "x86_64-pc-windows-msvc" });
     assertNoForbiddenCrates(tree, "Windows native zedone-desktop");
     report.windows_graph = { forbidden_crates: 0 };
   }
   if (values["android-graph"]) {
     assert.ok(["x86_64", "aarch64"].includes(values["android-graph"]), "Expected --android-graph x86_64|aarch64");
     const triple = values["android-graph"] === "aarch64" ? "aarch64-linux-android" : "x86_64-linux-android";
-    const tree = inspectCargoTree({ manifestPath: "ui/src-tauri/Cargo.toml", noDefaultFeatures: true, features: ["native-android"], target: triple });
+    const tree = inspectCargoTree({ manifestPath: "ui/src-tauri/Cargo.toml", target: triple });
     assertNoForbiddenCrates(tree, `Android native ${triple}`);
+    assertKotlinSystemApisOnly();
     report.android_graph = { target: triple, forbidden_crates: 0 };
   }
   if (values.windows) {

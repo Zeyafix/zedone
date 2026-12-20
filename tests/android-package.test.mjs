@@ -4,23 +4,28 @@ import { mkdtempSync, writeFileSync, existsSync, rmSync, readFileSync, statSync 
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
-test("Android leaves main WebView creation to application setup", async () => {
-  const config = await Bun.file(resolve(import.meta.dir, "../ui/src-tauri/tauri.conf.json")).json();
-  expect(config.app.windows.find(window => window.label === "main")?.create).toBe(false);
+test("standalone native Android project omits Tauri, WebView and Maven UI dependencies", () => {
+  const root = resolve(import.meta.dir, "..");
+  expect(existsSync(resolve(root, "ui/src-tauri/tauri.conf.json"))).toBe(false);
+  expect(existsSync(resolve(root, "ui/src-tauri/gen/android"))).toBe(false);
+  const gradle = readFileSync(resolve(root, "android/app/build.gradle.kts"), "utf8");
+  expect(gradle).toMatch(/dependencies\s*\{\s*\}/);
+  const manifest = readFileSync(resolve(root, "android/app/src/main/AndroidManifest.xml"), "utf8");
+  expect(manifest).not.toContain("androidx.");
+  expect(manifest).not.toContain("FileProvider");
 });
 
 test("Android Gradle wrapper needs no source rewrite before packaging", () => {
   const root = resolve(import.meta.dir, "..");
-  for (const wrapper of ["android/gradlew", "ui/src-tauri/gen/android/gradlew"]) {
-    const tracked = Bun.spawnSync(["git", "ls-files", "--stage", "--", wrapper], { cwd: root });
-    expect(tracked.exitCode).toBe(0);
-    expect(tracked.stdout.toString()).toMatch(new RegExp(`^100755 [a-f0-9]{40} 0\\t${wrapper.replaceAll("/", "\\/")}\\s*$`));
-    const attributes = Bun.spawnSync(["git", "check-attr", "eol", "--", wrapper], { cwd: root });
-    expect(attributes.exitCode).toBe(0);
-    expect(attributes.stdout.toString().trim()).toBe(`${wrapper}: eol: lf`);
-    expect(readFileSync(resolve(root, wrapper), "utf8")).not.toContain("\r");
-    if (process.platform !== "win32") expect(statSync(resolve(root, wrapper)).mode & 0o111).not.toBe(0);
-  }
+  const wrapper = "android/gradlew";
+  const tracked = Bun.spawnSync(["git", "ls-files", "--stage", "--", wrapper], { cwd: root });
+  expect(tracked.exitCode).toBe(0);
+  expect(tracked.stdout.toString()).toMatch(new RegExp(`^100755 [a-f0-9]{40} 0\\t${wrapper.replaceAll("/", "\\/")}\\s*$`));
+  const attributes = Bun.spawnSync(["git", "check-attr", "eol", "--", wrapper], { cwd: root });
+  expect(attributes.exitCode).toBe(0);
+  expect(attributes.stdout.toString().trim()).toBe(`${wrapper}: eol: lf`);
+  expect(readFileSync(resolve(root, wrapper), "utf8")).not.toContain("\r");
+  if (process.platform !== "win32") expect(statSync(resolve(root, wrapper)).mode & 0o111).not.toBe(0);
 });
 
 test("channels cannot reuse development or each other's installation", () => {
@@ -71,7 +76,7 @@ test("ambiguous versions and unknown identities fail before build", () => {
   for (const channel of ["dev", "__proto__", "constructor", "", "stable "]) expect(() => androidPackage(channel, "0.1.0.1")).toThrow();
 });
 
-test("release manifest rejects debug, test-only and cloud-backup flags", () => {
+test("release manifest rejects debug, test-only, cloud-backup and AndroidX FileProvider flags", () => {
   const backupOff = "A: android:allowBackup(0x01010280)=(type 0x12)0x0\n";
   expect(() => assertAndroidReleaseManifest(backupOff)).not.toThrow();
   for (const attribute of ["debuggable", "testOnly"]) {
@@ -79,4 +84,5 @@ test("release manifest rejects debug, test-only and cloud-backup flags", () => {
     expect(() => assertAndroidReleaseManifest(backupOff + `A: android:${attribute}=(type 0x12)0xffffffff\n`)).toThrow();
   }
   expect(() => assertAndroidReleaseManifest("A: android:allowBackup=(type 0x12)0xffffffff\n")).toThrow();
+  expect(() => assertAndroidReleaseManifest(backupOff + "androidx.core.content.FileProvider\n")).toThrow();
 });

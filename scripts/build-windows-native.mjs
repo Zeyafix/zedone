@@ -58,7 +58,6 @@ async function main() {
 
   const tree = inspectCargoTree({
     manifestPath: "ui/src-tauri/Cargo.toml",
-    noDefaultFeatures: true,
     target: "x86_64-pc-windows-msvc",
     root,
   });
@@ -77,7 +76,6 @@ async function main() {
     "build",
     "--manifest-path",
     "ui/src-tauri/Cargo.toml",
-    "--no-default-features",
     "--bin",
     "zedone-desktop",
     ...(values.release ? ["--release", "--target", "x86_64-pc-windows-msvc"] : []),

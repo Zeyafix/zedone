@@ -4,7 +4,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } f
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { androidPackage, assertAndroidReleaseManifest } from "./android-package.mjs";
-import { assertCleanNativeApkEntries, assertNoForbiddenCrates } from "./check-native-artifacts.mjs";
+import { assertCleanNativeApkEntries, assertKotlinSystemApisOnly, assertNoForbiddenCrates } from "./check-native-artifacts.mjs";
+import { verifyAndroidNotices } from "./package-notices.mjs";
 
 const root = resolve(import.meta.dir, "..");
 const { values, positionals } = parseArgs({
@@ -83,17 +84,17 @@ assert.ok(javaCheck.stderr.toString().includes(`"${versions.android.jdk}"`));
 const tree = run([
   "cargo", `+${versions.rust}`, "tree",
   "--manifest-path", "ui/src-tauri/Cargo.toml",
-  "--no-default-features", "--features", "native-android",
   "--target", targetTriple,
   "--prefix", "none", "--format", "{p}",
   "--locked", "--offline",
 ]);
 assertNoForbiddenCrates(tree, `Android native ${targetTriple}`);
+assertKotlinSystemApisOnly(root);
+if (values.release) verifyAndroidNotices([], root);
 
 run([
   "cargo", `+${versions.rust}`, "build",
   "--manifest-path", "ui/src-tauri/Cargo.toml",
-  "--no-default-features", "--features", "native-android",
   "--lib", "--target", targetTriple,
   ...(values.release ? ["--release"] : []),
   "--locked", "--offline",

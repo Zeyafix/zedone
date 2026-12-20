@@ -49,7 +49,7 @@ await assert.rejects(interrupted(async () => {}, "signal control"), error =>
   error instanceof AggregateError && /Client tests interrupted/.test(error.errors[0].message));
 
 const contractStart = product.indexOf("async function checkContracts() {");
-const contractEnd = product.indexOf('\nconst generated = [', contractStart);
+const contractEnd = product.indexOf("\nconst generated = [", contractStart);
 const unsafeStart = product.indexOf("async function checkUnsafe(");
 const unsafeEnd = product.indexOf("\nif (!mode ||", unsafeStart);
 assert.ok(unsafeStart > 0 && unsafeEnd > unsafeStart && contractStart > unsafeEnd && contractEnd > contractStart);
@@ -111,10 +111,10 @@ for (const mode of [undefined, "--host-tests", "--host-build", "--check-types", 
   const hasSearch = [undefined, "--host-tests", "--android", "--android-native", "--android-runtime"].includes(mode);
   assert.equal(searchCalls.length, hasSearch ? 1 : 0, "Exactly one isolated probe in each runtime owner");
   if (hasSearch) {
-    for (const flag of ['--ignored', '--exact', '--nocapture', '--test-threads=1']) assert.ok(searchCalls[0].includes(flag));
-    for (const searchOutput of ['', 'test result: ok. 0 passed; 0 failed;', 'test result: ok. 2 passed; 0 failed;', `${passedSearch}\n${passedSearch}`, 'test result: FAILED. 1 passed; 1 failed;']) assert.ok((await productDispatch(mode, { searchOutput })).error);
-    if (!mode?.startsWith('--android')) assert.ok(searchCalls[0].includes('--workspace'), 'Keep the original workspace feature unification and test profile');
-    for (const searchFailure of [{ exitCode: 23 }, { signalCode: 'SIGTERM' }]) assert.ok((await productDispatch(mode, { searchFailure })).error);
+    for (const flag of ["--ignored", "--exact", "--nocapture", "--test-threads=1"]) assert.ok(searchCalls[0].includes(flag));
+    for (const searchOutput of ["", "test result: ok. 0 passed; 0 failed;", "test result: ok. 2 passed; 0 failed;", `${passedSearch}\n${passedSearch}`, "test result: FAILED. 1 passed; 1 failed;"]) assert.ok((await productDispatch(mode, { searchOutput })).error);
+    if (!mode?.startsWith("--android")) assert.ok(searchCalls[0].includes("--workspace"), "Keep the original workspace feature unification and test profile");
+    for (const searchFailure of [{ exitCode: 23 }, { signalCode: "SIGTERM" }]) assert.ok((await productDispatch(mode, { searchFailure })).error);
   }
   if (mode?.startsWith("--android")) {
     const targets = ["--android-native", "--android-prepare", "--android-runtime", "--android-x86_64"].includes(mode) ? ["x86_64-linux-android"]
@@ -138,9 +138,9 @@ for (const mode of [undefined, "--host-tests", "--host-build", "--check-types", 
     }
   }
 }
-const searchSource = await Bun.file(resolve(productRoot, 'crates/storage/src/cards/tests/search.rs')).text();
+const searchSource = await Bun.file(resolve(productRoot, "crates/storage/src/cards/tests/search.rs")).text();
 assert.match(searchSource, /#\[ignore[^\n]*\]\s*async fn search_thousand_card_probe_uses_authoritative_graph_without_an_index/);
-assert.ok(searchSource.includes('assert!(elapsed < Duration::from_secs(30));'));
+assert.ok(searchSource.includes("assert!(elapsed < Duration::from_secs(30));"));
 for (const mode of [undefined, "--host-tests", "--host-build", "--android", "--android-native", "--android-prepare", "--android-runtime", "--android-x86_64", "--android-arm64", "--android-abi"]) {
   for (const failure of [{ exitCode: 23 }, { exitCode: 0, signalCode: "SIGTERM" }]) {
     const failed = await productDispatch(mode, { failure });
@@ -149,93 +149,56 @@ for (const mode of [undefined, "--host-tests", "--host-build", "--android", "--a
 }
 
 const hostFull = await productDispatch();
-const hostTests = await productDispatch('--host-tests');
-const hostBuild = await productDispatch('--host-build');
-assert.deepEqual(commands([...hostTests.calls, ...hostBuild.calls].filter(call => !call.includes('metadata'))),
-  commands(hostFull.calls.filter(call => !call.includes('metadata'))), 'Host slices retain every command exactly once except per-job metadata');
+const hostTests = await productDispatch("--host-tests");
+const hostBuild = await productDispatch("--host-build");
+assert.deepEqual(commands([...hostTests.calls, ...hostBuild.calls].filter(call => !call.includes("metadata"))),
+  commands(hostFull.calls.filter(call => !call.includes("metadata"))), "Host slices retain every command exactly once except per-job metadata");
 assert.deepEqual([...hostTests.probes, ...hostBuild.probes], hostFull.probes);
-for (const guard of ["check-host-ci-suites.mjs", "check-android-ci-suites.mjs", "check-android-webview-target.mjs"]) {
+for (const guard of ["check-host-ci-suites.mjs", "check-android-ci-suites.mjs"]) {
   assert.ok(hostTests.calls.some(call => call.some(arg => arg.endsWith(guard))), `Host tests must run ${guard}`);
 }
-assert.ok(hostBuild.calls.some(call => call.includes('--lib') && call.includes('--bins') && call.includes('--release')));
-const nativeRuntime = await productDispatch('--android-runtime');
-assert.ok(nativeRuntime.calls.some(call => call.includes('--lib') && call.includes('--bins') && call.includes('--release')), 'Runtime must execute release CLI/exporter');
-const nativeAbi = await productDispatch('--android-abi', { serial: null });
-assert.ok(nativeAbi.calls.some(call => call.includes('--lib') && call.includes('--bins') && call.includes('--release')));
-assert.deepEqual(nativeAbi.probes, [['--target', 'aarch64-linux-android'], ['--target', 'x86_64-linux-android']]);
-
-const uiSource = (await Bun.file(resolve(productRoot, 'scripts/check-ui.mjs')).text())
-  .replace(/^import .*;\r?\n/gm, '').replaceAll('import.meta.dir', JSON.stringify(resolve(productRoot, 'scripts')));
-const executeUI = new (Object.getPrototypeOf(async function () {}).constructor)('Bun', 'process', 'assert', 'resolve', 'console', uiSource);
-async function shellDispatch(mode, failure = {}, failureAt = -1) {
-  const calls = [];
-  let error;
-  try {
-    await executeUI({ ...Bun, argv: ['fixture-bun', 'ui', ...(mode ? [mode] : [])],
-      spawnSync(command) {
-        calls.push(command);
-        return { exitCode: 0, stdout: Buffer.from(`v${versions.node}\n`), ...(calls.length - 1 === failureAt ? failure : {}) };
-      },
-    }, { execPath: 'fixture-bun', env: {} }, assert, resolve, { log() {} });
-  } catch (cause) { error = cause; }
-  return { calls, error };
-}
-const shellFull = await shellDispatch();
-const shellMain = await shellDispatch('--main');
-const shellConflicts = await shellDispatch('--conflicts');
-for (const result of [shellFull, shellMain, shellConflicts]) assert.equal(result.error, undefined);
-const sharedShell = command => command.includes('--version') || command.includes('ui:build') || command.includes('build') || command.includes('scripts/check-ui-browser.mjs');
-assert.deepEqual(commands([...shellMain.calls, ...shellConflicts.calls].filter(call => !sharedShell(call))),
-  commands(shellFull.calls.filter(call => !sharedShell(call))), 'Shell slices retain every nonshared check exactly once');
-for (const [mode, result] of [[undefined, shellFull], ['--main', shellMain], ['--conflicts', shellConflicts]]) {
-  assert.ok(result.calls.some(call => call.includes('ui:build')));
-  assert.ok(result.calls.some(call => call.includes('build') && call.includes('shell-fixture')));
-  assert.deepEqual(result.calls.filter(call => call.includes('scripts/check-ui-browser.mjs')).map(call => call.at(-1)), mode ? [mode] : ['--main', '--conflicts']);
-  for (let index = 1; index < result.calls.length; index++) for (const failure of [{ exitCode: 23 }, { signalCode: 'SIGTERM' }]) {
-    const failed = await shellDispatch(mode, failure, index);
-    assert.ok(failed.error);
-    assert.equal(failed.calls.length, index + 1, 'Shell failures/signals stop the selected pipeline');
-  }
-}
-assert.ok(shellMain.calls.some(call => call.includes('--manifest-path') && call.includes('ui/src-tauri/Cargo.toml') && call.includes('-p') && call.includes('zedone-adapters') && call.includes('--bin') && call.includes('zedone')));
-assert.ok((await shellDispatch('invalid')).error);
+assert.ok(hostBuild.calls.some(call => call.includes("--lib") && call.includes("--bins") && call.includes("--release")));
+const nativeRuntime = await productDispatch("--android-runtime");
+assert.ok(nativeRuntime.calls.some(call => call.includes("--lib") && call.includes("--bins") && call.includes("--release")), "Runtime must execute release CLI/exporter");
+const nativeAbi = await productDispatch("--android-abi", { serial: null });
+assert.ok(nativeAbi.calls.some(call => call.includes("--lib") && call.includes("--bins") && call.includes("--release")));
+assert.deepEqual(nativeAbi.probes, [["--target", "aarch64-linux-android"], ["--target", "x86_64-linux-android"]]);
 
 const workflow = Bun.YAML.parse(await Bun.file(resolve(productRoot, ".github/workflows/prototype-foundation.yml")).text());
-const suites = ["product", "product-build", "shell", "shell-conflicts"];
-const expectedSteps = [
-  ["matrix.suite == 'product'", "bun scripts/check-product.mjs --host-tests", "."],
-  ["matrix.suite == 'product-build'", "bun scripts/check-product.mjs --host-build", "."],
-  ["matrix.suite == 'shell'", "bun run ui:check --main", "."],
-  ["matrix.suite == 'shell-conflicts'", "bun run ui:check --conflicts", "."],
-];
+const suites = ["product", "product-build", "native"];
 for (const [os, runner] of [["linux", "ubuntu-24.04"], ["windows", "windows-2025"]]) {
   const job = workflow.jobs[`${os}-checks`];
-  assert.deepEqual(job.strategy.matrix.suite, os === 'windows'
-    ? ['shell', 'product', 'product-build', 'shell-conflicts'] : ['product', 'product-build', 'shell', 'shell-conflicts']);
-  assert.equal(job.strategy['max-parallel'], undefined);
+  assert.deepEqual(job.strategy.matrix.suite, os === "windows" ? ["native", "product", "product-build"] : suites);
+  assert.equal(job.strategy["max-parallel"], undefined);
   assert.equal(job.strategy["fail-fast"], false);
   assert.equal(job["runs-on"], runner);
   for (const suite of job.strategy.matrix.suite) {
     const raw = job["timeout-minutes"];
     const actual = typeof raw === "number" ? raw : runInNewContext(raw.replace(/^\$\{\{\s*|\s*\}\}$/g, ""), { matrix: { suite } });
-    assert.equal(actual, os === "linux" ? 10 : ["shell", "product"].includes(suite) ? 15 : 12);
+    assert.equal(actual, os === "linux" ? 10 : ["native", "product"].includes(suite) ? 15 : 12);
   }
   assert.equal(job.defaults.run.shell, "pwsh");
   assert.equal(job.steps.find(step => step.uses === "./.github/actions/prepare-host-check").with.suite, "${{ matrix.suite }}");
-  assert.deepEqual(job.steps.filter(step => step.run).map(step => [step.if, step.run, step["working-directory"] || "."]), expectedSteps);
+  const runSteps = job.steps.filter(step => step.run);
+  assert.equal(runSteps.length, 3);
+  assert.equal(runSteps[0].run, "bun scripts/check-product.mjs --host-tests");
+  assert.equal(runSteps[1].run, "bun scripts/check-product.mjs --host-build");
+  assert.ok(runSteps[2].run.includes("bun scripts/check-native-ui.mjs --suite host"));
+  if (os === "windows") assert.ok(runSteps[2].run.includes("bun scripts/build-windows-native.mjs --release"));
   const gate = workflow.jobs[os];
   assert.equal(gate.name, `check (${runner})`);
-  assert.deepEqual(gate.needs, ['routing', `${os}-checks`]);
+  assert.deepEqual(gate.needs, ["routing", `${os}-checks`]);
   assert.equal(gate.if, "always()");
   assert.equal(gate["timeout-minutes"], 1);
   assert.equal(gate.steps.length, 2);
   assert.equal(gate.steps[1].env.RESULT, "${{ needs." + os + "-checks.result }}");
-  assert.equal(gate.steps[1].run, 'bash scripts/ci-gate.sh');
+  assert.equal(gate.steps[1].run, "bash scripts/ci-gate.sh");
 }
 assert.ok(!JSON.stringify(workflow).includes("continue-on-error"));
+assert.ok(!JSON.stringify(workflow).includes("playwright"));
 
 const preparation = Bun.YAML.parse(await Bun.file(resolve(productRoot, ".github/actions/prepare-host-check/action.yml")).text());
-const restores = preparation.runs.steps.filter(step => step.uses?.startsWith("actions/cache/restore@") && step.id !== 'browser-cache');
+const restores = preparation.runs.steps.filter(step => step.uses?.startsWith("actions/cache/restore@"));
 assert.equal(restores.length, 2);
 assert.equal(restores[0].with["lookup-only"], true);
 assert.equal(restores[0].with["restore-keys"], "zedone-rust-v2-host-${{ inputs.suite }}-${{ steps.versions.outputs.cache-platform }}-x64-");
@@ -259,5 +222,4 @@ const cacheNames = ["all", ...suites].map(suite => runInNewContext(cacheExpressi
   inputs: { suite }, format: (pattern, value) => pattern.replace("{0}", value),
 }));
 assert.deepEqual(cacheNames, ["host", ...suites.map(suite => `host-${suite}`)]);
-console.log("Host CI routing/pairing/workflow: exact full/slice coverage, both OS 4-suite matrices/budgets/strict gates, v2 cache owners/fallback and failure draining passed.");
-await import('./check-ui-main-slices.mjs');
+console.log("Host CI routing/pairing/workflow: exact native 3-suite matrices/budgets/strict gates, v2 cache owners/fallback and failure draining passed.");

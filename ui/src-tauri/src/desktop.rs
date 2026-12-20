@@ -179,18 +179,7 @@ where
             }
         }
         let signal_app = application.clone();
-        let http_router = if native_agent_only {
-            crate::web::agent_router(shell.clone(), address)
-        } else {
-            #[cfg(feature = "legacy-web")]
-            {
-                crate::web::shared_router(shell.clone(), address)
-            }
-            #[cfg(not(feature = "legacy-web"))]
-            {
-                crate::web::agent_router(shell.clone(), address)
-            }
-        };
+        let http_router = crate::web::agent_router(shell.clone(), address);
         let server = axum::serve(listener, http_router).with_graceful_shutdown(async move {
             tokio::select! { _=signal_app.stopped()=>(), _=tokio::signal::ctrl_c()=>signal_app.begin_shutdown() }
         });

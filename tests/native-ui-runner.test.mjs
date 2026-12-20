@@ -14,15 +14,12 @@ import {
 
 const root = resolve(import.meta.dir, "..");
 
-test("migration scenario map resolves every legacy UI script to real native tests or explicit web-only retirement", () => {
+test("migration scenario map resolves every #219 workflow to real native tests or explicit web-only retirement", () => {
   const coverage = Bun.YAML.parse(readFileSync(resolve(root, "tests/fixtures/migration-coverage.yaml"), "utf8"));
-  const quality = Bun.YAML.parse(readFileSync(resolve(root, "impact/quality.yaml"), "utf8"));
   const nativeUi = Bun.YAML.parse(readFileSync(resolve(root, "impact/native-ui.yaml"), "utf8"));
   const knownScenarios = new Set(nativeScenarios.map(item => item.id));
 
-  const legacyIds = quality.test_suites.ui_scenario_scripts
-    .map(name => name.replace(/^check-ui-/, "").replace(/\.mjs$/, ""))
-    .sort();
+  const legacyIds = [...new Set(Object.values(coverage.flows).flatMap(flow => flow.ui_scripts))].sort();
   expect(Object.keys(coverage.scenario_map).sort()).toEqual(legacyIds);
 
   for (const [id, entry] of Object.entries(coverage.scenario_map)) {

@@ -6,7 +6,7 @@ import { inputDigest, noticeInputs, renderNotices } from "./package-notices.mjs"
 
 const root = resolve(import.meta.dir, "..");
 const { values } = parseArgs({ args: Bun.argv.slice(2), options: { windows: { type: "string" }, android: { type: "string" }, runtime: { type: "string" } }, strict: true });
-for (const key of ["windows", "android", "runtime"]) assert.ok(values[key], `--${key} required`);
+for (const key of ["windows", "android"]) assert.ok(values[key], `--${key} required`);
 const supplements = JSON.parse(readFileSync(resolve(root, "packaging/legal/supplements.json"), "utf8"));
 const components = new Map();
 const read = path => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
@@ -46,8 +46,9 @@ function javascript(name, importer) {
   components.set(id, { id, license: typeof pkg.license === "string" ? pkg.license : pkg.license.type, source: `https://registry.npmjs.org/${pkg.name}/-/${pkg.name.split("/").at(-1)}-${pkg.version}.tgz`, notices });
   for (const dependency of Object.keys(pkg.dependencies || {}).sort()) javascript(dependency, directory);
 }
-for (const name of Object.keys(JSON.parse(read(resolve(root, "package.json"))).dependencies).sort()) javascript(name, root);
-for (const item of JSON.parse(read(values.runtime))) {
+for (const name of Object.keys(JSON.parse(read(resolve(root, "package.json"))).dependencies || {}).sort()) javascript(name, root);
+const runtimeItems = values.runtime ? JSON.parse(read(values.runtime)) : [];
+for (const item of runtimeItems) {
   const extra = supplements[`maven:${item.id}`] || [];
   const licenseBlock = /<licenses>([\s\S]*?)<\/licenses>/.exec(item.pom)?.[1]
     || extra.map(value => /<licenses>([\s\S]*?)<\/licenses>/.exec(value.text)?.[1]).find(Boolean);

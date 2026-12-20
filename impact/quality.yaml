@@ -538,8 +538,6 @@ workspace:
         - zedone-storage
         - zeroize
       target_dependencies:
-        "cfg(target_os = \"android\")":
-          - tauri
         "cfg(windows)":
           - keyring-core
           - windows-native-keyring-store
@@ -687,144 +685,97 @@ workspace:
         - connections.rs
         - workspace_flows.rs
 ui:
-  vue_component_count: 32
-  vue_components:
-    - AccessPanel.vue
-    - AccessScopeForm.vue
-    - App.vue
-    - BackupCatalog.vue
-    - BoardView.vue
-    - CardEditor.vue
-    - CardHistory.vue
-    - CardsList.vue
-    - CardTextResolution.vue
-    - ColumnPositionDialog.vue
-    - DevicesPanel.vue
-    - ExchangePanel.vue
-    - HistoryScope.vue
-    - InstallationCleanup.vue
-    - InstallationSetup.vue
-    - LegalNotices.vue
-    - MaintenancePanel.vue
-    - markdown/RemoteImage.vue
-    - MissingRecovery.vue
-    - PlacementConflicts.vue
-    - QrCode.vue
-    - QrScanner.vue
-    - SearchPanel.vue
-    - SpaceBackups.vue
-    - SpaceRecovery.vue
-    - SpacesView.vue
-    - SpaceTransfer.vue
-    - TagNameResolution.vue
-    - TagNames.vue
-    - TrashPanel.vue
-    - TrashScope.vue
-    - UpdatesPanel.vue
-  ts_module_count: 16
-  ts_modules:
-    - appearance.ts
-    - backup-folders.ts
-    - board-order.ts
-    - connection.ts
-    - device-api.ts
-    - editor-drafts.ts
-    - installation-cleanup-api.ts
-    - intention-store.ts
-    - main.ts
-    - maintenance-api.ts
-    - markdown/markdown.ts
-    - markdown/MarkdownView.ts
-    - qr-scanner.ts
-    - snapshot-files.ts
-    - updates-api.ts
-    - workspace-api.ts
+  native_rust_modules:
+    - draw.rs
+    - layout.rs
+    - lib.rs
+    - markdown.rs
+    - panels/access.rs
+    - panels/administration/backups.rs
+    - panels/administration/installation.rs
+    - panels/administration/legal.rs
+    - panels/administration/updates.rs
+    - panels/administration.rs
+    - panels/conflicts.rs
+    - panels/devices.rs
+    - panels/page.rs
+    - panels.rs
+    - qr_decode.rs
+    - qr_scanner.rs
+    - session.rs
+    - state.rs
+    - style.rs
+    - views.rs
+    - wire.rs
+  windows_host_modules:
+    - accessibility.rs
+    - dialogs.rs
+    - editor.rs
+    - mod.rs
+    - renderer.rs
+    - tray_icon.rs
+    - window.rs
+  android_host_modules:
+    - jni.rs
+    - mod.rs
+  android_kotlin_modules:
+    - app/zedone/local/BackupTrees.kt
+    - app/zedone/local/BoardCanvasView.kt
+    - app/zedone/local/MainActivity.kt
+    - app/zedone/local/NativeBridge.kt
+    - app/zedone/local/ProtectedSecrets.kt
+    - app/zedone/local/QrCameraBridge.kt
+    - app/zedone/local/SnapshotTransfer.kt
   client_modules:
-    - client-state-handoff.ts
     - commands.ts
-    - indexeddb-intentions.ts
 policies:
-  comment_policy_files: 533
+  comment_policy_files: 356
   comment_violations: 0
   third_party_components:
-    total: 517
-    cargo: 353
-    npm: 56
-    maven: 108
+    total: 194
+    cargo: 194
+    npm: 0
+    maven: 0
 test_suites:
   bun_tests:
     - android-package.test.mjs
     - ci-routing.test.mjs
-    - client-state-handoff.test.ts
     - commands.test.ts
     - delivery-artifacts.test.mjs
     - impact.test.mjs
     - native-automation.test.mjs
     - native-ui-runner.test.mjs
     - package-notices.test.mjs
-    - pairing-readiness-diagnostics.test.mjs
-    - qr-scanner.test.ts
     - release-source.test.mjs
-    - snapshot-files.test.ts
     - source-comments.test.mjs
   behavioral_yaml_fixtures:
     - migration-coverage.yaml
     - source-comments-impact.yaml
-  ui_scenario_scripts:
-    - check-ui-accessibility.mjs
-    - check-ui-android-ci.mjs
-    - check-ui-android-scenarios.mjs
-    - check-ui-backup-catalog.mjs
-    - check-ui-backups.mjs
-    - check-ui-browser.mjs
-    - check-ui-card-deletion.mjs
-    - check-ui-cards.mjs
-    - check-ui-column-positions.mjs
-    - check-ui-container-deletion.mjs
-    - check-ui-diagnostics.mjs
-    - check-ui-editor.mjs
-    - check-ui-exchange.mjs
-    - check-ui-field-conflicts.mjs
-    - check-ui-history-cleanup.mjs
-    - check-ui-history.mjs
-    - check-ui-input-diagnostics.mjs
-    - check-ui-installation-cleanup.mjs
-    - check-ui-large-import.mjs
-    - check-ui-licenses.mjs
-    - check-ui-main-slices.mjs
-    - check-ui-maintenance.mjs
-    - check-ui-markdown.mjs
-    - check-ui-moves.mjs
-    - check-ui-name-conflicts.mjs
-    - check-ui-native-controls.mjs
-    - check-ui-native-input.mjs
-    - check-ui-pairing.mjs
-    - check-ui-placement-conflicts.mjs
-    - check-ui-position-conflicts.mjs
-    - check-ui-qr-input.mjs
-    - check-ui-recovery.mjs
-    - check-ui-reinstallation.mjs
-    - check-ui-search-conflicts.mjs
-    - check-ui-search.mjs
-    - check-ui-setup.mjs
-    - check-ui-space-transfer.mjs
-    - check-ui-tag-collisions.mjs
-    - check-ui-tag-conflicts.mjs
-    - check-ui-tags.mjs
-    - check-ui-text-conflicts.mjs
-    - check-ui-trash.mjs
-    - check-ui-updates.mjs
-    - check-ui-workspace-touch.mjs
-    - check-ui-workspace.mjs
-  exchange_scenario_scripts:
-    - check-card-deletion-exchange.mjs
-    - check-column-position-exchange.mjs
-    - check-container-deletion-exchange.mjs
-    - check-field-conflicts-exchange.mjs
-    - check-history-exchange.mjs
-    - check-placement-exchange.mjs
-    - check-position-conflicts-exchange.mjs
-    - check-space-exchange.mjs
-    - check-tag-collisions-exchange.mjs
-    - check-tag-conflicts-exchange.mjs
-    - check-ui-exchange.mjs
+  native_ui_scenarios:
+    - workspace-crud
+    - editor-drafts-markdown
+    - virtualization-focus
+    - access-keys
+    - pairing-exchange
+    - sync-conflicts
+    - expired-access
+    - keyboard-back-focus
+    - missing-recovery
+    - updates-licenses-offline
+    - daily-backups
+    - backup-folders-catalog
+    - backup-folder-retry
+    - update-channels
+    - historical-large-archives
+    - workflow-guards
+    - qr-and-markdown-units
+    - windows-lifecycle-uia
+    - windows-desktop-cli
+    - windows-dialogs-secrets
+    - windows-219-workloads
+    - windows-setup-cleanup
+    - windows-full-recovery
+    - android-secrets-lifecycle
+    - android-snapshot-streams
+    - android-native-host
+    - native-impact-snapshot

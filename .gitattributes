@@ -1,9 +1,7 @@
 *.md text eol=lf
 *.sh text eol=lf
 /android/gradlew text eol=lf
-/ui/src-tauri/gen/android/gradlew text eol=lf
 # Keep the generated artifact byte-identical across Windows and Linux checkouts.
-/patches/*.patch text eol=lf
 /api/openapi.json text eol=lf
 /api/schema.d.ts text eol=lf
 /api/validate-response.js text eol=lf

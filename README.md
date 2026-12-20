@@ -13,7 +13,7 @@
 
 ## Разработка и проверки
 
-Закреплённые версии инструментов (Rust, Bun, Node, Android SDK/NDK, Inno Setup) заданы в [`scripts/environment-versions.json`](scripts/environment-versions.json).
+Закреплённые версии инструментов (Rust, Bun, Android SDK/NDK, Inno Setup) заданы в [`scripts/environment-versions.json`](scripts/environment-versions.json).
 
 ```sh
 bun install --frozen-lockfile
@@ -25,8 +25,7 @@ bun run native:check -- --list
 bun run native:check -- --suite shared
 bun run native:build:windows -- --release
 bun run native:build:android -- --target aarch64 --release
-bun run ui:build
-bun run ui:check --main
+bun run native:verify:artifacts -- --windows target/x86_64-pc-windows-msvc/release/zedone-desktop.exe --apk android/app/build/outputs/apk/release/app-release-unsigned.apk --abi arm64-v8a
 ```
 
 Планирование, баги и архитектурные решения ведутся через [GitHub Issues](https://github.com/Zeyafix/zedone/issues) (Issues Driven Development). Правила работы с кодовой базой описаны в [`AGENTS.md`](AGENTS.md). Исторический архив документации и приёмки этапов `P00–P09` сохранён в git-теге [`v0.1.0`](https://github.com/Zeyafix/zedone/tree/v0.1.0).

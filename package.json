@@ -11,40 +11,14 @@
     "native:check": "bun scripts/check-native-ui.mjs",
     "native:build:windows": "bun scripts/build-windows-native.mjs",
     "native:build:android": "bun scripts/build-android-native.mjs",
-    "native:verify:artifacts": "bun scripts/check-native-artifacts.mjs",
-    "ui:build": "bun --bun vite build --config ui/vite.config.mjs",
-    "ui:check": "bun scripts/check-ui.mjs"
+    "native:verify:artifacts": "bun scripts/check-native-artifacts.mjs"
   },
-  "dependencies": {
-    "@tauri-apps/api": "2.12.4",
-    "@tauri-apps/plugin-opener": "2.7.2",
-    "@tauri-apps/plugin-barcode-scanner": "2.5.3",
-    "dompurify": "3.4.17",
-    "markdown-it": "15.0.3",
-    "reka-ui": "2.11.0",
-    "vue": "3.5.44",
-    "vue-draggable-plus": "0.6.1",
-    "openapi-fetch": "0.17.0"
-  },
+  "dependencies": {},
   "devDependencies": {
-    "jsqr": "1.4.0",
-    "pngjs": "7.0.0",
     "@babel/parser": "7.29.11",
-    "@vue/compiler-dom": "3.5.44",
-    "@vue/compiler-sfc": "3.5.44",
-    "postcss": "8.5.32",
-    "@types/sortablejs": "1.15.9",
-    "@types/web-bluetooth": "0.0.22",
-    "@vitejs/plugin-vue": "6.0.10",
     "ajv": "8.20.0",
+    "openapi-fetch": "0.17.0",
     "openapi-typescript": "7.13.0",
-    "typescript": "5.9.3",
-    "vite": "8.3.5",
-    "vue-tsc": "3.3.13",
-    "vue-component-type-helpers": "3.3.13",
-    "playwright": "1.64.1"
-  },
-  "patchedDependencies": {
-    "vue-draggable-plus@0.6.1": "patches/vue-draggable-plus@0.6.1.patch"
+    "typescript": "5.9.3"
   }
 }

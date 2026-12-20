@@ -21,7 +21,7 @@ test("documentation completes gates; source and CI changes select complete matri
     }
   }
   for (const kind of ["host", "android"]) {
-    for (const path of ["crates/core/src/lib.rs", "ui/src/App.vue", "client/types.ts", "api/openapi.json", "impact/quality.yaml", "Cargo.lock", "bun.lock", "scripts/new-script.mjs", "docs/user/search.md", ".agents/fixture.sql", "unknown/new.file", ".agents/README.md\nui/payload.rs"]) {
+    for (const path of ["crates/core/src/lib.rs", "crates/ui/src/lib.rs", "android/app/src/main/java/app/zedone/local/MainActivity.kt", "client/commands.ts", "api/openapi.json", "impact/quality.yaml", "Cargo.lock", "bun.lock", "scripts/new-script.mjs", ".agents/fixture.sql", "unknown/new.file", ".agents/README.md\nui/payload.rs"]) {
       expect(requiresChecks(kind, ["README.md", path])).toBe(true);
     }
   }
@@ -32,8 +32,8 @@ test("documentation completes gates; source and CI changes select complete matri
 
 test("event ranges and unavailable history cannot silently skip checks", () => {
   const calls = [];
-  const git = args => { calls.push(args); return { status: 0, stdout: "ui/old.ts\0README.md\0" }; };
-  expect(changedPaths("pull_request", { pull_request: { base: { sha }, head: { sha: next } } }, git)).toEqual(["ui/old.ts", "README.md"]);
+  const git = args => { calls.push(args); return { status: 0, stdout: "crates/ui/src/lib.rs\0README.md\0" }; };
+  expect(changedPaths("pull_request", { pull_request: { base: { sha }, head: { sha: next } } }, git)).toEqual(["crates/ui/src/lib.rs", "README.md"]);
   expect(calls[0]).toEqual(["diff", "--name-only", "--no-renames", "-z", `${sha}...${next}`, "--"]);
   changedPaths("push", { before: sha, after: next }, git);
   expect(calls[1].slice(-3)).toEqual([sha, next, "--"]);
@@ -106,7 +106,7 @@ test("actual aggregate rejects failures, cancellations, missing results and unex
   }
 });
 
-test("all workflows route both branches without event path filters and retain strict gates", async () => {
+test("all workflows route integration branches without event path filters and retain strict gates", async () => {
   const gateNames = [];
   for (const [file, kind, matrices, gates] of [
     ["prototype-foundation", "host", ["linux-checks", "windows-checks"], ["linux", "windows"]],
@@ -127,7 +127,7 @@ test("all workflows route both branches without event path filters and retain st
       expect(matrix.if).toBe("needs.routing.outputs.required == 'true'");
       if (file !== "windows-environment") {
         const [extended, cold, normal] = file === "android-environment" ? [[], 15, 15]
-          : matrices[index] === "linux-checks" ? [[], 10, 10] : [["shell", "product"], 15, 12];
+          : matrices[index] === "linux-checks" ? [[], 10, 10] : [["native", "product"], 15, 12];
         for (const suite of matrix.strategy.matrix.suite) {
           const raw = matrix["timeout-minutes"];
           const budget = typeof raw === "number" ? raw : runInNewContext(raw.replace(/^\$\{\{\s*|\s*\}\}$/g, ""), { matrix: { suite } });
@@ -147,22 +147,16 @@ test("all workflows route both branches without event path filters and retain st
   expect(action.runs.steps.at(-1).run).toContain("bun test ./tests/ci-routing.test.mjs");
 });
 
-test("Rust, Gradle and Tauri writers recognize both integration branches and reject other refs", async () => {
+test("Rust and Gradle cache writers recognize integration branches and reject other refs", async () => {
   const host = (await load(".github/actions/prepare-host-check/action.yml")).runs.steps;
   const android = (await load(".github/workflows/android-environment.yml")).jobs["android-checks"].steps;
   const rust = host.find(step => step.uses?.startsWith("Swatinem/rust-cache@"));
   const gradle = android.find(step => step.uses?.startsWith("actions/setup-java@"));
-  const tauri = android.find(step => step.uses?.startsWith("actions/cache/save@") && step.with.key.includes("tauri-cache"));
   const evaluate = (expression, context) => runInNewContext(expression.replace(/^\$\{\{\s*|\s*\}\}$/g, ""), context);
   for (const ref of ["refs/heads/main", "refs/heads/nightly", "refs/heads/migration/rust-native", "refs/heads/feature", "refs/pull/1/merge", "refs/tags/v1.0.0"]) {
     const trusted = ["refs/heads/main", "refs/heads/nightly", "refs/heads/migration/rust-native"].includes(ref);
     expect(evaluate(rust.with["save-if"], { github: { ref } })).toBe(trusted);
     expect(evaluate(gradle.with["cache-read-only"], { github: { ref } })).toBe(!trusted);
-    for (const passed of [false, true]) {
-      const condition = tauri.if.replaceAll("steps.tauri-cache.outputs.cache-hit", "hit").replaceAll("steps.tauri-cache.outputs.cache-primary-key", "key");
-      expect(evaluate(condition, { github: { ref }, matrix: { suite: "shell" }, success: () => passed, hit: "false", key: "fixture" })).toBe(passed && trusted);
-      expect(evaluate(condition, { github: { ref }, matrix: { suite: "pairing-standard" }, success: () => passed, hit: "false", key: "fixture" })).toBe(false);
-    }
   }
   for (const path of [".github/actions/prepare-host-check/action.yml", ".github/workflows/android-environment.yml"]) {
     const source = await Bun.file(join(root, path)).text();
@@ -171,44 +165,4 @@ test("Rust, Gradle and Tauri writers recognize both integration branches and rej
       expect(line).toContain("refs/heads/migration/rust-native");
     }
   }
-});
-
-test("main CI executes the current intention and large archive suites after building its fixture", async () => {
-  const versions = await Bun.file(join(root, "scripts/environment-versions.json")).json();
-  const source = (await Bun.file(join(root, "scripts/check-ui.mjs")).text())
-    .replace(/^import[^\n]+\n/gm, "")
-    .replaceAll("import.meta.dir", JSON.stringify(join(root, "scripts")));
-  for (const mode of ["--main", "--conflicts"]) {
-    const calls = [];
-    await runInNewContext(`(async () => { ${source}\n })()`, {
-      assert: (await import("node:assert/strict")).default, resolve, Buffer,
-      console: { log() {} },
-      process: { env: {}, execPath: "fixture-bun" },
-      Bun: {
-        version: versions.bun, argv: ["fixture-bun", "scripts/check-ui.mjs", mode],
-        file: () => ({ json: async () => versions }),
-        spawnSync: args => {
-          calls.push(args);
-          return { exitCode: 0, stdout: Buffer.from(`v${versions.node}\n`) };
-        },
-      },
-    });
-    const runs = script => calls.findIndex(args => args[1] === script);
-    for (const script of ["scripts/check-indexeddb-intentions.mjs", "scripts/check-ui-large-import.mjs", "scripts/impact.mjs"]) {
-      expect(runs(script) >= 0).toBe(mode === "--main");
-    }
-    if (mode === "--main") {
-      const fixture = calls.findIndex(args => args[0] === "cargo" && args.includes("build") && args.includes("shell-fixture"));
-      expect(fixture).toBeGreaterThanOrEqual(0);
-      expect(fixture).toBeLessThan(runs("scripts/check-ui-large-import.mjs"));
-      expect(fixture).toBeLessThan(runs("scripts/impact.mjs"));
-    }
-  }
-  const android = await Bun.file(join(root, "scripts/check-ui-android-ci.mjs")).text();
-  expect(android).toContain('runIndexedDbChecks(page, "checkStore")');
-  expect(android).toContain('runIndexedDbChecks(page, "finishRestart", saved)');
-  expect(android).toContain('scripts/check-host-secrets-android.mjs');
-  const native = await Bun.file(join(root, "scripts/check-host-secrets-android.mjs")).text();
-  expect(native).toContain('"snapshot_streams", "true"');
-  expect(native).toContain('zedone_snapshot_streams=passed');
 });

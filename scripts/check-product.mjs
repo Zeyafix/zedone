@@ -135,7 +135,6 @@ if (!mode || mode === "--host-tests") {
   run([process.execPath, "test", resolve(root, "tests/source-comments.test.mjs")]);
   run([process.execPath, resolve(root, "scripts/check-host-ci-suites.mjs")]);
   run([process.execPath, resolve(root, "scripts/check-android-ci-suites.mjs")]);
-  run([process.execPath, resolve(root, "scripts/check-android-webview-target.mjs")]);
   await checkWithClients(async () => {
     for (const args of [
       ["fmt", "--all", "--", "--check"],
@@ -147,6 +146,8 @@ if (!mode || mode === "--host-tests") {
   run([process.execPath, "test", resolve(root, "tests/impact.test.mjs")]);
   run([process.execPath, "test", resolve(root, "tests/native-ui-runner.test.mjs")]);
   run([process.execPath, "test", resolve(root, "tests/native-automation.test.mjs")]);
+  run([process.execPath, "test", resolve(root, "tests/android-package.test.mjs")]);
+  run([process.execPath, "test", resolve(root, "tests/package-notices.test.mjs")]);
   run([process.execPath, resolve(root, "scripts/impact.mjs"), "--check", "--core"]);
 }
 if (!mode || mode === "--host-build") {

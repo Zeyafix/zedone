@@ -132,42 +132,42 @@ export const nativeScenarios = Object.freeze([
     suite: "windows",
     flow: "shell",
     kind: "cargo-test",
-    args: ["test", "--manifest-path", "ui/src-tauri/Cargo.toml", "--no-default-features", "--test", "windows_host", "native_windows_host_lifecycle_tray_focus_keyboard_uia_resize_dpi_and_agent_sync", "--locked", "--offline", "--", "--exact"],
+    args: ["test", "--manifest-path", "ui/src-tauri/Cargo.toml", "--test", "windows_host", "native_windows_host_lifecycle_tray_focus_keyboard_uia_resize_dpi_and_agent_sync", "--locked", "--offline", "--", "--exact"],
   },
   {
     id: "windows-desktop-cli",
     suite: "windows",
     flow: "shell",
     kind: "cargo-test",
-    args: ["test", "--manifest-path", "ui/src-tauri/Cargo.toml", "--no-default-features", "--test", "windows_host", "desktop_binary_second_launch_no_browser_agent_endpoints_and_clean_shutdown", "--locked", "--offline", "--", "--exact"],
+    args: ["test", "--manifest-path", "ui/src-tauri/Cargo.toml", "--test", "windows_host", "desktop_binary_second_launch_no_browser_agent_endpoints_and_clean_shutdown", "--locked", "--offline", "--", "--exact"],
   },
   {
     id: "windows-dialogs-secrets",
     suite: "windows",
     flow: "recovery",
     kind: "cargo-test",
-    args: ["test", "--manifest-path", "ui/src-tauri/Cargo.toml", "--no-default-features", "--test", "windows_host", "native_com_dialogs_persisted_backup_paths_secrets_and_restart_discovery", "--locked", "--offline", "--", "--exact"],
+    args: ["test", "--manifest-path", "ui/src-tauri/Cargo.toml", "--test", "windows_host", "native_com_dialogs_persisted_backup_paths_secrets_and_restart_discovery", "--locked", "--offline", "--", "--exact"],
   },
   {
     id: "windows-219-workloads",
     suite: "windows",
     flow: "spaces",
     kind: "cargo-test",
-    args: ["test", "--manifest-path", "ui/src-tauri/Cargo.toml", "--no-default-features", "--test", "windows_host", "native_windows_219_scenarios_virtualization_and_agent_parity", "--locked", "--offline", "--", "--exact"],
+    args: ["test", "--manifest-path", "ui/src-tauri/Cargo.toml", "--test", "windows_host", "native_windows_219_scenarios_virtualization_and_agent_parity", "--locked", "--offline", "--", "--exact"],
   },
   {
     id: "windows-setup-cleanup",
     suite: "windows",
     flow: "administration",
     kind: "cargo-test",
-    args: ["test", "--manifest-path", "ui/src-tauri/Cargo.toml", "--no-default-features", "--test", "windows_host", "native_setup_maintenance_retry_and_cancelled_cleanup_keep_the_same_installation", "--locked", "--offline", "--", "--exact"],
+    args: ["test", "--manifest-path", "ui/src-tauri/Cargo.toml", "--test", "windows_host", "native_setup_maintenance_retry_and_cancelled_cleanup_keep_the_same_installation", "--locked", "--offline", "--", "--exact"],
   },
   {
     id: "windows-full-recovery",
     suite: "windows",
     flow: "administration",
     kind: "cargo-test",
-    args: ["test", "--manifest-path", "ui/src-tauri/Cargo.toml", "--no-default-features", "--test", "windows_host", "interrupted_full_recovery_and_rollback_wait_for_owner_after_restart", "--locked", "--offline", "--", "--exact"],
+    args: ["test", "--manifest-path", "ui/src-tauri/Cargo.toml", "--test", "windows_host", "interrupted_full_recovery_and_rollback_wait_for_owner_after_restart", "--locked", "--offline", "--", "--exact"],
   },
   {
     id: "android-secrets-lifecycle",
@@ -367,6 +367,7 @@ async function main() {
       scenario: { type: "string", multiple: true },
       "probe-failure": { type: "string" },
       "android-serial": { type: "string" },
+      "install-debug": { type: "boolean", default: false },
       "fail-fast": { type: "boolean", default: false },
     },
     allowPositionals: false,
@@ -391,6 +392,23 @@ async function main() {
   }
 
   const selected = resolveNativeScenarios({ suite: values.suite || null, scenarios: values.scenario || [] });
+  if (values["install-debug"]) {
+    const serial = values["android-serial"] || process.env.ANDROID_SERIAL;
+    assert.match(serial || "", /^emulator-\d+$/, "Explicit Android emulator serial (emulator-<port>) required");
+    assert.ok(process.env.ANDROID_HOME, "ANDROID_HOME required for Android native UI installation");
+    const suffix = process.platform === "win32" ? ".exe" : "";
+    const adb = resolve(process.env.ANDROID_HOME, `platform-tools/adb${suffix}`);
+    const qemu = defaultSpawn([adb, "-s", serial, "shell", "getprop", "ro.kernel.qemu"], { cwd: defaultRoot, env: process.env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    assert.equal(qemu.exitCode, 0, "Failed to query Android emulator property");
+    assert.equal(qemu.stdout.toString().trim(), "1", "Refusing non-emulator Android device");
+    for (const relApk of [
+      "android/app/build/outputs/apk/debug/app-debug.apk",
+      "android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk",
+    ]) {
+      const install = defaultSpawn([adb, "-s", serial, "install", "-r", resolve(defaultRoot, relApk)], { cwd: defaultRoot, env: process.env, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
+      assert.equal(install.exitCode, 0, `Failed to install ${relApk}`);
+    }
+  }
   const summary = runNativeSuite(selected, {
     androidSerial: values["android-serial"],
     failFast: values["fail-fast"],

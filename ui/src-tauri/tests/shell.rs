@@ -160,125 +160,7 @@ async fn session_never_grants_access_or_swallows_corrupt_configuration() {
 }
 
 #[tokio::test]
-async fn embedded_host_rejects_foreign_pages_hosts_and_arbitrary_files() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = zedone_shell::web::router(
-        zedone_shell::open_shell(dir.path()).await,
-        "127.0.0.1:12345".parse().unwrap(),
-    );
-    for (uri, host, origin, site) in [
-        ("/host/session", "evil.test", None, None),
-        (
-            "/host/session",
-            "127.0.0.1:12345",
-            Some("https://evil.test"),
-            None,
-        ),
-        ("/host/session", "127.0.0.1:12345", None, Some("cross-site")),
-        ("/host/session", "127.0.0.1:12345", None, Some("same-site")),
-        ("/host/devices/host.start", "evil.test", None, None),
-        (
-            "/host/devices/offer.read",
-            "127.0.0.1:12345",
-            Some("https://evil.test"),
-            None,
-        ),
-    ] {
-        let mut request = Request::get(uri).header("host", host);
-        if let Some(origin) = origin {
-            request = request.header("origin", origin);
-        }
-        if let Some(site) = site {
-            request = request.header("sec-fetch-site", site);
-        }
-        assert_eq!(
-            app.clone()
-                .oneshot(request.body(Body::empty()).unwrap())
-                .await
-                .unwrap()
-                .status(),
-            403
-        );
-    }
-    for key in [None, Some("not-a-key")] {
-        let mut request = Request::post("/host/devices/host.start")
-            .header("host", "127.0.0.1:12345")
-            .header("content-type", "application/json");
-        if let Some(key) = key {
-            request = request.header("authorization", format!("Bearer {key}"));
-        }
-        let response = app
-            .clone()
-            .oneshot(
-                request
-                    .body(Body::from(r#"{"address":"127.0.0.1:0"}"#))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let value: Value =
-            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
-        assert_eq!(value["status"], "error");
-    }
-    for (uri, content_type) in [
-        ("/", "text/html; charset=utf-8"),
-        ("/app.js", "text/javascript; charset=utf-8"),
-        ("/index.css", "text/css; charset=utf-8"),
-        ("/legal/LICENSE.txt", "text/plain; charset=utf-8"),
-        ("/legal/CC-BY-NC-SA-4.0.txt", "text/plain; charset=utf-8"),
-        (
-            "/legal/THIRD_PARTY_NOTICES.txt",
-            "text/plain; charset=utf-8",
-        ),
-        ("/legal/ANDROID-SERVICES.txt", "text/plain; charset=utf-8"),
-        ("/host/session", "application/json"),
-    ] {
-        let response = app
-            .clone()
-            .oneshot(
-                Request::get(uri)
-                    .header("host", "127.0.0.1:12345")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), 200);
-        assert_eq!(response.headers()["content-type"], content_type);
-        assert_eq!(response.headers()["cache-control"], "no-store");
-        assert_eq!(
-            response.headers()["cross-origin-resource-policy"],
-            "same-origin"
-        );
-        assert!(
-            response.headers()["content-security-policy"]
-                .to_str()
-                .unwrap()
-                .contains("frame-ancestors 'none'")
-        );
-        if uri == "/host/session" {
-            let body: Value =
-                serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap())
-                    .unwrap();
-            assert_eq!(body, json!({"status":"unconfigured"}));
-        }
-    }
-    let response = app
-        .oneshot(
-            Request::get("/../local-session.json")
-                .header("host", "127.0.0.1:12345")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let body: Value =
-        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
-    assert_eq!(body["error"]["code"], "invalid_request");
-}
-
-#[tokio::test]
-async fn client_state_host_bridge_enforces_auth_origin_and_roundtrips_bundle() {
+async fn client_state_shell_methods_enforce_auth_and_roundtrip_bundle() {
     use std::{collections::BTreeMap, sync::Arc};
     use zedone_adapters::PendingDelivery;
     use zedone_core::{
@@ -290,8 +172,11 @@ async fn client_state_host_bridge_enforces_auth_origin_and_roundtrips_bundle() {
         spaces::CreateSpace,
         wire::{CommandRequest, CommandResponse},
     };
+    use zedone_shell::client_state::{
+        BridgeError, ExportRequest, SkipRequest, UnavailableRequest, VerifyRequest,
+    };
     use zedone_storage::client_state::{
-        ClientScope, ClientStateBundle, EditorDraft, HandoffSource, HandoffSourceKind,
+        ClientStateBundle, EditorDraft, HandoffPhase, HandoffSource, HandoffSourceKind,
         PendingIntention,
     };
 
@@ -390,123 +275,42 @@ async fn client_state_host_bridge_enforces_auth_origin_and_roundtrips_bundle() {
         CommandResponse::Ok(_)
     ));
 
-    let app = zedone_shell::web::shared_router(shell.clone(), "127.0.0.1:12345".parse().unwrap());
-
-    for (host, origin, site) in [
-        ("evil.test", None, None),
-        ("127.0.0.1:12345", Some("https://evil.test"), None),
-        ("127.0.0.1:12345", None, Some("cross-site")),
-    ] {
-        let mut req = Request::get("/host/client-state/status")
-            .header("host", host)
-            .header("authorization", format!("Bearer {key}"));
-        if let Some(origin) = origin {
-            req = req.header("origin", origin);
-        }
-        if let Some(site) = site {
-            req = req.header("sec-fetch-site", site);
-        }
-        assert_eq!(
-            app.clone()
-                .oneshot(req.body(Body::empty()).unwrap())
-                .await
-                .unwrap()
-                .status(),
-            403
-        );
-    }
-
-    for auth in [None, Some("Basic nope"), Some(&"0".repeat(64))] {
-        let mut req = Request::get("/host/client-state/status").header("host", "127.0.0.1:12345");
-        if let Some(value) = auth {
-            let header = if value.contains(' ') {
-                value.to_owned()
-            } else {
-                format!("Bearer {value}")
-            };
-            req = req.header("authorization", header);
-        }
-        let response = app
-            .clone()
-            .oneshot(req.body(Body::empty()).unwrap())
+    assert_eq!(
+        shell
+            .client_state_status(&"0".repeat(64))
             .await
-            .unwrap();
-        assert_eq!(response.status(), 403);
-        let body: Value =
-            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
-        assert_eq!(body, json!({"status":"error","code":"access_denied"}));
-    }
+            .unwrap_err(),
+        BridgeError::AccessDenied
+    );
 
-    let bad_ct = app
-        .clone()
-        .oneshot(
-            Request::post("/host/client-state/import")
-                .header("host", "127.0.0.1:12345")
-                .header("authorization", format!("Bearer {key}"))
-                .header("content-type", "text/plain")
-                .body(Body::from("{}"))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(bad_ct.status(), 400);
-
-    let status_res = app
-        .clone()
-        .oneshot(
-            Request::get("/host/client-state/status")
-                .header("host", "127.0.0.1:12345")
-                .header("authorization", format!("Bearer {key}"))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(status_res.status(), 200);
-    let status_json: Value =
-        serde_json::from_slice(&to_bytes(status_res.into_body(), 8192).await.unwrap()).unwrap();
-    assert_eq!(status_json["status"], "ok");
-    let scope: ClientScope =
-        serde_json::from_value(status_json["result"]["scope"].clone()).unwrap();
+    let status = shell.client_state_status(&key).await.unwrap();
+    let scope = status.scope;
     assert_eq!(scope.subject, subject);
     assert_eq!(scope.channel, "development");
-    assert_eq!(status_json["result"]["handoff"]["phase"], "not_attempted");
+    assert_eq!(status.handoff.phase, HandoffPhase::NotAttempted);
 
-    let unavail_res = app
-        .clone()
-        .oneshot(
-            Request::post("/host/client-state/unavailable")
-                .header("host", "127.0.0.1:12345")
-                .header("authorization", format!("Bearer {key}"))
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    json!({"source_kind":"windows_browser","reason":"profile_locked"}).to_string(),
-                ))
-                .unwrap(),
+    let unavailable = shell
+        .client_state_record_unavailable(
+            &key,
+            UnavailableRequest {
+                source_kind: HandoffSourceKind::WindowsBrowser,
+                reason: "profile_locked".to_owned(),
+            },
         )
         .await
         .unwrap();
-    assert_eq!(unavail_res.status(), 200);
-    let unavail_json: Value =
-        serde_json::from_slice(&to_bytes(unavail_res.into_body(), 8192).await.unwrap()).unwrap();
-    assert_eq!(unavail_json["result"]["phase"], "source_unavailable");
+    assert_eq!(unavailable.phase, HandoffPhase::SourceUnavailable);
 
-    let skip_res = app
-        .clone()
-        .oneshot(
-            Request::post("/host/client-state/skip")
-                .header("host", "127.0.0.1:12345")
-                .header("authorization", format!("Bearer {key}"))
-                .header("content-type", "application/json")
-                .body(Body::from(json!({"reason":"deferred"}).to_string()))
-                .unwrap(),
+    let skipped = shell
+        .client_state_record_skip(
+            &key,
+            SkipRequest {
+                reason: "deferred".to_owned(),
+            },
         )
         .await
         .unwrap();
-    assert_eq!(skip_res.status(), 200);
-    let skip_json: Value =
-        serde_json::from_slice(&to_bytes(skip_res.into_body(), 8192).await.unwrap()).unwrap();
-    assert_eq!(skip_json["result"]["phase"], "explicitly_skipped");
+    assert_eq!(skipped.phase, HandoffPhase::ExplicitlySkipped);
 
     let cmd_bytes = [0x91; 16];
     let cmd_id: String = cmd_bytes.iter().map(|b| format!("{b:02x}")).collect();
@@ -567,102 +371,53 @@ async fn client_state_host_bridge_enforces_auth_origin_and_roundtrips_bundle() {
     let bundle_bytes = bundle.to_json_bytes().unwrap();
     assert!(bundle_bytes.len() > zedone_adapters::MAX_REQUEST_BYTES);
 
-    let wrong_identity = app
-        .clone()
-        .oneshot(
-            Request::post("/host/client-state/import")
-                .header("host", "127.0.0.1:12345")
-                .header("authorization", format!("Bearer {other_key}"))
-                .header("content-type", "application/json")
-                .body(Body::from(bundle_bytes.clone()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(wrong_identity.status(), 409);
-    let wrong_json: Value =
-        serde_json::from_slice(&to_bytes(wrong_identity.into_body(), 4096).await.unwrap()).unwrap();
-    assert_eq!(wrong_json["code"], "identity_changed");
+    assert_eq!(
+        shell
+            .client_state_import(&other_key, bundle_bytes.clone())
+            .await
+            .unwrap_err(),
+        BridgeError::IdentityChanged
+    );
 
-    let import_res = app
-        .clone()
-        .oneshot(
-            Request::post("/host/client-state/import")
-                .header("host", "127.0.0.1:12345")
-                .header("authorization", format!("Bearer {key}"))
-                .header("content-type", "application/json")
-                .body(Body::from(bundle_bytes))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(import_res.status(), 200);
-    let import_json: Value =
-        serde_json::from_slice(&to_bytes(import_res.into_body(), 8192).await.unwrap()).unwrap();
-    assert_eq!(import_json["result"]["verified"], true);
-    assert_eq!(import_json["result"]["replayed"], false);
-    assert_eq!(import_json["result"]["drafts_imported"], 1);
-    assert_eq!(import_json["result"]["intentions_imported"], 2);
+    let imported = shell.client_state_import(&key, bundle_bytes).await.unwrap();
+    assert!(imported.verified);
+    assert!(!imported.replayed);
+    assert_eq!(imported.drafts_imported, 1);
+    assert_eq!(imported.intentions_imported, 2);
 
-    let verify_res = app
-        .clone()
-        .oneshot(
-            Request::post("/host/client-state/verify")
-                .header("host", "127.0.0.1:12345")
-                .header("authorization", format!("Bearer {key}"))
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    json!({"bundle_sha256": bundle.sha256}).to_string(),
-                ))
-                .unwrap(),
+    let verified = shell
+        .client_state_verify(
+            &key,
+            VerifyRequest {
+                bundle_sha256: bundle.sha256.clone(),
+            },
         )
         .await
         .unwrap();
-    assert_eq!(verify_res.status(), 200);
-    let verify_json: Value =
-        serde_json::from_slice(&to_bytes(verify_res.into_body(), 8192).await.unwrap()).unwrap();
-    assert_eq!(verify_json["result"]["verified"], true);
-    assert_eq!(verify_json["result"]["source_cleaned"], false);
+    assert!(verified.verified);
+    assert!(!verified.source_cleaned);
 
-    let cleaned_res = app
-        .clone()
-        .oneshot(
-            Request::post("/host/client-state/cleaned")
-                .header("host", "127.0.0.1:12345")
-                .header("authorization", format!("Bearer {key}"))
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    json!({"bundle_sha256": bundle.sha256}).to_string(),
-                ))
-                .unwrap(),
+    let cleaned = shell
+        .client_state_mark_cleaned(
+            &key,
+            VerifyRequest {
+                bundle_sha256: bundle.sha256.clone(),
+            },
         )
         .await
         .unwrap();
-    assert_eq!(cleaned_res.status(), 200);
-    let cleaned_json: Value =
-        serde_json::from_slice(&to_bytes(cleaned_res.into_body(), 8192).await.unwrap()).unwrap();
-    assert_eq!(cleaned_json["result"]["source_cleaned"], true);
+    assert!(cleaned.source_cleaned);
 
-    let export_res = app
-        .clone()
-        .oneshot(
-            Request::post("/host/client-state/export")
-                .header("host", "127.0.0.1:12345")
-                .header("authorization", format!("Bearer {key}"))
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    json!({"source_kind":"user_export","origin":null}).to_string(),
-                ))
-                .unwrap(),
+    let exported = shell
+        .client_state_export(
+            &key,
+            ExportRequest {
+                source_kind: HandoffSourceKind::UserExport,
+                origin: None,
+            },
         )
         .await
         .unwrap();
-    assert_eq!(export_res.status(), 200);
-    let export_json: Value =
-        serde_json::from_slice(&to_bytes(export_res.into_body(), 512 * 1024).await.unwrap())
-            .unwrap();
-    let exported: ClientStateBundle =
-        serde_json::from_value(export_json["result"].clone()).unwrap();
     exported.verify_integrity().unwrap();
     assert_eq!(exported.drafts, vec![draft]);
     assert_eq!(exported.intentions.len(), 2);
@@ -705,7 +460,13 @@ async fn agent_router_omits_web_bundle_and_blocks_browser_origins() {
     let shell = std::sync::Arc::new(zedone_shell::open_shell(dir.path()).await);
     let app = zedone_shell::web::agent_router(shell.clone(), "127.0.0.1:12345".parse().unwrap());
 
-    for uri in ["/", "/app.js", "/index.css", "/host/session"] {
+    for uri in [
+        "/",
+        "/app.js",
+        "/index.css",
+        "/host/session",
+        "/../local-session.json",
+    ] {
         let response = app
             .clone()
             .oneshot(
@@ -717,6 +478,17 @@ async fn agent_router_omits_web_bundle_and_blocks_browser_origins() {
             .await
             .unwrap();
         assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        assert_eq!(
+            response.headers()["cross-origin-resource-policy"],
+            "same-origin"
+        );
+        assert!(
+            response.headers()["content-security-policy"]
+                .to_str()
+                .unwrap()
+                .contains("frame-ancestors 'none'")
+        );
         let body: Value =
             serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
         assert_eq!(body["error"]["code"], "invalid_request");

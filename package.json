@@ -5,6 +5,10 @@
   "scripts": {
     "check:comments": "bun scripts/source-comments.mjs",
     "test:comments": "bun test ./tests/source-comments.test.mjs",
+    "check:product": "bun scripts/check-product.mjs --host-tests",
+    "check:types": "bun scripts/check-product.mjs --check-types",
+    "check:ci-guards": "bun scripts/check-host-ci-suites.mjs && bun scripts/check-android-ci-suites.mjs && bun scripts/check-ci-tool-caches.mjs && bun scripts/check-ci-rust.mjs",
+    "test:scripts": "bun test ./tests/ci-routing.test.mjs ./tests/delivery-artifacts.test.mjs ./tests/release-source.test.mjs ./tests/pr-impact.test.mjs ./tests/package-notices.test.mjs ./tests/android-package.test.mjs ./tests/impact.test.mjs ./tests/native-ui-runner.test.mjs ./tests/native-automation.test.mjs ./tests/source-comments.test.mjs ./tests/commands.test.ts",
     "impact:check": "bun scripts/impact.mjs --check",
     "impact:update": "bun scripts/impact.mjs --update",
     "impact:bench": "bun scripts/impact.mjs --bench",

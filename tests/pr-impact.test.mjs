@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { toYaml } from "../scripts/impact.mjs";
 import { githubRequest } from "../scripts/release-source.mjs";
 import {
   escapeMarkdown,
@@ -17,6 +16,8 @@ import {
   renderImpactReport,
   upsertImpactComment,
 } from "../scripts/pr-impact.mjs";
+
+const toYaml = value => `${Bun.YAML.stringify(value, null, 2)}\n`;
 
 const root = resolve(import.meta.dir, "..");
 const repository = "fixture/zedone";

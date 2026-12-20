@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { resolve, dirname, basename } from 'node:path';
 
 const root = resolve(import.meta.dir, '..');
+
+export async function checkCiRust() {
 const version = (await Bun.file(resolve(root, 'scripts/environment-versions.json')).json()).rust;
 const host = Bun.YAML.parse(await Bun.file(resolve(root, '.github/actions/prepare-host-check/action.yml')).text()).runs.steps;
 const android = Bun.YAML.parse(await Bun.file(resolve(root, '.github/workflows/android-environment.yml')).text()).jobs['android-checks'].steps;
@@ -126,3 +128,8 @@ ConvertTo-Json -Depth 6 -InputObject @($results) | Set-Content $env:RUST_RESULTS
   await rm(directory, { recursive: true });
 }
 console.log('CI Rust: pinned-only Windows/Linux inventory/default, no active compiler reinstallation, local/self-hosted refusal and identity/list/default/active/uninstall/postcondition failures passed.');
+}
+
+if (import.meta.main) {
+  await checkCiRust();
+}

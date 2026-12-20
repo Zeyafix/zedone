@@ -108,6 +108,8 @@ jobs:
         if: matrix.suite == 'product-native'
         run: |
           bun scripts/check-android-ci-suites.mjs
+          bun scripts/check-ci-tool-caches.mjs
+          bun scripts/check-ci-rust.mjs
           shellcheck scripts/check-android-preparation.sh
           timeout 90 bash scripts/check-android-preparation.sh
       - name: Restore pinned Android SDK

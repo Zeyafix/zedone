@@ -6,6 +6,8 @@ import { resolve, dirname, basename } from "node:path";
 import { runInNewContext } from "node:vm";
 
 const root = resolve(import.meta.dir, "..");
+
+export async function checkCiToolCaches() {
 const host = Bun.YAML.parse(await Bun.file(resolve(root, ".github/actions/prepare-host-check/action.yml")).text()).runs.steps;
 const android = Bun.YAML.parse(await Bun.file(resolve(root, ".github/workflows/android-environment.yml")).text()).jobs["android-checks"];
 const sdkRestore = android.steps.find(s => s.id === "sdk-cache");
@@ -157,4 +159,8 @@ try {
   await rm(temporary, { recursive: true });
 }
 console.log("CI tool caches: pinned platform-tools archive/download/hash/revision failures, exact keys/single owners, per-suite targets, cold/hit validation, CLI hash/version, package missing/mismatch and Rust failure propagation passed.");
-await import("./check-ci-rust.mjs");
+}
+
+if (import.meta.main) {
+  await checkCiToolCaches();
+}

@@ -2,9 +2,9 @@ name: Prototype foundation
 
 on:
   push:
-    branches: [main, nightly, migration/rust-native]
+    branches: [main, nightly]
   pull_request:
-    branches: [main, nightly, migration/rust-native]
+    branches: [main, nightly]
     types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
@@ -93,7 +93,7 @@ jobs:
       matrix:
         suite: [native, product, product-build]
     runs-on: windows-2025
-    timeout-minutes: ${{ (matrix.suite == 'native' || matrix.suite == 'product') && 15 || 12 }}
+    timeout-minutes: ${{ matrix.suite == 'native' && 20 || (matrix.suite == 'product' && 15 || 12) }}
     defaults:
       run:
         shell: pwsh

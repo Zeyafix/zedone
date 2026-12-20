@@ -25,8 +25,8 @@ const androidNamespace = suite => suite === "product-native" ? "android-product-
   : suite === "product-arm64" ? "android-product-arm64"
   : suite === "native-arm64" ? "android-native-arm64"
   : "android-native-x86_64";
-for (const ref of ["refs/heads/main", "refs/heads/nightly", "refs/heads/migration/rust-native", "refs/heads/feature", "refs/pull/109/merge"]) {
-  const integration = ["refs/heads/main", "refs/heads/nightly", "refs/heads/migration/rust-native"].includes(ref);
+for (const ref of ["refs/heads/main", "refs/heads/nightly", "refs/heads/feature", "refs/pull/109/merge"]) {
+  const integration = ["refs/heads/main", "refs/heads/nightly"].includes(ref);
   const writersByNamespace = new Map();
   for (const suite of android.strategy.matrix.suite) {
     const context = { matrix: { suite }, github: { ref } };

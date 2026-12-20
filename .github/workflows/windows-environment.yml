@@ -2,9 +2,9 @@ name: Windows environment
 
 on:
   push:
-    branches: [main, nightly, migration/rust-native]
+    branches: [main, nightly]
   pull_request:
-    branches: [main, nightly, migration/rust-native]
+    branches: [main, nightly]
     types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 

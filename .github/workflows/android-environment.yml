@@ -2,9 +2,9 @@ name: Android environment
 
 on:
   push:
-    branches: [main, nightly, migration/rust-native]
+    branches: [main, nightly]
   pull_request:
-    branches: [main, nightly, migration/rust-native]
+    branches: [main, nightly]
     types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
@@ -91,7 +91,7 @@ jobs:
           java-version: ${{ steps.versions.outputs.jdk }}
           cache: ${{ (matrix.suite == 'native-android' || matrix.suite == 'native-arm64') && 'gradle' || '' }}
           cache-jdk: false
-          cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/nightly' && github.ref != 'refs/heads/migration/rust-native' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/nightly' }}
           cache-dependency-path: |
             scripts/environment-versions.json
             ui/src-tauri/Cargo.lock
@@ -218,7 +218,7 @@ jobs:
           workspaces: ${{ steps.versions.outputs.rust-workspaces }}
           cache-bin: false
           # One writer per cache namespace avoids concurrent subset races.
-          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly' || github.ref == 'refs/heads/migration/rust-native') && (matrix.suite == 'product-native' || matrix.suite == 'product-arm64' || matrix.suite == 'native-android' || matrix.suite == 'native-arm64') }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly') && (matrix.suite == 'product-native' || matrix.suite == 'product-arm64' || matrix.suite == 'native-android' || matrix.suite == 'native-arm64') }}
       - name: Prepare locked product JavaScript and Rust dependencies
         env:
           SUITE: ${{ matrix.suite }}

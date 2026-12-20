@@ -114,7 +114,7 @@ test("all workflows route integration branches without event path filters and re
     ["windows-environment", "windows-environment", ["windows-checks"], ["windows"]],
   ]) {
     const workflow = await load(`.github/workflows/${file}.yml`);
-    for (const event of ["push", "pull_request"]) expect(workflow.on[event]).toMatchObject({ branches: ["main", "nightly", "migration/rust-native"] });
+    for (const event of ["push", "pull_request"]) expect(workflow.on[event]).toMatchObject({ branches: ["main", "nightly"] });
     for (const event of ["push", "pull_request"]) expect(workflow.on[event].paths).toBeUndefined();
     expect(workflow.on.pull_request.types).toContain("edited");
     expect(workflow.permissions).toEqual({ contents: "read" });
@@ -126,12 +126,14 @@ test("all workflows route integration branches without event path filters and re
       expect(matrix.needs).toBe("routing");
       expect(matrix.if).toBe("needs.routing.outputs.required == 'true'");
       if (file !== "windows-environment") {
-        const [extended, cold, normal] = file === "android-environment" ? [[], 15, 15]
-          : matrices[index] === "linux-checks" ? [[], 10, 10] : [["native", "product"], 15, 12];
+        const expectedBudget = suite => file === "android-environment" ? 15
+          : matrices[index] === "linux-checks" ? 10
+          : suite === "native" ? 20
+          : suite === "product" ? 15 : 12;
         for (const suite of matrix.strategy.matrix.suite) {
           const raw = matrix["timeout-minutes"];
           const budget = typeof raw === "number" ? raw : runInNewContext(raw.replace(/^\$\{\{\s*|\s*\}\}$/g, ""), { matrix: { suite } });
-          expect(budget).toBe(extended.includes(suite) ? cold : normal);
+          expect(budget).toBe(expectedBudget(suite));
         }
       }
       expect(gate.needs).toEqual(["routing", matrices[index]]);
@@ -153,8 +155,8 @@ test("Rust and Gradle cache writers recognize integration branches and reject ot
   const rust = host.find(step => step.uses?.startsWith("Swatinem/rust-cache@"));
   const gradle = android.find(step => step.uses?.startsWith("actions/setup-java@"));
   const evaluate = (expression, context) => runInNewContext(expression.replace(/^\$\{\{\s*|\s*\}\}$/g, ""), context);
-  for (const ref of ["refs/heads/main", "refs/heads/nightly", "refs/heads/migration/rust-native", "refs/heads/feature", "refs/pull/1/merge", "refs/tags/v1.0.0"]) {
-    const trusted = ["refs/heads/main", "refs/heads/nightly", "refs/heads/migration/rust-native"].includes(ref);
+  for (const ref of ["refs/heads/main", "refs/heads/nightly", "refs/heads/feature", "refs/pull/1/merge", "refs/tags/v1.0.0"]) {
+    const trusted = ["refs/heads/main", "refs/heads/nightly"].includes(ref);
     expect(evaluate(rust.with["save-if"], { github: { ref } })).toBe(trusted);
     expect(evaluate(gradle.with["cache-read-only"], { github: { ref } })).toBe(!trusted);
   }
@@ -162,7 +164,7 @@ test("Rust and Gradle cache writers recognize integration branches and reject ot
     const source = await Bun.file(join(root, path)).text();
     for (const line of source.split("\n").filter(line => line.includes("refs/heads/main"))) {
       expect(line).toContain("refs/heads/nightly");
-      expect(line).toContain("refs/heads/migration/rust-native");
+      expect(line).not.toContain("refs/heads/migration/rust-native");
     }
   }
 });

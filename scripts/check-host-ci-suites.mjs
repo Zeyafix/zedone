@@ -175,7 +175,7 @@ for (const [os, runner] of [["linux", "ubuntu-24.04"], ["windows", "windows-2025
   for (const suite of job.strategy.matrix.suite) {
     const raw = job["timeout-minutes"];
     const actual = typeof raw === "number" ? raw : runInNewContext(raw.replace(/^\$\{\{\s*|\s*\}\}$/g, ""), { matrix: { suite } });
-    assert.equal(actual, os === "linux" ? 10 : ["native", "product"].includes(suite) ? 15 : 12);
+    assert.equal(actual, os === "linux" ? 10 : suite === "native" ? 20 : suite === "product" ? 15 : 12);
   }
   assert.equal(job.defaults.run.shell, "pwsh");
   assert.equal(job.steps.find(step => step.uses === "./.github/actions/prepare-host-check").with.suite, "${{ matrix.suite }}");
@@ -216,7 +216,7 @@ for (const os of ["Windows", "Linux", "macOS"]) {
 }
 const cache = preparation.runs.steps.find(step => step.uses?.startsWith("Swatinem/rust-cache@"));
 assert.equal(cache.with["prefix-key"], "zedone-rust-v2");
-assert.equal(cache.with["save-if"], "${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly' || github.ref == 'refs/heads/migration/rust-native') }}");
+assert.equal(cache.with["save-if"], "${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nightly' }}");
 const cacheExpression = cache.with["shared-key"].replace(/^\$\{\{\s*|\s*\}\}$/g, "");
 const cacheNames = ["all", ...suites].map(suite => runInNewContext(cacheExpression, {
   inputs: { suite }, format: (pattern, value) => pattern.replace("{0}", value),

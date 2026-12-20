@@ -1,5 +1,5 @@
 import { test, expect, spyOn } from "bun:test";
-import { CommandClient, prepare, newSpaceId, newColumnId, newCardId, newTagId, newUploadId, newAccessCredential, newInvitation, httpTransport, ipcTransport, webIntentionStore, type Response, type IntentionStore } from "../client/commands";
+import { CommandClient, prepare, requestByteLimit, newSpaceId, newColumnId, newCardId, newTagId, newUploadId, newAccessCredential, newInvitation, httpTransport, ipcTransport, webIntentionStore, type Response, type IntentionStore } from "../client/commands";
 import { createHash } from "node:crypto";
 import validateResponse from "../api/validate-response.js";
 
@@ -655,4 +655,65 @@ test("ipcTransport accepts parsed JSON objects from streaming IPC responses as w
   const transport = ipcTransport(async () => response, async () => ({ subject: "2".repeat(32), key: "approved" }));
   const delivered = await new CommandClient(store, transport).deliver(id);
   expect(delivered.status).toBe("completed");
+});
+
+test("sync.push and archive.upload.write follow generated request byte limits", async () => {
+  const { store } = fixture();
+  const subject = "2".repeat(32);
+  const space = newSpaceId();
+  expect(requestByteLimit("sync.push")).toBe(3 * 1024 * 1024);
+  expect(requestByteLimit("archive.upload.write")).toBe(2 * 1024 * 1024 + 65536);
+  expect(requestByteLimit("access.inspect")).toBe(65536);
+
+  const largeChange = "ab".repeat(50 * 1024);
+  const syncId = await prepare(
+    subject,
+    "sync.push",
+    { protocol: 1, space, base: [], changes: [largeChange] },
+    store,
+  );
+  expect((await store.load(syncId))!.body.length).toBeGreaterThan(65536);
+  await expect(
+    prepare(
+      subject,
+      "sync.push",
+      { protocol: 1, space, base: [], changes: ["ab".repeat(2 * 1024 * 1024)] },
+      store,
+    ),
+  ).rejects.toThrow("invalid_request");
+
+  const uploadId = newUploadId();
+  const chunkId = await prepare(
+    subject,
+    "archive.upload.write",
+    { upload: uploadId, offset: 0, chunk: "00".repeat(40 * 1024) },
+    store,
+  );
+  expect((await store.load(chunkId))!.body.length).toBeGreaterThan(65536);
+  await expect(
+    prepare(
+      subject,
+      "archive.upload.write",
+      { upload: uploadId, offset: 0, chunk: "00".repeat(2 * 1024 * 1024) },
+      store,
+    ),
+  ).rejects.toThrow("invalid_request");
+});
+
+test("transport error or malformed reply after unavailable resets pending response to unknown outcome", async () => {
+  for (const mode of ["throw", "malformed"] as const) {
+    const { store } = fixture();
+    const id = await prepare("2".repeat(32), "access.inspect", parameters, store);
+    let attempts = 0;
+    const result = await new CommandClient(store, async () => {
+      attempts++;
+      if (attempts === 1) return { status: "error", error: { code: "unavailable" } };
+      if (mode === "throw") throw new Error("network timeout");
+      return { status: "ok" } as unknown as Response;
+    }).deliver(id);
+    expect(attempts).toBe(3);
+    expect(result.status).toBe("pending");
+    expect(result.response).toBeUndefined();
+    expect(await store.load(id)).toBeDefined();
+  }
 });

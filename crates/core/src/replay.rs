@@ -186,6 +186,49 @@ where
     )
 }
 
+pub fn execute_authorized<C, T>(
+    transaction: &mut T,
+    subject: &str,
+    id: CommandId,
+    command: &C,
+    operation: impl FnOnce(&mut T) -> CommandResult<C::Output>,
+) -> CommandResult<Execution<C::Output>>
+where
+    C: Command,
+    C::Output: DeserializeOwned,
+    T: ReplayTransaction,
+{
+    if id == [0; 16] || C::NAME.is_empty() {
+        return Err(error(ErrorCode::InvalidRequest));
+    }
+    let request = canonical_json(&(1, C::NAME, command))?;
+    let key = canonical_json(&("zedone.command.v1", subject, id))?;
+    if let Some(recorded) = transaction.recorded(&key)? {
+        if recorded.request != request {
+            return Err(error(ErrorCode::CommandMismatch));
+        }
+        let result =
+            serde_json::from_slice(&recorded.result).map_err(|_| error(ErrorCode::Unavailable))?;
+        return Ok(Execution {
+            result,
+            replayed: true,
+        });
+    }
+    let result = operation(transaction)?;
+    let bytes = serde_json::to_vec(&result).map_err(|_| error(ErrorCode::Unavailable))?;
+    transaction.record(
+        &key,
+        &RecordedCommand {
+            request,
+            result: bytes,
+        },
+    )?;
+    Ok(Execution {
+        result,
+        replayed: false,
+    })
+}
+
 pub fn execute_as<C, T>(
     transaction: &mut T,
     credential: &Credential<'_>,
@@ -203,33 +246,8 @@ where
     if id == [0; 16] || C::NAME.is_empty() {
         return Err(error(ErrorCode::InvalidRequest));
     }
-    let request = canonical_json(&(1, C::NAME, command))?;
     with_authorized(transaction, credential, required, clock, |tx, subject| {
-        let key = canonical_json(&("zedone.command.v1", subject, id))?;
-        if let Some(recorded) = tx.recorded(&key)? {
-            if recorded.request != request {
-                return Err(error(ErrorCode::CommandMismatch));
-            }
-            let result = serde_json::from_slice(&recorded.result)
-                .map_err(|_| error(ErrorCode::Unavailable))?;
-            return Ok(Execution {
-                result,
-                replayed: true,
-            });
-        }
-        let result = operation(tx, subject)?;
-        let bytes = serde_json::to_vec(&result).map_err(|_| error(ErrorCode::Unavailable))?;
-        tx.record(
-            &key,
-            &RecordedCommand {
-                request,
-                result: bytes,
-            },
-        )?;
-        Ok(Execution {
-            result,
-            replayed: false,
-        })
+        execute_authorized(tx, subject, id, command, |tx| operation(tx, subject))
     })
 }
 

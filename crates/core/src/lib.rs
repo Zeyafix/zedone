@@ -80,9 +80,26 @@ pub fn openapi_document() -> serde_json::Value {
 struct DeliveryPolicy;
 impl utoipa::Modify for DeliveryPolicy {
     fn modify(&self, document: &mut utoipa::openapi::OpenApi) {
-        document.extensions.get_or_insert_default().insert(
+        let mut operations = serde_json::Map::new();
+        for path in document.paths.paths.keys() {
+            if let Some(operation) = path.strip_prefix("/v1/commands/") {
+                let limit = wire::request_limit(operation);
+                if limit != wire::MAX_REQUEST_BYTES {
+                    operations.insert(operation.to_owned(), serde_json::json!(limit));
+                }
+            }
+        }
+        let extensions = document.extensions.get_or_insert_default();
+        extensions.insert(
             "x-command-response-timeout-ms".into(),
             serde_json::json!(wire::COMMAND_RESPONSE_TIMEOUT_MS),
+        );
+        extensions.insert(
+            "x-request-limits".into(),
+            serde_json::json!({
+                "default_bytes": wire::MAX_REQUEST_BYTES,
+                "operations": operations,
+            }),
         );
     }
 }

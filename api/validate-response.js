@@ -17003,6 +17003,18 @@ validate245.evaluated = {"dynamicProps":true,"dynamicItems":false};
 
 export const archiveByteLimit = 134217728;
 export const commandResponseTimeoutMs = 60000;
+export const defaultRequestByteLimit = 65536;
+export const operationRequestByteLimits = Object.freeze({
+  "archive.upload.write": 2162688,
+  "space.import": 268500992,
+  "space.recovery.inspect_missing": 268500992,
+  "space.recovery.restore": 268500992,
+  "space.recovery.restore_missing": 268500992,
+  "sync.push": 3145728
+});
+export function requestByteLimit(operation) {
+  return Object.hasOwn(operationRequestByteLimits, operation) ? operationRequestByteLimits[operation] : defaultRequestByteLimit;
+}
 const responseValidators = Object.freeze({
 "access.inspect": CommandResponse_AccessSnapshot,
 "access.issue": CommandResponse_AccessSnapshot,

@@ -33,6 +33,7 @@ pub struct Maintenance {
     cleanup_gate: AtomicBool,
     cleanup_secrets: Mutex<Option<Arc<dyn CleanupSecrets>>>,
     cleanup_background: bool,
+    reopen_updates: bool,
     backup_default: Option<PathBuf>,
 }
 impl Maintenance {
@@ -124,6 +125,7 @@ impl Maintenance {
         backup_default: Option<PathBuf>,
     ) -> Result<Arc<Self>, CommandError> {
         let cleanup_background = service.as_ref().is_some_and(Service::background_enabled);
+        let reopen_updates = service.as_ref().is_some_and(Service::updates_enabled);
         let source = path.clone();
         let engine = tokio::task::spawn_blocking(move || {
             let mut value = Emergency::open(source)?;
@@ -152,6 +154,7 @@ impl Maintenance {
             cleanup_gate: AtomicBool::new(cleanup_gate),
             cleanup_secrets: Mutex::new(None),
             cleanup_background,
+            reopen_updates,
             backup_default,
         }))
     }
@@ -324,9 +327,13 @@ impl Maintenance {
                         .await;
                         return Err(error.into());
                     }
+                    let mut reopened = Service::new(db).with_daily_backups();
+                    if self.reopen_updates {
+                        reopened = reopened.with_github_updates();
+                    }
                     *self.service.lock().map_err(|_| CommandError {
                         code: ErrorCode::Unavailable,
-                    })? = Some(Service::new(db).with_daily_backups());
+                    })? = Some(reopened);
                     self.generation.fetch_add(1, Ordering::AcqRel);
                 }
                 Err(error) => {

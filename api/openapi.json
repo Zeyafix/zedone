@@ -15521,5 +15521,16 @@
       }
     }
   },
-  "x-command-response-timeout-ms": 60000
+  "x-command-response-timeout-ms": 60000,
+  "x-request-limits": {
+    "default_bytes": 65536,
+    "operations": {
+      "archive.upload.write": 2162688,
+      "space.import": 268500992,
+      "space.recovery.inspect_missing": 268500992,
+      "space.recovery.restore": 268500992,
+      "space.recovery.restore_missing": 268500992,
+      "sync.push": 3145728
+    }
+  }
 }

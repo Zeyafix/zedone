@@ -277,15 +277,9 @@ pub fn delete(
         clock,
         |tx, subject| {
             tx.authorize_folder(subject, &request.parameters.folder, true)?;
-            replay::execute_as(
-                tx,
-                credential,
-                clock,
-                &[RequiredAccess::ActiveGrant],
-                request.id,
-                &request.parameters,
-                |tx, subject| tx.backup_delete(subject, &request.parameters),
-            )
+            replay::execute_authorized(tx, subject, request.id, &request.parameters, |tx| {
+                tx.backup_delete(subject, &request.parameters)
+            })
         },
     )
 }
@@ -313,15 +307,9 @@ pub fn change(
         clock,
         |tx, subject| {
             tx.authorize_folder(subject, &request.parameters.folder, true)?;
-            replay::execute_as(
-                tx,
-                credential,
-                clock,
-                &[RequiredAccess::ActiveGrant],
-                request.id,
-                &request.parameters,
-                |tx, subject| tx.backup_change(subject, &request.parameters),
-            )
+            replay::execute_authorized(tx, subject, request.id, &request.parameters, |tx| {
+                tx.backup_change(subject, &request.parameters)
+            })
         },
     )
 }
@@ -342,22 +330,14 @@ pub fn cleanup(
             code: ErrorCode::InvalidRequest,
         });
     }
-    with_authorized(
+    replay::execute_as(
         tx,
         credential,
-        &[RequiredAccess::ActiveGrant],
         clock,
-        |tx, _subject| {
-            replay::execute_as(
-                tx,
-                credential,
-                clock,
-                &[RequiredAccess::ActiveGrant],
-                request.id,
-                &request.parameters,
-                |tx, subject| tx.backup_cleanup(subject, &request.parameters),
-            )
-        },
+        &[RequiredAccess::ActiveGrant],
+        request.id,
+        &request.parameters,
+        |tx, subject| tx.backup_cleanup(subject, &request.parameters),
     )
 }
 

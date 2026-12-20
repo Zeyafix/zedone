@@ -198,24 +198,36 @@ async function checkContracts() {
         context.fail(_`${data}.length < 2 || ${data}.length > ${schemaCode} * 2 || ${data}.length % 2 !== 0 || /[^0-9a-f]/.test(${data})`);
       },
     });
-    const routes = Object.entries(JSON.parse(generated.toString()).paths).map(([path, item]) => ({
+    const openapi = JSON.parse(generated.toString());
+    const routes = Object.entries(openapi.paths).map(([path, item]) => ({
       operation: path.slice("/v1/commands/".length),
       request: item.post.requestBody.content["application/json"].schema.$ref.split("/").at(-1),
       response: item.post.responses["200"].content["application/json"].schema.$ref.split("/").at(-1),
     })).sort((a, b) => a.operation.localeCompare(b.operation));
-    const commandResponseTimeoutMs = JSON.parse(generated.toString())["x-command-response-timeout-ms"];
+    const commandResponseTimeoutMs = openapi["x-command-response-timeout-ms"];
     assert.ok(Number.isSafeInteger(commandResponseTimeoutMs) && commandResponseTimeoutMs > 0, "Rust command response deadline required");
+    const requestLimits = openapi["x-request-limits"];
+    assert.ok(requestLimits && typeof requestLimits === "object", "Rust request body limits required");
+    const defaultRequestByteLimit = requestLimits.default_bytes;
+    assert.ok(Number.isSafeInteger(defaultRequestByteLimit) && defaultRequestByteLimit > 0, "Rust default request body limit required");
+    const operationSet = new Set(routes.map(route => route.operation));
+    const operationRequestLimits = Object.entries(requestLimits.operations || {}).sort(([a], [b]) => a.localeCompare(b));
+    for (const [operation, limit] of operationRequestLimits) {
+      assert.ok(operationSet.has(operation), `Unknown request limit operation: ${operation}`);
+      assert.ok(Number.isSafeInteger(limit) && limit > 0, `Invalid request limit for ${operation}`);
+    }
+    const requestLimitMapping = operationRequestLimits.map(([operation, limit]) => `  ${JSON.stringify(operation)}: ${limit}`).join(",\n");
     const responses = [...new Set(routes.map(route => route.response))];
     ajv.addSchema({ $id: "zedone.responses", $defs: schemas });
     const checks = Object.fromEntries(responses.map(name => [name, `zedone.responses#/$defs/${name}`]));
     const mapping = routes.map(route => `${JSON.stringify(route.operation)}: ${route.response}`).join(",\n");
-    const validator = standalone(ajv, checks) + `\nexport const archiveByteLimit = ${archiveByteLimit};\nexport const commandResponseTimeoutMs = ${commandResponseTimeoutMs};\nconst responseValidators = Object.freeze({\n${mapping}\n});\nexport const operations = Object.freeze(Object.keys(responseValidators));\nexport default function validate(value, operation) {\n  if (operation !== undefined) return Object.hasOwn(responseValidators, operation) && responseValidators[operation](value);\n  return Object.values(responseValidators).some(check => check(value));\n}\n`;
+    const validator = standalone(ajv, checks) + `\nexport const archiveByteLimit = ${archiveByteLimit};\nexport const commandResponseTimeoutMs = ${commandResponseTimeoutMs};\nexport const defaultRequestByteLimit = ${defaultRequestByteLimit};\nexport const operationRequestByteLimits = Object.freeze({\n${requestLimitMapping}\n});\nexport function requestByteLimit(operation) {\n  return Object.hasOwn(operationRequestByteLimits, operation) ? operationRequestByteLimits[operation] : defaultRequestByteLimit;\n}\nconst responseValidators = Object.freeze({\n${mapping}\n});\nexport const operations = Object.freeze(Object.keys(responseValidators));\nexport default function validate(value, operation) {\n  if (operation !== undefined) return Object.hasOwn(responseValidators, operation) && responseValidators[operation](value);\n  return Object.values(responseValidators).some(check => check(value));\n}\n`;
     assert.ok(!validator.includes("require(") && !validator.includes("import "), "Validator must remain browser standalone");
     const validatorTypes = 'import type { components } from "./schema";\n'
       + `export type Operation = ${routes.map(route => JSON.stringify(route.operation)).join(" | ")};\n`
       + `export type Parameters = {\n${routes.map(route => `  ${JSON.stringify(route.operation)}: components["schemas"][${JSON.stringify(route.request)}]["parameters"];`).join("\n")}\n};\n`
       + `export type Response = ${responses.map(name => `components["schemas"][${JSON.stringify(name)}]`).join(" | ")};\n`
-      + 'export const archiveByteLimit: number;\nexport const commandResponseTimeoutMs: number;\nexport const operations: readonly Operation[];\nexport default function validate(value: unknown, operation?: Operation): value is Response;\n';
+      + 'export const archiveByteLimit: number;\nexport const commandResponseTimeoutMs: number;\nexport const defaultRequestByteLimit: number;\nexport const operationRequestByteLimits: Readonly<Partial<Record<Operation, number>>>;\nexport function requestByteLimit(operation: Operation): number;\nexport const operations: readonly Operation[];\nexport default function validate(value: unknown, operation?: Operation): value is Response;\n';
     if (mode === "--write-types") {
       await Bun.write(typesFile, types);
       await Bun.write(resolve(root, "api/validate-response.js"), validator);

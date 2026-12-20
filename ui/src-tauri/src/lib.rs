@@ -254,7 +254,11 @@ pub async fn open_shell_with_backup_default(
             Ok(storage) => {
                 let _ = storage.cleanup_incomplete_uploads().await;
                 match storage.recover_editing_sessions().await {
-                    Ok(()) => Some(Service::new(storage).with_daily_backups()),
+                    Ok(()) => Some(
+                        Service::new(storage)
+                            .with_daily_backups()
+                            .with_github_updates(),
+                    ),
                     Err(error) => {
                         failure = Some(format!("{error}"));
                         let _ = storage.shutdown().await;

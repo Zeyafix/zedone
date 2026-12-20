@@ -387,7 +387,14 @@ pub fn set_card_tag(
             if card.state != SpaceState::Active {
                 return Err(error(ErrorCode::InvalidRequest));
             }
-            crate::cards::parents(tx, &p.space, &card.columns[0])?;
+            let [column] = card.columns.as_slice() else {
+                return Err(error(if card.columns.len() > 1 {
+                    ErrorCode::Conflict
+                } else {
+                    ErrorCode::InvalidRequest
+                }));
+            };
+            crate::cards::parents(tx, &p.space, column)?;
             let tag = tx.tag_snapshot(&p.space, &p.tag)?;
             replay::require_current(p.expected_tag, tag.version)?;
             active_tag(&tag)?;

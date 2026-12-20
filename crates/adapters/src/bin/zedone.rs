@@ -81,10 +81,7 @@ async fn run() -> Result<CommandResponse<serde_json::Value>, ErrorCode> {
         .map_err(|e| CommandError::from(e).code)?;
     let mut service = Service::new(storage.clone());
     if args[5] == "updates.execute" {
-        service = service.with_updates(
-            zedone_adapters::updates::package_build(),
-            std::sync::Arc::new(zedone_adapters::updates::GitHub),
-        );
+        service = service.with_github_updates();
     }
     let response = service
         .dispatch(&args[5], &body, key.trim_end_matches(['\r', '\n']))

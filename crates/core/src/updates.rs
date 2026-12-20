@@ -95,3 +95,37 @@ pub fn parse_version(value: &str) -> Option<[u16; 4]> {
 
 #[utoipa::path(post, path = "/v1/commands/updates.execute", operation_id = "updates_execute", request_body = CommandRequest<UpdateCommand>, responses((status = 200, body = CommandResponse<UpdateView>)), security(("access_key" = [])))]
 pub fn execute_contract() {}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_version;
+
+    #[test]
+    fn parse_version_enforces_four_canonical_u16_components() {
+        assert_eq!(parse_version("0.0.0.0"), Some([0, 0, 0, 0]));
+        assert_eq!(parse_version("0.1.0.0"), Some([0, 1, 0, 0]));
+        assert_eq!(parse_version("0.2.0.1"), Some([0, 2, 0, 1]));
+        assert_eq!(
+            parse_version("65535.65535.65535.65535"),
+            Some([u16::MAX, u16::MAX, u16::MAX, u16::MAX])
+        );
+        for invalid in [
+            "",
+            "0.1.0",
+            "0.1.0.0.0",
+            "01.2.3.4",
+            "0.01.0.0",
+            "0.1.0.00",
+            "0.1.0.-1",
+            "+0.1.0.0",
+            "0.1.0.65536",
+            "v0.1.0.0",
+            "0.1.0.0 ",
+            " 0.1.0.0",
+            "0.1..0",
+            "0.1.a.0",
+        ] {
+            assert_eq!(parse_version(invalid), None, "{invalid}");
+        }
+    }
+}

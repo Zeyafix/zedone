@@ -38,7 +38,7 @@ pub fn require_current(expected: StateVersion, current: StateVersion) -> Command
     if expected == current {
         Ok(())
     } else {
-        Err(error(ErrorCode::StaleState))
+        Err(CommandError::new(ErrorCode::StaleState))
     }
 }
 
@@ -60,13 +60,9 @@ pub struct Execution<T> {
     pub replayed: bool,
 }
 
-fn error(code: ErrorCode) -> CommandError {
-    CommandError { code }
-}
-
 pub fn canonical_json(value: &impl Serialize) -> CommandResult<Vec<u8>> {
-    let value = serde_json::to_value(value).map_err(|_| error(ErrorCode::InvalidRequest))?;
-    serde_json::to_vec(&value).map_err(|_| error(ErrorCode::InvalidRequest))
+    let value = serde_json::to_value(value).map_err(|_| CommandError::invalid())?;
+    serde_json::to_vec(&value).map_err(|_| CommandError::invalid())
 }
 
 pub fn hex_digest(digest: [u8; 32]) -> String {
@@ -122,7 +118,7 @@ where
 {
     let (command, fingerprint) = target;
     if id == [0; 16] || C::NAME.is_empty() {
-        return Err(error(ErrorCode::InvalidRequest));
+        return Err(CommandError::invalid());
     }
     let compact = canonical_json(&(2, C::NAME, fingerprint))?;
     with_authorized(transaction, credential, required, clock, |tx, subject| {
@@ -136,17 +132,18 @@ where
                 false
             };
             if !matched {
-                return Err(error(ErrorCode::CommandMismatch));
+                return Err(CommandError::new(ErrorCode::CommandMismatch));
             }
             let result = serde_json::from_slice(&recorded.result)
-                .map_err(|_| error(ErrorCode::Unavailable))?;
+                .map_err(|_| CommandError::new(ErrorCode::Unavailable))?;
             return Ok(Execution {
                 result,
                 replayed: true,
             });
         }
         let result = operation(tx, subject)?;
-        let bytes = serde_json::to_vec(&result).map_err(|_| error(ErrorCode::Unavailable))?;
+        let bytes =
+            serde_json::to_vec(&result).map_err(|_| CommandError::new(ErrorCode::Unavailable))?;
         tx.record(
             &key,
             &RecordedCommand {
@@ -199,23 +196,24 @@ where
     T: ReplayTransaction,
 {
     if id == [0; 16] || C::NAME.is_empty() {
-        return Err(error(ErrorCode::InvalidRequest));
+        return Err(CommandError::invalid());
     }
     let request = canonical_json(&(1, C::NAME, command))?;
     let key = canonical_json(&("zedone.command.v1", subject, id))?;
     if let Some(recorded) = transaction.recorded(&key)? {
         if recorded.request != request {
-            return Err(error(ErrorCode::CommandMismatch));
+            return Err(CommandError::new(ErrorCode::CommandMismatch));
         }
-        let result =
-            serde_json::from_slice(&recorded.result).map_err(|_| error(ErrorCode::Unavailable))?;
+        let result = serde_json::from_slice(&recorded.result)
+            .map_err(|_| CommandError::new(ErrorCode::Unavailable))?;
         return Ok(Execution {
             result,
             replayed: true,
         });
     }
     let result = operation(transaction)?;
-    let bytes = serde_json::to_vec(&result).map_err(|_| error(ErrorCode::Unavailable))?;
+    let bytes =
+        serde_json::to_vec(&result).map_err(|_| CommandError::new(ErrorCode::Unavailable))?;
     transaction.record(
         &key,
         &RecordedCommand {
@@ -244,7 +242,7 @@ where
     T: ReplayTransaction,
 {
     if id == [0; 16] || C::NAME.is_empty() {
-        return Err(error(ErrorCode::InvalidRequest));
+        return Err(CommandError::invalid());
     }
     with_authorized(transaction, credential, required, clock, |tx, subject| {
         execute_authorized(tx, subject, id, command, |tx| operation(tx, subject))
@@ -281,7 +279,7 @@ where
     T: AccessTransaction,
 {
     if id == [0; 16] || C::NAME.is_empty() {
-        return Err(error(ErrorCode::InvalidRequest));
+        return Err(CommandError::invalid());
     }
     with_authorized(transaction, credential, required, clock, |tx, subject| {
         let result = operation(tx, subject)?;
@@ -290,4 +288,204 @@ where
             replayed: false,
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::BTreeMap,
+        time::{Duration, SystemTime, UNIX_EPOCH},
+    };
+
+    use serde::{Deserialize, Serialize};
+    use utoipa::ToSchema;
+
+    use super::*;
+    use crate::access::{Grant, GrantScope, ResolvedAccess};
+
+    struct FixedClock;
+    impl Clock for FixedClock {
+        fn now(&self) -> CommandResult<SystemTime> {
+            Ok(UNIX_EPOCH + Duration::from_secs(100))
+        }
+    }
+
+    #[derive(Debug, Serialize, Deserialize, ToSchema)]
+    #[serde(deny_unknown_fields)]
+    struct FingerprintCommand {
+        payload: String,
+    }
+
+    impl Command for FingerprintCommand {
+        const NAME: &'static str = "fixture.fingerprint";
+        type Output = String;
+    }
+
+    struct MockReplayTx {
+        subject: String,
+        recorded: BTreeMap<Vec<u8>, RecordedCommand>,
+        executions: usize,
+    }
+
+    impl AccessTransaction for MockReplayTx {
+        fn resolve_access(&mut self, _: &Credential<'_>) -> CommandResult<Option<ResolvedAccess>> {
+            Ok(Some(ResolvedAccess {
+                subject: self.subject.clone(),
+                grant: Grant {
+                    subject: self.subject.clone(),
+                    scope: GrantScope::Administration,
+                    expires_at: None,
+                    revoked: false,
+                },
+            }))
+        }
+    }
+
+    impl ReplayTransaction for MockReplayTx {
+        fn recorded(&mut self, key: &[u8]) -> CommandResult<Option<RecordedCommand>> {
+            Ok(self.recorded.get(key).map(|item| RecordedCommand {
+                request: item.request.clone(),
+                result: item.result.clone(),
+            }))
+        }
+
+        fn record(&mut self, key: &[u8], command: &RecordedCommand) -> CommandResult<()> {
+            self.recorded.insert(
+                key.to_vec(),
+                RecordedCommand {
+                    request: command.request.clone(),
+                    result: command.result.clone(),
+                },
+            );
+            Ok(())
+        }
+
+        fn digest_bytes(&self, _: &[u8]) -> [u8; 32] {
+            [0; 32]
+        }
+    }
+
+    #[test]
+    fn fingerprinted_execution_replays_v2_and_legacy_v1_recordings_and_rejects_mismatches() {
+        let subject = format!("{:032x}", 1);
+        let cred = Credential(&[9; 32]);
+        let mut tx = MockReplayTx {
+            subject: subject.clone(),
+            recorded: BTreeMap::new(),
+            executions: 0,
+        };
+        let command = FingerprintCommand {
+            payload: "alpha".into(),
+        };
+        let fingerprint = "digest-alpha";
+
+        assert_eq!(
+            execute_with_fingerprint(
+                &mut tx,
+                &cred,
+                &FixedClock,
+                &[RequiredAccess::ActiveGrant],
+                [0; 16],
+                (&command, &fingerprint),
+                |_| Ok("never".into()),
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::InvalidRequest
+        );
+
+        let first = execute_with_fingerprint(
+            &mut tx,
+            &cred,
+            &FixedClock,
+            &[RequiredAccess::ActiveGrant],
+            [1; 16],
+            (&command, &fingerprint),
+            |tx| {
+                tx.executions += 1;
+                Ok("ok-v2".into())
+            },
+        )
+        .unwrap();
+        assert!(!first.replayed);
+        assert_eq!(first.result, "ok-v2");
+        assert_eq!(tx.executions, 1);
+
+        let replayed = execute_with_fingerprint(
+            &mut tx,
+            &cred,
+            &FixedClock,
+            &[RequiredAccess::ActiveGrant],
+            [1; 16],
+            (&command, &fingerprint),
+            |tx| {
+                tx.executions += 1;
+                Ok("should-not-run".into())
+            },
+        )
+        .unwrap();
+        assert!(replayed.replayed);
+        assert_eq!(replayed.result, "ok-v2");
+        assert_eq!(tx.executions, 1);
+
+        assert_eq!(
+            execute_with_fingerprint(
+                &mut tx,
+                &cred,
+                &FixedClock,
+                &[RequiredAccess::ActiveGrant],
+                [1; 16],
+                (&command, &"digest-beta"),
+                |_| Ok("never".into()),
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::CommandMismatch
+        );
+
+        let legacy_id = [2; 16];
+        let legacy_key =
+            canonical_json(&("zedone.command.v1", subject.as_str(), legacy_id)).unwrap();
+        tx.recorded.insert(
+            legacy_key,
+            RecordedCommand {
+                request: canonical_json(&(1, FingerprintCommand::NAME, &command)).unwrap(),
+                result: serde_json::to_vec("ok-legacy-v1").unwrap(),
+            },
+        );
+        let legacy_replayed = execute_with_fingerprint(
+            &mut tx,
+            &cred,
+            &FixedClock,
+            &[RequiredAccess::ActiveGrant],
+            legacy_id,
+            (&command, &"digest-alpha"),
+            |tx| {
+                tx.executions += 1;
+                Ok("should-not-run".into())
+            },
+        )
+        .unwrap();
+        assert!(legacy_replayed.replayed);
+        assert_eq!(legacy_replayed.result, "ok-legacy-v1");
+        assert_eq!(tx.executions, 1);
+
+        let different = FingerprintCommand {
+            payload: "beta".into(),
+        };
+        assert_eq!(
+            execute_with_fingerprint(
+                &mut tx,
+                &cred,
+                &FixedClock,
+                &[RequiredAccess::ActiveGrant],
+                legacy_id,
+                (&different, &"digest-beta"),
+                |_| Ok("never".into()),
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::CommandMismatch
+        );
+    }
 }

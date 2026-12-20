@@ -523,7 +523,7 @@
     "/v1/commands/card.autosave": {
       "post": {
         "tags": [
-          "cards"
+          "card_history"
         ],
         "operationId": "card_autosave",
         "requestBody": {
@@ -557,7 +557,7 @@
     "/v1/commands/card.begin_editing": {
       "post": {
         "tags": [
-          "cards"
+          "card_history"
         ],
         "operationId": "card_begin_editing",
         "requestBody": {
@@ -659,7 +659,7 @@
     "/v1/commands/card.finish_editing": {
       "post": {
         "tags": [
-          "cards"
+          "card_history"
         ],
         "operationId": "card_finish_editing",
         "requestBody": {
@@ -693,7 +693,7 @@
     "/v1/commands/card.history": {
       "post": {
         "tags": [
-          "cards"
+          "card_history"
         ],
         "operationId": "card_history",
         "requestBody": {
@@ -1067,7 +1067,7 @@
     "/v1/commands/card.restore_text": {
       "post": {
         "tags": [
-          "cards"
+          "card_history"
         ],
         "operationId": "card_restore_text",
         "requestBody": {
@@ -4088,7 +4088,8 @@
                   "inspect"
                 ]
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -4110,7 +4111,8 @@
               "selection": {
                 "$ref": "#/components/schemas/CleanupSelection"
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -4136,7 +4138,8 @@
               "plan": {
                 "type": "string"
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -4162,7 +4165,8 @@
               "plan": {
                 "type": "string"
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -4184,7 +4188,8 @@
               "plan": {
                 "type": "string"
               }
-            }
+            },
+            "additionalProperties": false
           }
         ]
       },
@@ -4973,7 +4978,8 @@
                       "inspect"
                     ]
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -4995,7 +5001,8 @@
                   "selection": {
                     "$ref": "#/components/schemas/CleanupSelection"
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -5021,7 +5028,8 @@
                   "plan": {
                     "type": "string"
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -5047,7 +5055,8 @@
                   "plan": {
                     "type": "string"
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -5069,7 +5078,8 @@
                   "plan": {
                     "type": "string"
                   }
-                }
+                },
+                "additionalProperties": false
               }
             ]
           }
@@ -6607,7 +6617,8 @@
                       "inspect"
                     ]
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -6625,7 +6636,8 @@
                   "expected": {
                     "$ref": "#/components/schemas/StateVersion"
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -6647,7 +6659,8 @@
                   "root": {
                     "type": "string"
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -6669,7 +6682,8 @@
                   "expected": {
                     "$ref": "#/components/schemas/StateVersion"
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -6691,7 +6705,8 @@
                   "plan": {
                     "type": "string"
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -6713,7 +6728,8 @@
                   "plan": {
                     "type": "string"
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -6735,7 +6751,8 @@
                   "plan": {
                     "type": "string"
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -6757,7 +6774,8 @@
                   "plan": {
                     "type": "string"
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -6775,7 +6793,8 @@
                   "expected": {
                     "$ref": "#/components/schemas/StateVersion"
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -6797,7 +6816,8 @@
                   "problem": {
                     "type": "string"
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -6840,7 +6860,8 @@
                   "writable": {
                     "type": "boolean"
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -6862,7 +6883,8 @@
                   "subject": {
                     "type": "string"
                   }
-                }
+                },
+                "additionalProperties": false
               }
             ]
           }
@@ -9040,7 +9062,8 @@
                       "inspect"
                     ]
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -9062,7 +9085,8 @@
                   "expected": {
                     "$ref": "#/components/schemas/StateVersion"
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -9091,7 +9115,8 @@
                     "maxItems": 16,
                     "minItems": 16
                   }
-                }
+                },
+                "additionalProperties": false
               }
             ]
           }
@@ -9306,7 +9331,8 @@
                       "inspect"
                     ]
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -9332,7 +9358,8 @@
                   "expected": {
                     "$ref": "#/components/schemas/StateVersion"
                   }
-                }
+                },
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -9346,7 +9373,8 @@
                       "check"
                     ]
                   }
-                }
+                },
+                "additionalProperties": false
               }
             ]
           }
@@ -12807,7 +12835,8 @@
                   "inspect"
                 ]
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -12825,7 +12854,8 @@
               "expected": {
                 "$ref": "#/components/schemas/StateVersion"
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -12847,7 +12877,8 @@
               "root": {
                 "type": "string"
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -12869,7 +12900,8 @@
               "expected": {
                 "$ref": "#/components/schemas/StateVersion"
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -12891,7 +12923,8 @@
               "plan": {
                 "type": "string"
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -12913,7 +12946,8 @@
               "plan": {
                 "type": "string"
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -12935,7 +12969,8 @@
               "plan": {
                 "type": "string"
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -12957,7 +12992,8 @@
               "plan": {
                 "type": "string"
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -12975,7 +13011,8 @@
               "expected": {
                 "$ref": "#/components/schemas/StateVersion"
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -12997,7 +13034,8 @@
               "problem": {
                 "type": "string"
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -13040,7 +13078,8 @@
               "writable": {
                 "type": "boolean"
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -13062,7 +13101,8 @@
               "subject": {
                 "type": "string"
               }
-            }
+            },
+            "additionalProperties": false
           }
         ]
       },
@@ -14568,7 +14608,8 @@
                   "inspect"
                 ]
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -14590,7 +14631,8 @@
               "expected": {
                 "$ref": "#/components/schemas/StateVersion"
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -14619,7 +14661,8 @@
                 "maxItems": 16,
                 "minItems": 16
               }
-            }
+            },
+            "additionalProperties": false
           }
         ]
       },
@@ -15222,7 +15265,8 @@
                   "all"
                 ]
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -15236,7 +15280,8 @@
                   "space"
                 ]
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -15264,7 +15309,8 @@
                   "objects"
                 ]
               }
-            }
+            },
+            "additionalProperties": false
           }
         ]
       },
@@ -15321,7 +15367,8 @@
                   "inspect"
                 ]
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -15347,7 +15394,8 @@
               "expected": {
                 "$ref": "#/components/schemas/StateVersion"
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -15361,7 +15409,8 @@
                   "check"
                 ]
               }
-            }
+            },
+            "additionalProperties": false
           }
         ]
       },
@@ -15521,6 +15570,8 @@
       }
     }
   },
+  "x-archive-byte-limit": 134217728,
+  "x-archive-upload-chunk-bytes": 1048576,
   "x-command-response-timeout-ms": 60000,
   "x-request-limits": {
     "default_bytes": 65536,

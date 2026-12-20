@@ -200,12 +200,16 @@ export async function runProductCheck({
       const typesPath = resolve(root, "api/schema.d.ts");
       const { default: Ajv } = await import("ajv/dist/2020.js");
       const { default: standalone } = await import("ajv/dist/standalone/index.js");
-      const schemas = JSON.parse(JSON.stringify(JSON.parse(generated.toString()).components.schemas)
+      const openapi = JSON.parse(generated.toString());
+      const schemas = JSON.parse(JSON.stringify(openapi.components.schemas)
         .replaceAll("#/components/schemas/", "#/$defs/"));
+      const archiveByteLimit = openapi["x-archive-byte-limit"];
+      assert.ok(Number.isSafeInteger(archiveByteLimit) && archiveByteLimit > 0, "Rust archive byte limit extension required");
+      const archiveUploadChunkBytes = openapi["x-archive-upload-chunk-bytes"];
+      assert.ok(Number.isSafeInteger(archiveUploadChunkBytes) && archiveUploadChunkBytes > 0, "Rust archive upload chunk limit extension required");
       const archivePattern = schemas.ImportSpace.properties.archive.pattern;
-      const archiveByteLimit = Number(archivePattern.match(/\{1,(\d+)\}/)?.[1]);
       assert.equal(archivePattern, `^([0-9a-f]{2}){1,${archiveByteLimit}}(?![\\s\\S])`);
-      assert.ok(Number.isSafeInteger(archiveByteLimit) && archiveByteLimit > 0);
+      assert.equal(schemas.WriteArchiveUpload.properties.chunk.maxLength, archiveUploadChunkBytes * 2);
       function compileArchivePatterns(schema) {
         if (!schema || typeof schema !== "object") return;
         if (schema.type === "string" && schema.pattern === archivePattern) {
@@ -224,7 +228,6 @@ export async function runProductCheck({
           context.fail(_`${data}.length < 2 || ${data}.length > ${schemaCode} * 2 || ${data}.length % 2 !== 0 || /[^0-9a-f]/.test(${data})`);
         },
       });
-      const openapi = JSON.parse(generated.toString());
       const routes = Object.entries(openapi.paths).map(([path, item]) => ({
         operation: path.slice("/v1/commands/".length),
         request: item.post.requestBody.content["application/json"].schema.$ref.split("/").at(-1),
@@ -247,13 +250,14 @@ export async function runProductCheck({
       ajv.addSchema({ $id: "zedone.responses", $defs: schemas });
       const checks = Object.fromEntries(responses.map(name => [name, `zedone.responses#/$defs/${name}`]));
       const mapping = routes.map(route => `${JSON.stringify(route.operation)}: ${route.response}`).join(",\n");
-      const validator = standalone(ajv, checks) + `\nexport const archiveByteLimit = ${archiveByteLimit};\nexport const commandResponseTimeoutMs = ${commandResponseTimeoutMs};\nexport const defaultRequestByteLimit = ${defaultRequestByteLimit};\nexport const operationRequestByteLimits = Object.freeze({\n${requestLimitMapping}\n});\nexport function requestByteLimit(operation) {\n  return Object.hasOwn(operationRequestByteLimits, operation) ? operationRequestByteLimits[operation] : defaultRequestByteLimit;\n}\nconst responseValidators = Object.freeze({\n${mapping}\n});\nexport const operations = Object.freeze(Object.keys(responseValidators));\nexport default function validate(value, operation) {\n  if (operation !== undefined) return Object.hasOwn(responseValidators, operation) && responseValidators[operation](value);\n  return Object.values(responseValidators).some(check => check(value));\n}\n`;
+      const validator = standalone(ajv, checks) + `\nexport const archiveByteLimit = ${archiveByteLimit};\nexport const archiveUploadChunkBytes = ${archiveUploadChunkBytes};\nexport const commandResponseTimeoutMs = ${commandResponseTimeoutMs};\nexport const defaultRequestByteLimit = ${defaultRequestByteLimit};\nexport const operationRequestByteLimits = Object.freeze({\n${requestLimitMapping}\n});\nexport function requestByteLimit(operation) {\n  return Object.hasOwn(operationRequestByteLimits, operation) ? operationRequestByteLimits[operation] : defaultRequestByteLimit;\n}\nconst responseValidators = Object.freeze({\n${mapping}\n});\nexport const operations = Object.freeze(Object.keys(responseValidators));\nexport default function validate(value, operation) {\n  if (operation !== undefined) return Object.hasOwn(responseValidators, operation) && responseValidators[operation](value);\n  return Object.values(responseValidators).some(check => check(value));\n}\n`;
       assert.ok(!validator.includes("require(") && !validator.includes("import "), "Validator must remain browser standalone");
       const validatorTypes = 'import type { components } from "./schema";\n'
         + `export type Operation = ${routes.map(route => JSON.stringify(route.operation)).join(" | ")};\n`
         + `export type Parameters = {\n${routes.map(route => `  ${JSON.stringify(route.operation)}: components["schemas"][${JSON.stringify(route.request)}]["parameters"];`).join("\n")}\n};\n`
+        + `export type Results = {\n${routes.map(route => `  ${JSON.stringify(route.operation)}: Extract<components["schemas"][${JSON.stringify(route.response)}], { status: "ok" }>["result"];`).join("\n")}\n};\n`
         + `export type Response = ${responses.map(name => `components["schemas"][${JSON.stringify(name)}]`).join(" | ")};\n`
-        + 'export const archiveByteLimit: number;\nexport const commandResponseTimeoutMs: number;\nexport const defaultRequestByteLimit: number;\nexport const operationRequestByteLimits: Readonly<Partial<Record<Operation, number>>>;\nexport function requestByteLimit(operation: Operation): number;\nexport const operations: readonly Operation[];\nexport default function validate(value: unknown, operation?: Operation): value is Response;\n';
+        + 'export const archiveByteLimit: number;\nexport const archiveUploadChunkBytes: number;\nexport const commandResponseTimeoutMs: number;\nexport const defaultRequestByteLimit: number;\nexport const operationRequestByteLimits: Readonly<Partial<Record<Operation, number>>>;\nexport function requestByteLimit(operation: Operation): number;\nexport const operations: readonly Operation[];\nexport default function validate(value: unknown, operation?: Operation): value is Response;\n';
       if (mode === "--write-types") {
         await writeFile(typesPath, types);
         await writeFile(resolve(root, "api/validate-response.js"), validator);

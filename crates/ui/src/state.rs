@@ -1,5 +1,6 @@
 use zedone_core::{
-    cards::{CardSnapshot, CardTextVersion},
+    card_history::CardTextVersion,
+    cards::CardSnapshot,
     cleanup::TrashSelection,
     columns::ColumnSnapshot,
     replay::StateVersion,

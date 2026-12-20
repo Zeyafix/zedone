@@ -7,10 +7,8 @@ use std::{
 use tempfile::TempDir;
 use zedone_core::{
     access::{Clock, Credential},
-    cards::{
-        self as core_cards, CardStore, CreateCard, EditCard, ListCards, ReadCard, ReadCardHistory,
-        TrashCard,
-    },
+    card_history::{self as core_card_history, ReadCardHistory},
+    cards::{self as core_cards, CardStore, CreateCard, EditCard, ListCards, ReadCard, TrashCard},
     cleanup::{self as core_cleanup, InspectTrash, PurgeTrash, TrashSelection},
     columns::{self as core_columns, CreateColumn, ListColumns},
     command::Command,
@@ -707,7 +705,7 @@ async fn column_append_state_stays_exact_across_moves_reorders_and_purges() {
                 ),
             )?
             .result;
-            let hist = core_cards::history(
+            let hist = core_card_history::history(
                 ctx,
                 &Credential(&secret),
                 &FixedClock,
@@ -953,7 +951,7 @@ async fn slim_cache_mode_matches_full_mode_across_conflicts_history_search_and_m
         .transact({
             let secret = admin.credential().0.to_vec();
             move |ctx| {
-                Ok(core_cards::history(
+                Ok(core_card_history::history(
                     ctx,
                     &Credential(&secret),
                     &FixedClock,
@@ -1026,7 +1024,7 @@ async fn slim_cache_mode_matches_full_mode_across_conflicts_history_search_and_m
         .transact({
             let secret = admin.credential().0.to_vec();
             move |ctx| {
-                Ok(core_cards::history(
+                Ok(core_card_history::history(
                     ctx,
                     &Credential(&secret),
                     &FixedClock,
@@ -1092,7 +1090,7 @@ async fn slim_cache_mode_matches_full_mode_across_conflicts_history_search_and_m
                     ),
                 )?
                 .result;
-                let hist = core_cards::history(
+                let hist = core_card_history::history(
                     ctx,
                     &Credential(&secret),
                     &FixedClock,
@@ -1234,7 +1232,7 @@ async fn parallel_streaming_slim_loader_matches_full_load_across_batch_boundary_
         .transact({
             let secret = secret.clone();
             move |ctx| {
-                Ok(core_cards::history(
+                Ok(core_card_history::history(
                     ctx,
                     &Credential(&secret),
                     &FixedClock,
@@ -1296,7 +1294,7 @@ async fn parallel_streaming_slim_loader_matches_full_load_across_batch_boundary_
         .transact({
             let secret = secret.clone();
             move |ctx| {
-                Ok(core_cards::history(
+                Ok(core_card_history::history(
                     ctx,
                     &Credential(&secret),
                     &FixedClock,

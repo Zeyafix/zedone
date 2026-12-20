@@ -1306,14 +1306,14 @@ async fn read_commands_never_persist_command_results_and_mutation_receipts_stay_
                     },
                 )?;
                 assert!(!r5.replayed);
-                let r6 = zedone_core::cards::history(
+                let r6 = zedone_core::card_history::history(
                     ctx,
                     &a.credential(),
                     &TestClock,
                     &zedone_core::wire::CommandRequest {
                         id: [base_id + 5; 16],
                         operation: "card.history".into(),
-                        parameters: zedone_core::cards::ReadCardHistory {
+                        parameters: zedone_core::card_history::ReadCardHistory {
                             space: sp.clone(),
                             card: cd.clone(),
                             after: None,
@@ -1836,14 +1836,14 @@ async fn dec_009_k1_command_results_growth_artifact() {
                     .replayed
                 );
                 assert!(
-                    !zedone_core::cards::history(
+                    !zedone_core::card_history::history(
                         ctx,
                         &a.credential(),
                         &TestClock,
                         &zedone_core::wire::CommandRequest {
                             id: next_id(),
                             operation: "card.history".into(),
-                            parameters: zedone_core::cards::ReadCardHistory {
+                            parameters: zedone_core::card_history::ReadCardHistory {
                                 space: sp.clone(),
                                 card: target_card,
                                 after: None,

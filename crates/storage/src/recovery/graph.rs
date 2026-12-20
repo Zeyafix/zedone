@@ -212,12 +212,12 @@ fn copy_map(
                 }
                 let desired = crate::cards::history(source, original)?;
                 let current_keys: Vec<String> = graph.keys(&child).collect();
-                let current_by_id: HashMap<String, zedone_core::cards::CardTextVersion> =
+                let current_by_id: HashMap<String, zedone_core::card_history::CardTextVersion> =
                     match crate::cards::history(graph, target) {
                         Ok(list) => list.into_iter().map(|v| (v.id.clone(), v)).collect(),
                         Err(_) => HashMap::new(),
                     };
-                let desired_by_id: HashMap<&str, &zedone_core::cards::CardTextVersion> =
+                let desired_by_id: HashMap<&str, &zedone_core::card_history::CardTextVersion> =
                     desired.iter().map(|v| (v.id.as_str(), v)).collect();
                 let mut kept = HashSet::new();
                 for existing_key in &current_keys {

@@ -17,10 +17,8 @@ use std::{
 use tempfile::TempDir;
 use zedone_core::{
     access::{Clock, Credential},
-    cards::{
-        self as core_cards, CreateCard, EditCard, ListCards, ReadCardHistory, RestoreCard,
-        TrashCard,
-    },
+    card_history::{self as core_card_history, ReadCardHistory},
+    cards::{self as core_cards, CreateCard, EditCard, ListCards, RestoreCard, TrashCard},
     cleanup::{self as core_cleanup, InspectTrash, PurgeTrash, TrashSelection},
     columns::{self as core_columns, CreateColumn, ListColumns},
     command::Command,
@@ -443,7 +441,7 @@ async fn bug_028_k1_baseline_comparison() {
         let t0 = Instant::now();
         let hist2 = storage
             .transact(move |ctx| {
-                Ok(core_cards::history(
+                Ok(core_card_history::history(
                     ctx,
                     &Credential(&secret),
                     &FixedClock,
@@ -467,7 +465,7 @@ async fn bug_028_k1_baseline_comparison() {
         let t0 = Instant::now();
         let hist11 = storage
             .transact(move |ctx| {
-                Ok(core_cards::history(
+                Ok(core_card_history::history(
                     ctx,
                     &Credential(&secret),
                     &FixedClock,
@@ -940,7 +938,7 @@ async fn run_scaling_profile(
             let cid = card.card.clone();
             let hist = reopened
                 .transact(move |ctx| {
-                    Ok(core_cards::history(
+                    Ok(core_card_history::history(
                         ctx,
                         &Credential(&secret),
                         &FixedClock,

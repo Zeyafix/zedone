@@ -1,7 +1,7 @@
 import createClient from "openapi-fetch";
 import type { components, paths } from "../api/schema";
-import validateResponse, { commandResponseTimeoutMs, operations, requestByteLimit, type Operation, type Parameters, type Response } from "../api/validate-response.js";
-export type { Operation, Response } from "../api/validate-response.js";
+import validateResponse, { commandResponseTimeoutMs, operations, requestByteLimit, type Operation, type Parameters, type Response, type Results } from "../api/validate-response.js";
+export type { Operation, Parameters, Response, Results } from "../api/validate-response.js";
 type Schemas = components["schemas"];
 
 export { commandResponseTimeoutMs, requestByteLimit } from "../api/validate-response.js";

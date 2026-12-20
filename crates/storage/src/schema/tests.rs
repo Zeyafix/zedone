@@ -499,3 +499,307 @@ async fn fast_admission_rejects_truncated_multi_page_database_without_writes() {
     ));
     assert_eq!(durable_files(&path), before);
 }
+
+#[tokio::test]
+async fn released_v0_1_0_sqlite_fixture_is_immutable_readable_and_writable_without_migration() {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use zedone_core::{
+        access::{Clock, Credential},
+        card_history::{self, ReadCardHistory},
+        cards::{self, CreateCard, ListCards, ReadCard},
+        columns::{self, ListColumns},
+        command::{Command, CommandResult},
+        error::ErrorCode,
+        spaces::{self, ListSpaces, RenameSpace},
+        tags::{self, ListTags},
+        wire::CommandRequest,
+    };
+
+    const V010_SQLITE: &[u8] = include_bytes!("../../tests/fixtures/v0.1.0-schema-v1.sqlite");
+    const V010_SQLITE_SHA256: &str =
+        "02e8cb457f298cd2ae08e42c03468ad4ee92c872c4c870fd52c0aa2f39e289e9";
+
+    struct FixedClock(u64);
+    impl Clock for FixedClock {
+        fn now(&self) -> CommandResult<SystemTime> {
+            Ok(UNIX_EPOCH + Duration::from_millis(self.0))
+        }
+    }
+
+    let actual_sha: String = Sha256::digest(V010_SQLITE)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(actual_sha, V010_SQLITE_SHA256);
+
+    let root = TempDir::new().unwrap();
+    let path = root.path().join("v0.1.0.sqlite");
+    fs::write(&path, V010_SQLITE).unwrap();
+
+    let space = format!("{:032x}", 0x10u8);
+    let col_todo = format!("{:032x}", 0x20u8);
+    let tag_id = format!("{:032x}", 0x30u8);
+    let card_main = format!("{:032x}", 0x40u8);
+    let card_done = format!("{:032x}", 0x41u8);
+    let peer = format!("{:032x}", 0x99u8);
+    let initial_desc = (1..=12)
+        .map(|i| format!("Строка {i:02}: эталонное описание карточки из релиза ZeDone v0.1.0."))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let updated_desc = format!(
+        "{initial_desc}\n\nОбновлено в сессии правки: [ZeDone](https://example.invalid/zedone)"
+    );
+
+    let storage = Storage::open(&path).await.unwrap();
+    let (sp_clone, c1_clone, tg_clone, cm_clone, cd_clone, peer_clone, init_clone, upd_clone) = (
+        space.clone(),
+        col_todo.clone(),
+        tag_id.clone(),
+        card_main.clone(),
+        card_done.clone(),
+        peer.clone(),
+        initial_desc.clone(),
+        updated_desc.clone(),
+    );
+    let original_version = storage
+        .transact(move |ctx| {
+            let admin = Credential(&[0x5a; 32]);
+            let reader = Credential(&[0x5b; 32]);
+            let clock = FixedClock(1_766_060_010_000);
+
+            let listed_spaces = spaces::list(
+                ctx,
+                &reader,
+                &clock,
+                &CommandRequest {
+                    id: [0x21; 16],
+                    operation: ListSpaces::NAME.into(),
+                    parameters: ListSpaces {
+                        include_trashed: false,
+                        include_contents: Some(true),
+                    },
+                },
+            )?
+            .result;
+            assert_eq!(listed_spaces.spaces.len(), 1);
+            assert_eq!(listed_spaces.spaces[0].space, sp_clone);
+            assert_eq!(
+                listed_spaces.spaces[0].names,
+                vec!["ZeDone v0.1.0 Эталон 空間"]
+            );
+            let space_version = listed_spaces.spaces[0].version;
+
+            let listed_cols = columns::list(
+                ctx,
+                &reader,
+                &clock,
+                &CommandRequest {
+                    id: [0x22; 16],
+                    operation: ListColumns::NAME.into(),
+                    parameters: ListColumns {
+                        space: sp_clone.clone(),
+                        include_trashed: false,
+                    },
+                },
+            )?
+            .result;
+            assert_eq!(listed_cols.columns.len(), 2);
+            assert_eq!(listed_cols.columns[0].names, vec!["To Do — Дела"]);
+            assert_eq!(listed_cols.columns[1].names, vec!["Done"]);
+
+            let listed_tags = tags::list(
+                ctx,
+                &reader,
+                &clock,
+                &CommandRequest {
+                    id: [0x23; 16],
+                    operation: ListTags::NAME.into(),
+                    parameters: ListTags {
+                        space: sp_clone.clone(),
+                        include_deleted: false,
+                    },
+                },
+            )?
+            .result;
+            assert_eq!(listed_tags.tags.len(), 1);
+            assert_eq!(listed_tags.tags[0].tag, tg_clone);
+            assert_eq!(listed_tags.tags[0].names, vec!["release-v0.1.0"]);
+
+            let listed_cards = cards::list(
+                ctx,
+                &reader,
+                &clock,
+                &CommandRequest {
+                    id: [0x24; 16],
+                    operation: ListCards::NAME.into(),
+                    parameters: ListCards {
+                        space: sp_clone.clone(),
+                        include_trashed: false,
+                    },
+                },
+            )?
+            .result;
+            assert_eq!(listed_cards.cards.len(), 2);
+
+            let main_card = cards::read(
+                ctx,
+                &reader,
+                &clock,
+                &CommandRequest {
+                    id: [0x25; 16],
+                    operation: ReadCard::NAME.into(),
+                    parameters: ReadCard {
+                        space: sp_clone.clone(),
+                        card: cm_clone.clone(),
+                    },
+                },
+            )?
+            .result;
+            assert_eq!(main_card.titles, vec!["Карточка v0.1.0 после правки 😀"]);
+            assert_eq!(main_card.descriptions, vec![upd_clone]);
+            assert_eq!(main_card.tags, vec![tg_clone.clone()]);
+            assert_eq!(main_card.completed, vec![false]);
+
+            let done_card = cards::read(
+                ctx,
+                &reader,
+                &clock,
+                &CommandRequest {
+                    id: [0x26; 16],
+                    operation: ReadCard::NAME.into(),
+                    parameters: ReadCard {
+                        space: sp_clone.clone(),
+                        card: cd_clone,
+                    },
+                },
+            )?
+            .result;
+            assert_eq!(done_card.titles, vec!["Готовая задача"]);
+            assert_eq!(done_card.completed, vec![true]);
+
+            let card_hist = card_history::history(
+                ctx,
+                &reader,
+                &clock,
+                &CommandRequest {
+                    id: [0x27; 16],
+                    operation: ReadCardHistory::NAME.into(),
+                    parameters: ReadCardHistory {
+                        space: sp_clone.clone(),
+                        card: cm_clone.clone(),
+                        after: None,
+                        limit: 10,
+                        expected: None,
+                    },
+                },
+            )?
+            .result;
+            assert_eq!(card_hist.versions.len(), 2);
+            assert_eq!(card_hist.versions[0].title, "Первая карточка v0.1.0");
+            assert_eq!(card_hist.versions[0].description, init_clone);
+            assert_eq!(
+                card_hist.versions[1].title,
+                "Карточка v0.1.0 после правки 😀"
+            );
+
+            assert!(ctx.read().sync_selection(&sp_clone, &peer_clone)?.selected);
+            assert!(ctx.read().space_sync_control(&sp_clone)?.paused);
+
+            let replayed = cards::create(
+                ctx,
+                &admin,
+                &clock,
+                &CommandRequest {
+                    id: [5; 16],
+                    operation: CreateCard::NAME.into(),
+                    parameters: CreateCard {
+                        space: sp_clone.clone(),
+                        column: c1_clone,
+                        card: cm_clone,
+                        title: "Первая карточка v0.1.0".into(),
+                        description: init_clone,
+                    },
+                },
+            )?;
+            assert!(replayed.replayed);
+            assert_eq!(replayed.result.titles, vec!["Первая карточка v0.1.0"]);
+
+            let denied = spaces::rename(
+                ctx,
+                &reader,
+                &clock,
+                &CommandRequest {
+                    id: [0x28; 16],
+                    operation: RenameSpace::NAME.into(),
+                    parameters: RenameSpace {
+                        space: sp_clone.clone(),
+                        name: "Неавторизованное переименование".into(),
+                        expected: space_version,
+                    },
+                },
+            )
+            .unwrap_err();
+            assert_eq!(denied.code, ErrorCode::AccessDenied);
+
+            let renamed = spaces::rename(
+                ctx,
+                &admin,
+                &clock,
+                &CommandRequest {
+                    id: [0x29; 16],
+                    operation: RenameSpace::NAME.into(),
+                    parameters: RenameSpace {
+                        space: sp_clone,
+                        name: "ZeDone v0.1.0 после обновления".into(),
+                        expected: space_version,
+                    },
+                },
+            )?
+            .result;
+            assert_eq!(renamed.names, vec!["ZeDone v0.1.0 после обновления"]);
+            Ok(renamed.version)
+        })
+        .await
+        .unwrap();
+    storage.shutdown().await.unwrap();
+
+    let reopened = Storage::open(&path).await.unwrap();
+    let sp_rev = space.clone();
+    reopened
+        .transact(move |ctx| {
+            let admin = Credential(&[0x5a; 32]);
+            let clock = FixedClock(1_766_060_011_000);
+            let restored = spaces::rename(
+                ctx,
+                &admin,
+                &clock,
+                &CommandRequest {
+                    id: [0x2a; 16],
+                    operation: RenameSpace::NAME.into(),
+                    parameters: RenameSpace {
+                        space: sp_rev,
+                        name: "ZeDone v0.1.0 Эталон 空間".into(),
+                        expected: original_version,
+                    },
+                },
+            )?
+            .result;
+            assert_eq!(restored.names, vec!["ZeDone v0.1.0 Эталон 空間"]);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    reopened.shutdown().await.unwrap();
+
+    let future_path = root.path().join("v0.1.0-future.sqlite");
+    fs::write(&future_path, V010_SQLITE).unwrap();
+    let conn = Connection::open(&future_path).unwrap();
+    conn.pragma_update(None, "user_version", 2).unwrap();
+    conn.close().unwrap();
+    let before = durable_files(&future_path);
+    assert_eq!(
+        Storage::open(&future_path).await.err(),
+        Some(StorageError::UnsupportedSchema)
+    );
+    assert_eq!(durable_files(&future_path), before);
+}

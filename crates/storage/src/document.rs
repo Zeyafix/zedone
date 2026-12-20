@@ -4,10 +4,10 @@ use std::{
 };
 
 use automerge::{
-    ActorId, Automerge, Change, ChangeHash, ObjId, ReadDoc, ScalarValue,
+    ActorId, Automerge, Change, ChangeHash, ObjId, ReadDoc, ScalarValue, Value,
     legacy::{Key, ObjectId, OpId, OpType},
     sync::State,
-    transaction::Transaction,
+    transaction::{Transactable, Transaction},
 };
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use rusqlite::{Connection, OptionalExtension};
@@ -2045,6 +2045,23 @@ impl<'a> WriteContext<'a> {
             defer_wal_checkpoint: self.defer_wal_checkpoint,
         })
     }
+}
+
+pub(crate) fn put_fresh_scalar<O: AsRef<ObjId>, V: Into<ScalarValue>>(
+    doc: &mut Transaction<'_>,
+    object: O,
+    prop: &str,
+    value: V,
+) -> StorageResult<()> {
+    let object = object.as_ref();
+    let scalar = value.into();
+    if doc.get_all(object, prop)?.iter().any(
+        |(current, _)| matches!(current, Value::Scalar(existing) if existing.as_ref() == &scalar),
+    ) {
+        doc.delete(object, prop)?;
+    }
+    doc.put(object, prop, scalar)?;
+    Ok(())
 }
 
 pub(crate) fn obj_id_to_op_id(id: &ObjId) -> Option<OpId> {

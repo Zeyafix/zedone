@@ -369,7 +369,7 @@ async fn concurrent_writes_are_serial_and_collision_does_not_run_work() {
     let (_dir, storage) = open().await;
     seed(&storage).await;
     let mut tasks = Vec::new();
-    for i in 0..48_u32 {
+    for i in 1..=48_u32 {
         let writer = storage.clone();
         tasks.push(tokio::spawn(async move {
             writer
@@ -404,7 +404,7 @@ async fn concurrent_writes_are_serial_and_collision_does_not_run_work() {
         assert_eq!(
             storage
                 .write(
-                    0_u32.to_le_bytes().to_vec(),
+                    1_u32.to_le_bytes().to_vec(),
                     request,
                     |_| -> StorageResult<()> {
                         panic!("collision must not execute");

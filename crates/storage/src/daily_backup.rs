@@ -1,5 +1,9 @@
-use crate::{Storage, StorageError, StorageResult, WriteContext, snapshot::SnapshotLimits};
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use crate::{
+    Storage, StorageError, StorageResult, WriteContext,
+    internal_state::{self, DAILY_BACKUPS_GLOBAL as GLOBAL, DAILY_BACKUPS_SPACE_PREFIX as PREFIX},
+    snapshot::SnapshotLimits,
+};
+use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
@@ -22,9 +26,8 @@ use zedone_core::{
 mod files;
 #[cfg(test)]
 mod tests;
-pub(crate) const GLOBAL: &[u8] = b"\0zedone/internal/daily-backups/global/v1";
-const PREFIX: &str = "\0zedone/internal/daily-backups/space/v1/";
 const REQUEST: &[u8] = b"daily-backups.v1";
+const MAX_STATE_BYTES: usize = 262_144;
 const LIMITS: SnapshotLimits = SnapshotLimits {
     max_bytes: MAX_ARCHIVE_BYTES,
     max_changes: MAX_ARCHIVE_CHANGES,
@@ -76,25 +79,13 @@ fn unavailable() -> StorageError {
     StorageError::Unavailable
 }
 fn state_key(space: &str) -> Vec<u8> {
-    format!("{PREFIX}{space}").into_bytes()
+    internal_state::prefixed_key(PREFIX, space)
 }
 fn load<T: DeserializeOwned>(c: &Connection, key: &[u8]) -> StorageResult<Option<T>> {
-    let row: Option<(Vec<u8>,Vec<u8>)> = c.query_row("SELECT substr(request,1,64), substr(result,1,262145) FROM command_results WHERE key=?1", [key], |r| Ok((r.get(0)?,r.get(1)?))).optional()?;
-    row.map(|(request, bytes)| {
-        if request != REQUEST || bytes.len() > 262144 {
-            return Err(invalid());
-        }
-        serde_json::from_slice(&bytes).map_err(|_| invalid())
-    })
-    .transpose()
+    internal_state::load_json(c, key, REQUEST, MAX_STATE_BYTES)
 }
 fn save(c: &Connection, key: &[u8], state: &impl Serialize) -> StorageResult<()> {
-    let bytes = serde_json::to_vec(state).map_err(|_| invalid())?;
-    if bytes.len() > 262144 {
-        return Err(unavailable());
-    }
-    c.execute("INSERT INTO command_results VALUES (?1,?2,?3) ON CONFLICT(key) DO UPDATE SET request=excluded.request,result=excluded.result", (key, REQUEST, bytes))?;
-    Ok(())
+    internal_state::save_json(c, key, REQUEST, state, MAX_STATE_BYTES)
 }
 fn global(c: &Connection) -> StorageResult<Global> {
     let g: Global = load(c, GLOBAL)?.ok_or_else(unavailable)?;
@@ -105,11 +96,7 @@ fn global(c: &Connection) -> StorageResult<Global> {
 }
 
 pub(crate) fn has_policy(c: &Connection) -> StorageResult<bool> {
-    Ok(c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM command_results WHERE key=?1)",
-        [GLOBAL],
-        |row| row.get(0),
-    )?)
+    internal_state::exists(c, GLOBAL)
 }
 
 fn state(c: &Connection, space: &str) -> StorageResult<State> {
@@ -151,12 +138,7 @@ pub(crate) fn detach_after_recovery(c: &Connection) -> StorageResult<()> {
         g.folder_initialized = false;
         save(c, GLOBAL, &g)?;
     }
-    let mut upper = PREFIX.as_bytes().to_vec();
-    upper.push(255);
-    let keys = c
-        .prepare("SELECT key FROM command_results WHERE key>=?1 AND key<?2")?
-        .query_map((PREFIX.as_bytes(), upper), |r| r.get::<_, Vec<u8>>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
+    let keys = internal_state::list_keys_by_prefix(c, PREFIX, None)?;
     for key in keys {
         let space = std::str::from_utf8(&key[PREFIX.len()..]).map_err(|_| invalid())?;
         let mut s = state(c, space)?;
@@ -676,14 +658,7 @@ impl Storage {
     pub async fn retry_daily_cleanup(&self) -> StorageResult<()> {
         let _backup_guard = self.backup_transfer_lock.lock().await;
         self.background_transact(|ctx| {
-            let mut upper = PREFIX.as_bytes().to_vec();
-            upper.push(255);
-            let mut q = ctx
-                .connection()
-                .prepare("SELECT key FROM command_results WHERE key>=?1 AND key<?2")?;
-            let keys = q
-                .query_map((PREFIX.as_bytes(), upper), |r| r.get::<_, Vec<u8>>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
+            let keys = internal_state::list_keys_by_prefix(ctx.connection(), PREFIX, None)?;
             for key in keys {
                 let space = std::str::from_utf8(&key[PREFIX.len()..]).map_err(|_| invalid())?;
                 if !state(ctx.connection(), space)?.obsolete.is_empty() {
@@ -772,17 +747,7 @@ pub(crate) fn cleanup_ownership(c: &Connection) -> StorageResult<(Option<String>
     let namespace = load::<Global>(c, GLOBAL)?
         .map(|_| global(c).map(|g| format!("zedone-daily-{}-", g.installation)))
         .transpose()?;
-    let mut upper = PREFIX.as_bytes().to_vec();
-    upper.push(255);
-    let mut q = c.prepare(
-        "SELECT key FROM command_results WHERE key>=?1 AND key<?2 ORDER BY key LIMIT 10001",
-    )?;
-    let keys = q
-        .query_map((PREFIX.as_bytes(), upper), |r| r.get::<_, Vec<u8>>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    if keys.len() > 10000 {
-        return Err(unavailable());
-    }
+    let keys = internal_state::list_keys_by_prefix(c, PREFIX, Some(10000))?;
     let mut names = BTreeSet::new();
     for key in keys {
         let space = std::str::from_utf8(&key[PREFIX.len()..]).map_err(|_| invalid())?;
@@ -813,17 +778,7 @@ pub(crate) fn cleanup_ownership(c: &Connection) -> StorageResult<(Option<String>
 }
 
 pub(crate) fn forget_for_cleanup(c: &Connection, names: &BTreeSet<String>) -> StorageResult<()> {
-    let mut upper = PREFIX.as_bytes().to_vec();
-    upper.push(255);
-    let mut q = c.prepare(
-        "SELECT key FROM command_results WHERE key>=?1 AND key<?2 ORDER BY key LIMIT 10001",
-    )?;
-    let keys = q
-        .query_map((PREFIX.as_bytes(), upper), |r| r.get::<_, Vec<u8>>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    if keys.len() > 10000 {
-        return Err(unavailable());
-    }
+    let keys = internal_state::list_keys_by_prefix(c, PREFIX, Some(10000))?;
     for key in keys {
         let space = std::str::from_utf8(&key[PREFIX.len()..]).map_err(|_| invalid())?;
         if !crate::columns::valid_id(space) {

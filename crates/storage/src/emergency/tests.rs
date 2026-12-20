@@ -627,3 +627,133 @@ async fn interrupted_replace_remains_closed_until_exact_same_explicit_command_an
         db.shutdown().await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn emergency_restore_detaches_recovery_migration_and_archive_stage_state() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("zedone.sqlite");
+    let db = Storage::open(&path).await.unwrap();
+    let pending = Arc::new(PendingAccess::generate().unwrap());
+    let space = format!("{:032x}", 1);
+    let actor = pending.clone();
+    let space_for_seed = space.clone();
+    db.transact(move |ctx| {
+        ctx.bootstrap_access(&actor)?;
+        ctx.create_space(&space_for_seed, "До сбоя", actor.subject())?;
+        let witness_digest = [1u8; 32];
+        let witness = serde_json::json!({
+            "current": {
+                "name": "zedone-restore-candidate-abc123",
+                "space": space_for_seed,
+                "date": 123,
+                "bytes": 64,
+                "digest": witness_digest,
+            },
+            "previous": null,
+        });
+        crate::internal_state::save_json(
+            ctx.connection(),
+            &crate::internal_state::prefixed_key(
+                crate::internal_state::RESTORE_BACKUP_PREFIX,
+                &space_for_seed,
+            ),
+            b"space-restore-backup.v1",
+            &witness,
+            4096,
+        )?;
+        let migration_digest = [2u8; 32];
+        let migration_witness = serde_json::json!({
+            "version": 1,
+            "current": {
+                "name": "zedone-migration-candidate-old123",
+                "manifest": { "bytes": 16, "sha256": migration_digest },
+            },
+            "previous": null,
+        });
+        crate::internal_state::save_json(
+            ctx.connection(),
+            crate::internal_state::MIGRATION_BACKUP,
+            b"migration-backup-commit-v1",
+            &migration_witness,
+            4096,
+        )?;
+        let staged_upload = serde_json::json!({
+            "subject": actor.subject(),
+            "bytes": 128,
+            "finalized": true,
+            "sha256": format!("{:064x}", 1),
+            "consumed": false,
+        });
+        crate::internal_state::save_json(
+            ctx.connection(),
+            &crate::internal_state::prefixed_key(
+                crate::internal_state::ARCHIVE_UPLOAD_PREFIX,
+                &format!("{:032x}", 2),
+            ),
+            b"archive-upload.v1",
+            &staged_upload,
+            4096,
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let folder = ownership::sibling(&path, ".backups");
+    fs::create_dir(&folder).unwrap();
+    let backup = db
+        .prepare_migration_backup(&folder, 123, files::LIMITS)
+        .await
+        .unwrap();
+    let copy = backup
+        .path()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    drop(backup);
+    db.shutdown().await.unwrap();
+    fs::write(&path, b"damaged after crash").unwrap();
+
+    let mut e = Emergency::open(path.clone()).unwrap();
+    e.activate_failed("Повреждение".into()).unwrap();
+    let key = e.owner_session().unwrap().key;
+    let v = prepare(&mut e, &key, &copy);
+    e.execute(&key, [3; 16], apply_command(&v), false).unwrap();
+    drop(e);
+
+    let db = Storage::open(&path).await.unwrap();
+    let space_for_check = space.clone();
+    db.transact(move |ctx| {
+        assert!(
+            crate::internal_state::list_keys_by_prefix(
+                ctx.connection(),
+                crate::internal_state::RESTORE_BACKUP_PREFIX,
+                None,
+            )?
+            .is_empty()
+        );
+        assert!(
+            crate::internal_state::list_keys_by_prefix(
+                ctx.connection(),
+                crate::internal_state::ARCHIVE_UPLOAD_PREFIX,
+                None,
+            )?
+            .is_empty()
+        );
+        assert!(!crate::migration_backup::publication::has_commit_witness(
+            ctx.connection()
+        )?);
+        assert!(crate::internal_state::exists(
+            ctx.connection(),
+            crate::internal_state::RECOVERY_EPOCH,
+        )?);
+        let state = zedone_core::recovery::RecoveryStore::recovery_state(ctx, &space_for_check)?;
+        assert!(state.backup.is_none());
+        assert!(!state.cleanup_pending);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    db.shutdown().await.unwrap();
+}

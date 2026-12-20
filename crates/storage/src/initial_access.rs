@@ -4,12 +4,14 @@ use zedone_core::{
     replay::{CommandId, Execution, RecordedCommand, canonical_json},
 };
 
-use crate::{ReadContext, StorageError, StorageResult, WriteContext, access::PendingAccess};
+use crate::{
+    ReadContext, StorageError, StorageResult, WriteContext,
+    access::PendingAccess,
+    internal_state::{self, INITIAL_ACCESS as KEY},
+};
 
 #[cfg(test)]
 mod tests;
-
-const KEY: &[u8] = b"\0zedone/internal/initial-access/v1";
 
 fn rejected(code: ErrorCode) -> StorageError {
     CommandError { code }.into()
@@ -54,14 +56,8 @@ impl ReadContext<'_> {
                 return Ok(false);
             }
         }
-        Ok(!self.connection().query_row(
-            "SELECT EXISTS(SELECT 1 FROM command_results WHERE key NOT IN (?1, ?2, ?3))",
-            (
-                crate::backup_catalog::KEY,
-                crate::daily_backup::GLOBAL,
-                crate::updates::KEY,
-            ),
-            |row| row.get::<_, bool>(0),
+        Ok(!internal_state::has_non_bootstrap_entries(
+            self.connection(),
         )?)
     }
 }
@@ -119,7 +115,7 @@ impl WriteContext<'_> {
             }
             self.bootstrap_access(pending)?;
             let subject = pending.subject().to_owned();
-            self.record(
+            self.record_internal(
                 KEY,
                 &RecordedCommand {
                     request,

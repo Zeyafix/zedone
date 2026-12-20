@@ -98,9 +98,9 @@ pub struct Role {
     pub writable: bool,
     pub expires_ms: Option<u64>,
 }
-const EPOCH_KEY: &[u8] = b"\0zedone/internal/recovery-epoch/v1";
+const EPOCH_REQUEST: &[u8] = b"recovery-epoch-v1";
+const EPOCH_MAX_BYTES: usize = 1024;
 pub(crate) fn validate_epoch(path: &Path, connection: &rusqlite::Connection) -> StorageResult<()> {
-    use rusqlite::OptionalExtension;
     let directory = ownership::sibling(&ownership::database_path(path)?, ".maintenance");
     let (expected, permitted_empty) = if directory.exists() {
         let state: State = read(&directory.join("state.json"))?;
@@ -120,25 +120,12 @@ pub(crate) fn validate_epoch(path: &Path, connection: &rusqlite::Connection) -> 
             Ok(())
         };
     }
-    let row: Option<(Vec<u8>, Vec<u8>)> = connection
-        .query_row(
-            "SELECT request,substr(result,1,1025) FROM command_results WHERE key=?1",
-            [EPOCH_KEY],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    let actual = match row {
-        None => None,
-        Some((request, result)) => {
-            if request != b"recovery-epoch-v1" {
-                return Err(StorageError::InvalidDatabase);
-            }
-            Some(
-                serde_json::from_slice::<[u8; 32]>(&result)
-                    .map_err(|_| StorageError::InvalidDatabase)?,
-            )
-        }
-    };
+    let actual: Option<[u8; 32]> = crate::internal_state::load_json(
+        connection,
+        crate::internal_state::RECOVERY_EPOCH,
+        EPOCH_REQUEST,
+        EPOCH_MAX_BYTES,
+    )?;
     if actual != expected {
         return Err(StorageError::RetryRequired);
     }

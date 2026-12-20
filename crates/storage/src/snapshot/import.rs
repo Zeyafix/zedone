@@ -14,7 +14,7 @@ use zedone_core::{
 };
 
 use super::{
-    DIGEST, HEADER, MAGIC, SnapshotLimits, SnapshotMetadata, VERSION, decode_hex_bytes,
+    ArchiveHeader, DIGEST, HEADER, SnapshotLimits, SnapshotMetadata, decode_hex_bytes,
     metadata_bytes, parse_change,
 };
 use crate::{StorageError, StorageResult, WriteContext, document::compact_description_text};
@@ -305,52 +305,19 @@ pub(crate) fn prepare_import_bytes(
     expected_file_sha256: Option<&[u8; 32]>,
     limits: SnapshotLimits,
 ) -> StorageResult<PreparedImport> {
-    let total_len = raw.len();
-    if total_len > limits.max_bytes || total_len < HEADER + DIGEST {
+    let header = ArchiveHeader::parse_slice(&raw, limits).map_err(|_| invalid())?;
+    if !crate::columns::valid_id(&header.metadata.space) {
         return Err(invalid());
     }
-    if &raw[..8] != MAGIC || raw[8..12] != VERSION.to_le_bytes() {
-        return Err(invalid());
-    }
-    let metadata_len = usize::try_from(u64::from_le_bytes(raw[12..20].try_into().unwrap()))
-        .map_err(|_| invalid())?;
-    let count = usize::try_from(u64::from_le_bytes(raw[20..28].try_into().unwrap()))
-        .map_err(|_| invalid())?;
-    if count > limits.max_changes {
-        return Err(invalid());
-    }
-    let body_end = total_len - DIGEST;
-    let mut pos = HEADER;
-    if metadata_len > body_end.saturating_sub(pos) {
-        return Err(invalid());
-    }
-    let metadata: SnapshotMetadata =
-        serde_json::from_slice(&raw[pos..pos + metadata_len]).map_err(|_| invalid())?;
-    metadata_bytes(&metadata).map_err(|_| invalid())?;
-    if !crate::columns::valid_id(&metadata.space) {
-        return Err(invalid());
-    }
-    pos += metadata_len;
-    if count > body_end.saturating_sub(pos) / 9 {
-        return Err(invalid());
-    }
+    let count = header.change_count;
+    let body_end = header.body_end;
+    let mut iter = header.record_ranges(&raw);
     let mut slices = Vec::with_capacity(count);
-    for _ in 0..count {
-        if body_end.saturating_sub(pos) < 8 {
-            return Err(invalid());
-        }
-        let len = usize::try_from(u64::from_le_bytes(raw[pos..pos + 8].try_into().unwrap()))
-            .map_err(|_| invalid())?;
-        pos += 8;
-        if len > body_end.saturating_sub(pos) {
-            return Err(invalid());
-        }
-        slices.push((pos, pos + len));
-        pos += len;
+    for range in &mut iter {
+        slices.push(range.map_err(|_| invalid())?);
     }
-    if pos != body_end {
-        return Err(invalid());
-    }
+    iter.finish().map_err(|_| invalid())?;
+    let metadata = header.metadata;
 
     let threads = worker_threads(count);
     let parsed = if threads <= 1 {

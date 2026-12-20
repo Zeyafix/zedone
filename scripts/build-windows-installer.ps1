@@ -40,7 +40,7 @@ try {
     Invoke-Checked bun @('scripts/package-notices.mjs')
     $env:CARGO_TARGET_DIR = Join-Path $repository 'target/windows-package'
     $env:CARGO_ENCODED_RUSTFLAGS = '-C' + [char]31 + 'target-feature=+crt-static'
-    Invoke-Checked cargo @('rustc', '--manifest-path', 'ui/src-tauri/Cargo.toml', '--locked', '--offline', '--no-default-features', '--release', '--target', 'x86_64-pc-windows-msvc', '--bin', 'zedone-desktop', '--', '-C', 'link-arg=/Brepro', '-C', 'link-arg=/INCREMENTAL:NO')
+    Invoke-Checked cargo @('rustc', '--manifest-path', 'ui/src-tauri/Cargo.toml', '--locked', '--offline', '--release', '--target', 'x86_64-pc-windows-msvc', '--bin', 'zedone-desktop', '--', '-C', 'link-arg=/Brepro', '-C', 'link-arg=/INCREMENTAL:NO')
     $payload = Join-Path $buildRoot 'payload'
     New-Item -ItemType Directory -Path $payload | Out-Null
     $binary = Join-Path $payload 'zedone-desktop.exe'
@@ -54,6 +54,7 @@ try {
     $imports = @($dependencyOutput | Where-Object { $_ -match '^\s+[a-zA-Z0-9_.-]+\.dll\s*$' } | ForEach-Object { $_.Trim().ToLowerInvariant() } | Sort-Object -Unique)
     $allowed = Get-Content (Join-Path $repository 'packaging/windows/system-dlls.json') -Raw | ConvertFrom-Json
     if (-not $imports.Count -or @($imports | Where-Object { $_ -notin $allowed }).Count) { throw 'Package imports an unexpected DLL; inspect dependencies.log before changing the Windows system allowlist.' }
+    Invoke-Checked bun @('scripts/check-native-artifacts.mjs', '--windows', $binary)
     $information = & $binary --installation-info | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or $information.channel -ne $Channel -or $information.version -ne $Version -or $information.identity.app_id -ne $identity.app_id -or $information.identity.http_port -ne $identity.http_port) { throw 'Compiled package identity mismatch.' }
     Invoke-Checked $compilerPath @('/Qp', "/DPackageId=$($identity.app_id)", "/DPackageName=$($identity.name)", "/DChannelDirectory=$($identity.directory)", "/DPackageChannel=$Channel", "/DPackageVersion=$Version", "/DSourceRoot=$repository", "/DPayloadDirectory=$payload", "/DOutputDirectory=$buildRoot", (Join-Path $repository 'packaging/windows/zedone.iss'))

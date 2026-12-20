@@ -101,6 +101,13 @@ pub enum UiAction {
     Refresh,
     HideWindow,
     BootstrapAccess,
+    OpenConnections,
+    OpenAdministration,
+    PanelBack,
+    PanelRow {
+        generation: u64,
+        index: usize,
+    },
     OpenSpacesView,
     ToggleSpacesTrash,
     CreateDefaultSpace,
@@ -204,8 +211,19 @@ pub enum UiAction {
         card_id: Option<String>,
     },
     SelectBackupFolder,
+    SelectMaintenanceFolder {
+        expected: zedone_core::replay::StateVersion,
+    },
+    RecoverArchive {
+        target: Option<String>,
+    },
     ImportArchive,
     ExportArchive,
+    ExportCopy {
+        folder: String,
+        copy: String,
+        expected: zedone_core::replay::StateVersion,
+    },
     ToggleEditorPreview,
     SaveEditor,
     CancelEditor,

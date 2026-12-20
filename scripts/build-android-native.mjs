@@ -4,6 +4,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } f
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { androidPackage, assertAndroidReleaseManifest } from "./android-package.mjs";
+import { assertCleanNativeApkEntries, assertKotlinSystemApisOnly, assertNoForbiddenCrates } from "./check-native-artifacts.mjs";
+import { verifyAndroidNotices } from "./package-notices.mjs";
 
 const root = resolve(import.meta.dir, "..");
 const { values, positionals } = parseArgs({
@@ -82,18 +84,17 @@ assert.ok(javaCheck.stderr.toString().includes(`"${versions.android.jdk}"`));
 const tree = run([
   "cargo", `+${versions.rust}`, "tree",
   "--manifest-path", "ui/src-tauri/Cargo.toml",
-  "--no-default-features", "--features", "native-android",
   "--target", targetTriple,
   "--prefix", "none", "--format", "{p}",
   "--locked", "--offline",
 ]);
-const forbidden = tree.split(/\r?\n/).filter(line => /^(tauri|wry|tao|webkit|egui|iced|slint|gpui|flutter)[\s-]/.test(line.trim()));
-assert.deepEqual(forbidden, [], `Forbidden GUI/WebView crates in native Android graph: ${forbidden.join(", ")}`);
+assertNoForbiddenCrates(tree, `Android native ${targetTriple}`);
+assertKotlinSystemApisOnly(root);
+if (values.release) verifyAndroidNotices([], root);
 
 run([
   "cargo", `+${versions.rust}`, "build",
   "--manifest-path", "ui/src-tauri/Cargo.toml",
-  "--no-default-features", "--features", "native-android",
   "--lib", "--target", targetTriple,
   ...(values.release ? ["--release"] : []),
   "--locked", "--offline",
@@ -157,7 +158,7 @@ if (values.signing) {
   assert.ok(!existsSync(output), "Output directory already exists; use a new directory");
   mkdirSync(output, { recursive: true });
   const aligned = resolve(output, "aligned-unsigned.apk");
-  finalApk = resolve(output, `ZeDone-native-${identity.channel}-${identity.version}-android-${values.target}.apk`);
+  finalApk = resolve(output, `ZeDone-${identity.channel}-${identity.version}-android-${values.target}.apk`);
   const zipalign = resolve(buildTools, exe("zipalign"));
   const signer = [java, "-jar", resolve(buildTools, "lib/apksigner.jar")];
   run([zipalign, "-P", "16", "-f", "4", rawApk, aligned]);
@@ -193,6 +194,8 @@ if (values.signing) {
 
 const metadata = run([aapt, "dump", "badging", finalApk]);
 const manifest = run([aapt, "dump", "xmltree", finalApk, "AndroidManifest.xml"]);
+const entries = run([aapt, "list", finalApk]).split(/\r?\n/).filter(Boolean);
+const apkHygiene = assertCleanNativeApkEntries(entries, abi);
 const expectedAppId = identity ? identity.application_id : "app.zedone.local";
 const expectedLabel = identity ? identity.name : "ZeDone";
 assert.ok(metadata.includes(`package: name='${expectedAppId}'`), `Expected applicationId ${expectedAppId}`);
@@ -217,12 +220,18 @@ const summary = {
   abi,
   target: values.target,
   profile,
+  channel: identity?.channel,
   application_id: expectedAppId,
   version: identity?.version ?? "1.0",
   version_code: identity?.versionCode ?? 1,
   sha256: createHash("sha256").update(readFileSync(finalApk)).digest("hex"),
   certificate_sha256: certSha256 || undefined,
+  source: run(["git", "rev-parse", "HEAD"]).trim(),
+  source_tree: run(["git", "rev-parse", "HEAD^{tree}"]).trim(),
+  source_status: run(["git", "status", "--porcelain"]).trim(),
   forbidden_crates: 0,
+  forbidden_entries: apkHygiene.forbidden_entries,
+  entry_count: apkHygiene.entry_count,
 };
 if (values.output) {
   const output = resolve(values.output);

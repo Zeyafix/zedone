@@ -642,7 +642,7 @@ pub unsafe extern "C" fn Java_app_zedone_local_NativeBridge_nativeOnBackground(
 ) {
     let _ = AndroidNativeHost::with_live(|host| {
         host.on_background();
-        None
+        Some(())
     });
 }
 
@@ -668,23 +668,38 @@ pub unsafe extern "C" fn Java_app_zedone_local_NativeBridge_nativeSafFolderResul
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_app_zedone_local_NativeBridge_nativeImportChunk(
+    env: JniEnv,
+    _class: JClass,
+    offset: JInt,
+    data: JByteArray,
+) -> JBoolean {
+    let Some(chunk) = (unsafe { read_jbyte_array(env, data) }) else {
+        return 0;
+    };
+    AndroidNativeHost::with_live(|host| host.import_chunk(offset as usize, chunk))
+        .unwrap_or(false)
+        .into()
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn Java_app_zedone_local_NativeBridge_nativeSafImportResult(
     env: JniEnv,
     _class: JClass,
     status: JInt,
-    data: JByteArray,
+    total: JInt,
 ) -> JByteArray {
-    let archive = unsafe { read_jbyte_array(env, data) };
-    let bytes = AndroidNativeHost::with_live(|host| host.saf_import_result(status, archive));
+    let bytes = AndroidNativeHost::with_live(|host| host.saf_import_result(status, total as usize));
     unsafe { make_jbyte_array(env, bytes.as_deref()) }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_app_zedone_local_NativeBridge_nativeTakePendingExport(
+pub unsafe extern "C" fn Java_app_zedone_local_NativeBridge_nativeExportChunk(
     env: JniEnv,
     _class: JClass,
+    offset: JInt,
 ) -> JByteArray {
-    let bytes = AndroidNativeHost::with_live(|host| host.take_pending_export());
+    let bytes = AndroidNativeHost::with_live(|host| host.export_chunk(offset as usize));
     unsafe { make_jbyte_array(env, bytes.as_deref()) }
 }
 

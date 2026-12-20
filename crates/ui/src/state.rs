@@ -10,6 +10,7 @@ use zedone_core::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveScreen {
+    Panel,
     SpacesList,
     Board,
     Search,
@@ -258,6 +259,9 @@ pub struct ServerCardComparison {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PromptKind {
+    Connection {
+        secret_input: bool,
+    },
     CreateSpace,
     RenameSpace {
         space_id: String,

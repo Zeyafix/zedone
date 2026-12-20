@@ -236,6 +236,9 @@ object BackupTrees {
                     it.all { c -> c.isLetterOrDigit() && c.code < 128 || c in "-._" }
             },
         )
+        if (args.path.isEmpty() && args.operation in setOf("list", "directory")) {
+            require(resolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission })
+        }
         var id = Docs.getTreeDocumentId(tree)
         var directory = true
         var exists = true

@@ -59,8 +59,8 @@ fun verifySnapshotStreams(instrumentation: Instrumentation) {
             val writer = SnapshotTransfer(limit, output = output)
             while (true) {
                 val chunk = reader.read(writer.offset)
-                check(chunk.archive.length <= SnapshotTransfer.CHUNK_BYTES * 2)
-                if (chunk.archive.isNotEmpty()) check(writer.write(writer.offset, chunk.archive) == chunk.offset)
+                check(chunk.bytes.size <= SnapshotTransfer.CHUNK_BYTES)
+                if (chunk.bytes.isNotEmpty()) check(writer.write(writer.offset, chunk.bytes) == reader.offset)
                 peak = maxOf(peak, Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory())
                 if (chunk.done) break
             }
@@ -76,19 +76,19 @@ fun verifySnapshotStreams(instrumentation: Instrumentation) {
         }
         val reader = SnapshotTransfer(3, input = ByteArrayInputStream(byteArrayOf(0, 127, -1)))
         fails { reader.read(1) }
-        check(reader.read(0).archive == "007fff")
+        check(reader.read(0).bytes.contentEquals(byteArrayOf(0, 127, -1)))
         reader.close(false)
         fails { reader.read(3) }
         val writer = SnapshotTransfer(2, output = java.io.ByteArrayOutputStream())
-        for (hex in listOf("", "0", "FF", "zz", "000000", "00".repeat(SnapshotTransfer.CHUNK_BYTES + 1))) {
-            fails { writer.write(0, hex) }
+        for (size in listOf(0, 3, SnapshotTransfer.CHUNK_BYTES + 1)) {
+            fails { writer.write(0, ByteArray(size)) }
         }
-        fails { writer.write(1, "00") }
-        check(writer.write(0, "00ff") == 2)
-        fails { writer.write(0, "00") }
-        fails { writer.write(2, "00") }
+        fails { writer.write(1, byteArrayOf(0)) }
+        check(writer.write(0, byteArrayOf(0, -1)) == 2)
+        fails { writer.write(0, byteArrayOf(0)) }
+        fails { writer.write(2, byteArrayOf(0)) }
         writer.close(false)
-        fails { writer.write(2, "00") }
+        fails { writer.write(2, byteArrayOf(0)) }
         var closed = false
         val failedOutput = SnapshotTransfer(
             3,
@@ -106,7 +106,7 @@ fun verifySnapshotStreams(instrumentation: Instrumentation) {
                 }
             },
         )
-        fails { failedOutput.write(0, "00") }
+        fails { failedOutput.write(0, byteArrayOf(0)) }
         fails { failedOutput.close(true) }
         check(closed)
         result.putString("zedone_snapshot_streams", "passed")

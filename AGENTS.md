@@ -52,7 +52,7 @@
 - **Трекер задач и решений — GitHub Issues.** Новые фичи, баги, улучшения и архитектурные решения заводятся и обсуждаются в GitHub Issues (`gh issue list`, `gh issue view`, формы в `.github/ISSUE_TEMPLATE/`). Перед началом работы проверь релевантные открытые Issues.
 - **Код и архитектура — единый источник правды.** Хорошая кодовая база позволяет другому человеку или агенту легко вносить значимые изменения, добавлять и убирать фичи, ничего не ломая. В собственных исходниках действует сборочный запрет комментариев (`bun run check:comments`): на вопрос «почему так» отвечают архитектура, типы, границы модулей и тесты с говорящими именами, а в крайнем случае — связанный Issue или PR.
 - **Минимум Markdown.** Из `.md` файлов в репозитории хранятся только `README.md`, `AGENTS.md` и скиллы в `.agents/skills/`.
-- **Прозрачный Impact в PR через YAML.** По PR должно быть легко понять, из какого в какое состояние переходит проект. Детерминированные поведенческие и структурные отпечатки хранятся как живые YAML-фикстуры в `impact/` (`quality.yaml`, `perf-counters.yaml`, `ui-states.yaml`) и `tests/fixtures/` (переход `before → after` виден напрямую в `git diff` PR; обновление — `bun scripts/impact.mjs --update`), а замеры среды (время, ОЗУ) пишутся в игнорируемый каталог `.reports/` (`bun scripts/impact.mjs --bench`).
+- **Прозрачный Impact в PR через YAML.** По PR должно быть легко понять, из какого в какое состояние переходит проект. Детерминированные поведенческие и структурные отпечатки хранятся как живые YAML-фикстуры в `impact/` (`quality.yaml`, `perf-counters.yaml`, `native-ui.yaml`) и `tests/fixtures/` (переход `before → after` виден напрямую в `git diff` PR; обновление — `bun scripts/impact.mjs --update`), а замеры среды (время, ОЗУ) пишутся в игнорируемый каталог `.reports/` (`bun scripts/impact.mjs --bench`).
 - **Ветки и PR.** Основная ветка интеграции — `nightly`; рабочие ветки создаются от неё и вливаются через PR с прохождением CI. Ветка `main` используется только для принятых стабильных релизов с последующим обратным слиянием `main → nightly`. На время переноса на нативный Rust (#218) ветка `migration/rust-native` используется как третья временная ветка интеграции: рабочие ветки задач переноса создаются от `migration/rust-native` и вливаются в неё через PR с прохождением CI, а в финале (#230) `migration/rust-native` вливается в `nightly` с последующим удалением временной ветки и её упоминаний из CI.
 
 ## Минимум зависимостей и собственные реализации на Rust
@@ -68,10 +68,11 @@
 - Закреплённые версии инструментов: `scripts/environment-versions.json`.
 - Основные локальные проверки:
   - `bun run check:comments` и `bun run test:comments` — политика отсутствия комментариев;
-  - `bun scripts/impact.mjs --check` (обновление: `--update`, бенчмарк в `.reports/`: `--bench`) — живые YAML-отпечатки качества, счётчиков производительности и состояний UI;
+  - `bun run impact:check` (обновление: `bun run impact:update`, бенчмарк в `.reports/`: `bun run impact:bench`) — живые YAML-отпечатки качества, счётчиков производительности и состояний UI;
   - `bun scripts/check-product.mjs --host-tests` — Rust fmt/clippy/tests, клиентские тесты, контракты и core-отпечатки Impact;
-  - `bun run ui:build` и `bun run ui:check --main` — сборка, проверки UI и UI-отпечатки Impact;
-  - `bun test ./tests/ci-routing.test.mjs ./tests/delivery-artifacts.test.mjs ./tests/release-source.test.mjs ./tests/package-notices.test.mjs ./tests/impact.test.mjs` — проверки CI, упаковки, уведомлений и YAML Impact.
+  - `bun run native:check -- --suite shared` (или `--scenario <id>`, `--suite windows`, `--suite android --android-serial emulator-5554`) — точечные и полные нативные UI-сценарии;
+  - `bun run native:build:windows` / `bun run native:build:android` и `bun run native:verify:artifacts` — сборка и проверка нативных артефактов без рантайм-зависимостей на Bun, Vue, Tauri или WebView;
+  - `bun test ./tests/ci-routing.test.mjs ./tests/delivery-artifacts.test.mjs ./tests/release-source.test.mjs ./tests/package-notices.test.mjs ./tests/android-package.test.mjs ./tests/impact.test.mjs ./tests/native-ui-runner.test.mjs ./tests/native-automation.test.mjs` — проверки CI, упаковки, уведомлений, нативной автоматизации и YAML Impact.
 
 ## Проверки Android
 

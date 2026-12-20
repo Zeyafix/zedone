@@ -1,14 +1,11 @@
 import { test, expect } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { sampleCard } from "../scripts/migration-workload.mjs";
-import { summary } from "../scripts/bench-windows.mjs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { sampleCard, summary } from "../scripts/migration-workload.mjs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
-  collectBundleMetrics,
-  collectQuality,
+  collectNativeUi,
   compareBenchmarks,
-  extractDesignTokens,
   formatYamlDiff,
   runBenchmark,
   toYaml,
@@ -17,16 +14,17 @@ import {
 
 const root = resolve(import.meta.dir, "..");
 
-test("migration plans cover the current commands, UI suites, screens and Android probes", () => {
+test("migration coverage map covers all API commands, screens and native Android probes", () => {
   const yaml = path => Bun.YAML.parse(readFileSync(resolve(root, path), "utf8"));
-  const flows = Object.values(yaml("tests/fixtures/migration-coverage.yaml").flows);
+  const coverage = yaml("tests/fixtures/migration-coverage.yaml");
+  const flows = Object.values(coverage.flows);
   const quality = yaml("impact/quality.yaml");
   const inventory = key => [...new Set(flows.flatMap(flow => flow[key]))].sort();
   expect(inventory("commands")).toEqual(Object.keys(quality.api.commands).map(path => path.split("/").at(-1)).sort());
-  expect(inventory("ui_scripts").map(id => `check-ui-${id}.mjs`).sort()).toEqual(quality.test_suites.ui_scenario_scripts.sort());
-  expect(inventory("screens")).toEqual(Object.keys(yaml("impact/ui-states.yaml").screens).sort());
-  const probes = readdirSync(resolve(root, "ui/src-tauri/gen/android/app/src/androidTest/java/app/zedone/local"));
-  expect(inventory("android_probes").map(id => `${id}.kt`).sort()).toEqual(probes.filter(file => file.endsWith(".kt")).sort());
+  expect(inventory("screens")).toEqual(Object.keys(coverage.screen_map).sort());
+  expect(inventory("android_probes")).toEqual(Object.keys(coverage.android_probe_map).sort());
+  const nativeProbes = readdirSync(resolve(root, "android/app/src/androidTest/java/app/zedone/local")).filter(f => f.endsWith(".kt"));
+  expect(nativeProbes.length).toBeGreaterThanOrEqual(4);
 });
 
 test("P09 k1 keeps the archived card distribution, edit count and UTF-8 payload", () => {
@@ -64,7 +62,8 @@ test("canonical YAML serializer round-trips all snapshot data shapes", () => {
   expect(Bun.YAML.parse(yaml)).toEqual(sample);
 });
 
-test("committed live YAML snapshots parse and enforce core project invariants", () => {
+test("committed live YAML snapshots parse, omit retired web UI states and enforce core invariants", () => {
+  expect(existsSync(resolve(root, "impact/ui-states.yaml"))).toBe(false);
   const quality = Bun.YAML.parse(readFileSync(resolve(root, "impact/quality.yaml"), "utf8"));
   expect(quality.schema_version).toBe(1);
   expect(quality.workspace.unsafe_code_lint).toBe("forbid");
@@ -72,6 +71,8 @@ test("committed live YAML snapshots parse and enforce core project invariants", 
   expect(quality.api.command_count).toBe(Object.keys(quality.api.commands).length);
   expect(quality.api.schema_count).toBe(quality.api.schemas.length);
   expect(quality.policies.third_party_components.total).toBeGreaterThan(0);
+  expect(quality.policies.third_party_components.npm).toBe(0);
+  expect(quality.policies.third_party_components.maven).toBe(0);
 
   const perf = Bun.YAML.parse(readFileSync(resolve(root, "impact/perf-counters.yaml"), "utf8"));
   expect(perf.schema_version).toBe(1);
@@ -85,17 +86,6 @@ test("committed live YAML snapshots parse and enforce core project invariants", 
     perf.totals_after_workload.sqlite_page_size * perf.totals_after_workload.sqlite_pages,
   );
 
-  const ui = Bun.YAML.parse(readFileSync(resolve(root, "impact/ui-states.yaml"), "utf8"));
-  expect(ui.schema_version).toBe(1);
-  expect(ui.bundle.app_js_bytes).toBeGreaterThan(0);
-  expect(ui.bundle.index_css_bytes).toBeGreaterThan(0);
-  expect(Object.keys(ui.design_tokens.light).length).toBeGreaterThan(0);
-  expect(Object.keys(ui.design_tokens.dark).length).toBeGreaterThan(0);
-  for (const screen of ["spaces_list", "board", "card_editor", "search", "trash", "conflicts", "settings_static"]) {
-    expect(ui.screens[screen].desktop).toBeDefined();
-    expect(ui.screens[screen].touch).toBeDefined();
-  }
-
   const nativeUi = Bun.YAML.parse(readFileSync(resolve(root, "impact/native-ui.yaml"), "utf8"));
   expect(nativeUi.schema_version).toBe(1);
   for (const screen of [
@@ -104,7 +94,9 @@ test("committed live YAML snapshots parse and enforce core project invariants", 
     "board_scale_125",
     "card_editor",
     "card_editor_preview",
+    "connections",
     "search",
+    "settings",
     "tags",
     "trash",
   ]) {
@@ -113,6 +105,8 @@ test("committed live YAML snapshots parse and enforce core project invariants", 
   }
   expect(nativeUi.screens.card_editor_preview.desktop.buttons).toContain("Открыть ссылку: Документация");
   expect(nativeUi.screens.card_editor_preview.desktop.buttons.some(b => b.includes("Блок"))).toBe(false);
+  expect(nativeUi.screens.connections.desktop.buttons).toContain("Устройства и сопряжение");
+  expect(nativeUi.screens.settings.desktop.buttons).toContain("Резервные копии и восстановление");
   expect(nativeUi.screens.board_scale_125.desktop.font_scale_pct).toBe(125);
   expect(nativeUi.screens.board_scale_125.touch.font_scale_pct).toBe(125);
   for (const profile of ["desktop", "touch"]) {
@@ -124,6 +118,18 @@ test("committed live YAML snapshots parse and enforce core project invariants", 
     expect(k1.idle_frame_emitted).toBe(false);
   }
 });
+
+test("two clean native UI Impact runs produce identical deterministic YAML and drift is reported", () => {
+  const first = toYaml(collectNativeUi(root));
+  const second = toYaml(collectNativeUi(root));
+  expect(first).toBe(second);
+  const committed = readFileSync(resolve(root, "impact/native-ui.yaml"), "utf8").replace(/\r+\n/g, "\n");
+  expect(first).toBe(committed);
+  const mutated = committed.replace("idle_frame_emitted: false", "idle_frame_emitted: true");
+  const diff = formatYamlDiff("impact/native-ui.yaml", mutated, first);
+  expect(diff).toContain("Impact snapshot drift detected in impact/native-ui.yaml");
+  expect(diff).toContain("idle_frame_emitted: false");
+}, 120_000);
 
 test("API surface drift fails quality impact check and recovers reversibly after update", async () => {
   const temp = mkdtempSync(join(tmpdir(), "zedone-impact-quality-"));
@@ -140,23 +146,32 @@ test("API surface drift fails quality impact check and recovers reversibly after
       "crates/ui/Cargo.toml",
       "ui/src-tauri/Cargo.toml",
       "ui/src-tauri/Cargo.lock",
-      "ui/src-tauri/gen/android/app/build.gradle.kts",
-      "ui/src-tauri/gen/android/build.gradle.kts",
-      "patches/vue-draggable-plus@0.6.1.patch",
+      "android/app/build.gradle.kts",
+      "android/build.gradle.kts",
       "packaging/legal/components.json",
       "packaging/legal/THIRD_PARTY_NOTICES.txt",
     ]) {
       mkdirSync(dirname(join(temp, rel)), { recursive: true });
       cpSync(resolve(root, rel), join(temp, rel));
     }
-    for (const dir of ["crates/core/src", "crates/storage/src", "crates/adapters/src", "crates/ui/src", "ui/src", "client", "tests", "scripts"]) {
+    for (const dir of [
+      "crates/core/src",
+      "crates/storage/src",
+      "crates/adapters/src",
+      "crates/ui/src",
+      "ui/src-tauri/src/windows_host",
+      "ui/src-tauri/src/android_host",
+      "android/app/src/main/java",
+      "client",
+      "tests",
+      "scripts",
+    ]) {
       mkdirSync(join(temp, dir), { recursive: true });
     }
     writeFileSync(join(temp, "crates/core/src/lib.rs"), "pub fn ok() {}\n");
     writeFileSync(join(temp, "crates/storage/src/lib.rs"), "pub fn ok() {}\n");
     writeFileSync(join(temp, "crates/adapters/src/lib.rs"), "pub fn ok() {}\n");
     writeFileSync(join(temp, "crates/ui/src/lib.rs"), "pub fn ok() {}\n");
-    writeFileSync(join(temp, "ui/src/App.vue"), "<template><p>ZeDone</p></template>\n");
     writeFileSync(join(temp, "client/commands.ts"), "export const ok = true;\n");
 
     await verifySnapshots(temp, ["quality"], { update: true });
@@ -183,43 +198,18 @@ test("API surface drift fails quality impact check and recovers reversibly after
   }
 });
 
-test("bundle size, CSS design token, SQL counter, and UI state drift produce exact diffs", () => {
-  const temp = mkdtempSync(join(tmpdir(), "zedone-impact-ui-"));
-  try {
-    mkdirSync(join(temp, "ui/dist/legal"), { recursive: true });
-    writeFileSync(join(temp, "ui/dist/index.html"), "<!doctype html>\r\r\n<html></html>\r\n");
-    writeFileSync(join(temp, "ui/dist/index.css"), "body{color:red}");
-    writeFileSync(join(temp, "ui/dist/app.js"), "console.log(1);");
-    writeFileSync(join(temp, "ui/dist/legal/LICENSE.txt"), "MIT\r\n");
+test("SQL counter and native UI state drift produce exact diffs", () => {
+  const perfBaseline = readFileSync(resolve(root, "impact/perf-counters.yaml"), "utf8");
+  const perfMutated = perfBaseline.replace("sqlite_row_writes: 0", "sqlite_row_writes: 1");
+  const perfDiff = formatYamlDiff("impact/perf-counters.yaml", perfBaseline, perfMutated);
+  expect(perfDiff).toContain("- L");
+  expect(perfDiff).toContain("sqlite_row_writes: 1");
 
-    const beforeBundle = collectBundleMetrics(temp);
-    expect(beforeBundle.index_html_bytes).toBe(Buffer.byteLength("<!doctype html>\n<html></html>\n", "utf8"));
-    writeFileSync(join(temp, "ui/dist/app.js"), "console.log(123456789);");
-    const afterBundle = collectBundleMetrics(temp);
-    expect(afterBundle.app_js_bytes).toBeGreaterThan(beforeBundle.app_js_bytes);
-    const bundleDiff = formatYamlDiff("impact/ui-states.yaml", toYaml(beforeBundle), toYaml(afterBundle));
-    expect(bundleDiff).toContain("app_js_bytes");
-
-    const beforeTokens = extractDesignTokens(':root { --accent: #315b50; }\n:root[data-theme="dark"] { --accent: #84b7a8; }');
-    const afterTokens = extractDesignTokens(':root { --accent: #000000; }\n:root[data-theme="dark"] { --accent: #84b7a8; }');
-    const tokenDiff = formatYamlDiff("impact/ui-states.yaml", toYaml(beforeTokens), toYaml(afterTokens));
-    expect(tokenDiff).toContain("#315b50");
-    expect(tokenDiff).toContain("#000000");
-
-    const perfBaseline = readFileSync(resolve(root, "impact/perf-counters.yaml"), "utf8");
-    const perfMutated = perfBaseline.replace("sqlite_row_writes: 0", "sqlite_row_writes: 1");
-    const perfDiff = formatYamlDiff("impact/perf-counters.yaml", perfBaseline, perfMutated);
-    expect(perfDiff).toContain("- L");
-    expect(perfDiff).toContain("sqlite_row_writes: 1");
-
-    const uiBaseline = readFileSync(resolve(root, "impact/ui-states.yaml"), "utf8");
-    const uiMutated = uiBaseline.replace("- Создать пространство", "- Новая кнопка");
-    const uiDiff = formatYamlDiff("impact/ui-states.yaml", uiBaseline, uiMutated);
-    expect(uiDiff).toContain("Создать пространство");
-    expect(uiDiff).toContain("Новая кнопка");
-  } finally {
-    rmSync(temp, { recursive: true, force: true });
-  }
+  const uiBaseline = readFileSync(resolve(root, "impact/native-ui.yaml"), "utf8");
+  const uiMutated = uiBaseline.replace("- Создать колонку", "- Новая кнопка");
+  const uiDiff = formatYamlDiff("impact/native-ui.yaml", uiBaseline, uiMutated);
+  expect(uiDiff).toContain("Создать колонку");
+  expect(uiDiff).toContain("Новая кнопка");
 });
 
 test("benchmark comparison computes exact deltas and rejects outputs outside .reports/", () => {
@@ -227,18 +217,18 @@ test("benchmark comparison computes exact deltas and rejects outputs outside .re
     {
       environment: { git_sha: "aaaa1111" },
       storage_timings_ms: { workload_total_ms: 200, card_list_200_ms: 10 },
-      ui_build: { build_ms: 1000, app_js_bytes: 500 },
+      native_ui_timings_ms: { snapshot_probe_ms: 1000 },
     },
     {
       environment: { git_sha: "bbbb2222" },
       storage_timings_ms: { workload_total_ms: 150, card_list_200_ms: 12 },
-      ui_build: { build_ms: 1100, app_js_bytes: 500 },
+      native_ui_timings_ms: { snapshot_probe_ms: 800 },
     },
   );
   expect(cmp.baseline_git_sha).toBe("aaaa1111");
   expect(cmp.current_git_sha).toBe("bbbb2222");
   expect(cmp.storage_timings_ms.workload_total_ms).toEqual({ before: 200, after: 150, delta: -50, delta_pct: -25 });
   expect(cmp.storage_timings_ms.card_list_200_ms).toEqual({ before: 10, after: 12, delta: 2, delta_pct: 20 });
-  expect(cmp.ui_build.app_js_bytes).toEqual({ before: 500, after: 500, delta: 0, delta_pct: 0 });
+  expect(cmp.native_ui_timings_ms.snapshot_probe_ms).toEqual({ before: 1000, after: 800, delta: -200, delta_pct: -20 });
   expect(() => runBenchmark(root, { output: "impact/forbidden.yaml" })).toThrow(".reports/");
 });

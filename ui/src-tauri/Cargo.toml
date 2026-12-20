@@ -55,31 +55,9 @@ windows = { version = "=0.62.2", features = [
 windows-core = "=0.62.2"
 windows-numerics = "=0.3.1"
 
-[target.'cfg(target_os = "android")'.dependencies]
-tauri = { version = "=2.12.5", default-features = false, features = ["wry", "compression"], optional = true }
-tauri-plugin-opener = { version = "=2.7.2", optional = true }
-tauri-plugin-barcode-scanner = { version = "=2.5.3", optional = true }
-
-[build-dependencies]
-tauri-build = { version = "=2.7.4", features = [], optional = true }
-
 [dev-dependencies]
 tempfile = "=3.27.0"
 tower = { version = "=0.5.3", features = ["util"] }
-
-[features]
-default = ["legacy-web"]
-legacy-web = []
-android-shell = [
-  "dep:tauri",
-  "dep:tauri-build",
-  "dep:tauri-plugin-opener",
-  "dep:tauri-plugin-barcode-scanner",
-  "zedone-adapters/tauri",
-]
-native-android = []
-custom-protocol = ["tauri?/custom-protocol"]
-pairing-acceptance = []
 
 [profile.dev.package.automerge]
 opt-level = 2

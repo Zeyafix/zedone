@@ -18,6 +18,7 @@ class SecretStoreInstrumentation : Instrumentation() {
     private var cleanupSecrets: String? = null
     private var snapshotStreams = false
     private var nativeHostProbe = false
+    private var nativeFolderProbe: String? = null
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -26,12 +27,13 @@ class SecretStoreInstrumentation : Instrumentation() {
         cleanupSecrets = arguments?.getString("installation_cleanup_secrets")
         snapshotStreams = arguments?.getString("snapshot_streams") == "true"
         nativeHostProbe = arguments?.getString("native_host_probe") == "true"
+        nativeFolderProbe = arguments?.getString("native_folder_probe")
         start()
     }
 
     override fun onStart() {
         if (nativeHostProbe) {
-            verifyNativeHost(this)
+            verifyNativeHost(this, nativeFolderProbe)
             return
         }
         if (snapshotStreams) {

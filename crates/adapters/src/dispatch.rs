@@ -827,6 +827,19 @@ impl CommandClient {
         self.timeout
     }
 
+    pub async fn select_backup_folder(
+        &self,
+        key: &str,
+        root: Option<String>,
+    ) -> Result<zedone_core::backup_catalog::BackupFolder, CommandError> {
+        self.active_service()
+            .ok_or(CommandError {
+                code: ErrorCode::Unavailable,
+            })?
+            .select_backup_folder(key, root, true)
+            .await
+    }
+
     fn active_service(&self) -> Option<Service> {
         match &self.maintenance {
             Some(maintenance) => maintenance.service(),

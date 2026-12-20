@@ -141,8 +141,6 @@ jobs:
         run: |
           bash scripts/prepare-package-android.sh
           rustup toolchain install "${{ needs.source.outputs.rust }}" --profile minimal --target x86_64-linux-android --target aarch64-linux-android
-          bash scripts/install-ci-tauri.sh
-          echo "$RUNNER_TEMP/zedone-tauri-cli/bin" >> "$GITHUB_PATH"
           cargo fetch --locked --manifest-path ui/src-tauri/Cargo.toml
           bun install --frozen-lockfile --ignore-scripts
       - name: Prepare external signing profile

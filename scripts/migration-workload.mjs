@@ -3,6 +3,13 @@ import { randomBytes } from "node:crypto";
 
 export const id = () => randomBytes(16).toString("hex");
 
+export function summary(samples) {
+  assert.ok(samples.length && samples.every(Number.isFinite));
+  const sorted = samples.toSorted((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return { min: sorted[0], median: (sorted[mid] + sorted[sorted.length - 1 - mid]) / 2, max: sorted.at(-1) };
+}
+
 export function sampleCard(index) {
   const number = String(index).padStart(5, "0");
   const lines = index % 10 === 0 ? 200 : 20;

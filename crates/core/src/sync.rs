@@ -1,5 +1,7 @@
 use crate::{
-    access::{Clock, Credential, RequiredAccess, SpacePermission, with_authorized},
+    access::{
+        Clock, Credential, RequiredAccess, SpacePermission, with_authorized, with_authorized_access,
+    },
     command::{Command, CommandResult},
     error::{CommandError, ErrorCode},
     pairing::{PairingStatus, PairingStore},
@@ -165,12 +167,10 @@ fn paired(tx: &mut impl SyncStore, subject: &str) -> CommandResult<()> {
     }
     Ok(())
 }
-fn management(
+fn management_requirements<'a>(
     tx: &mut impl SyncStore,
-    key: &Credential<'_>,
-    clock: &impl Clock,
-    space: &str,
-) -> CommandResult<()> {
+    space: &'a str,
+) -> CommandResult<Vec<RequiredAccess<'a>>> {
     let mut required = vec![RequiredAccess::ManageDevices];
     if tx.sync_space_exists(space)? {
         required.push(RequiredAccess::Space {
@@ -178,7 +178,7 @@ fn management(
             permission: SpacePermission::ReadWrite,
         });
     }
-    with_authorized(tx, key, &required, clock, |_, _| Ok(()))
+    Ok(required)
 }
 
 #[utoipa::path(post,path="/v1/commands/sync.inspect",operation_id="sync_inspect",request_body=CommandRequest<InspectSync>,responses((status=200,body=CommandResponse<SyncControl>)),security(("access_key"=[])))]
@@ -190,10 +190,12 @@ pub fn inspect(
 ) -> CommandResult<Execution<SyncControl>> {
     validate(r)?;
     target(&r.parameters.space, &r.parameters.pairing)?;
-    management(tx, key, clock, &r.parameters.space)?;
-    Ok(Execution {
-        result: tx.sync_control(&r.parameters.space, &r.parameters.pairing)?,
-        replayed: false,
+    let required = management_requirements(tx, &r.parameters.space)?;
+    with_authorized(tx, key, &required, clock, |tx, _| {
+        Ok(Execution {
+            result: tx.sync_control(&r.parameters.space, &r.parameters.pairing)?,
+            replayed: false,
+        })
     })
 }
 #[utoipa::path(post,path="/v1/commands/sync.select",operation_id="sync_select",request_body=CommandRequest<SelectSync>,responses((status=200,body=CommandResponse<SyncControl>)),security(("access_key"=[])))]
@@ -205,16 +207,10 @@ pub fn select(
 ) -> CommandResult<Execution<SyncControl>> {
     validate(r)?;
     target(&r.parameters.space, &r.parameters.pairing)?;
-    management(tx, key, clock, &r.parameters.space)?;
-    replay::execute(
-        tx,
-        key,
-        clock,
-        &[RequiredAccess::ManageDevices],
-        r.id,
-        &r.parameters,
-        |tx| tx.select_sync(&r.parameters),
-    )
+    let required = management_requirements(tx, &r.parameters.space)?;
+    replay::execute(tx, key, clock, &required, r.id, &r.parameters, |tx| {
+        tx.select_sync(&r.parameters)
+    })
 }
 #[utoipa::path(post,path="/v1/commands/sync.pause",operation_id="sync_pause",request_body=CommandRequest<PauseSync>,responses((status=200,body=CommandResponse<SyncControl>)),security(("access_key"=[])))]
 pub fn pause(
@@ -225,16 +221,10 @@ pub fn pause(
 ) -> CommandResult<Execution<SyncControl>> {
     validate(r)?;
     target(&r.parameters.space, &r.parameters.pairing)?;
-    management(tx, key, clock, &r.parameters.space)?;
-    replay::execute(
-        tx,
-        key,
-        clock,
-        &[RequiredAccess::ManageDevices],
-        r.id,
-        &r.parameters,
-        |tx| tx.pause_sync(&r.parameters),
-    )
+    let required = management_requirements(tx, &r.parameters.space)?;
+    replay::execute(tx, key, clock, &required, r.id, &r.parameters, |tx| {
+        tx.pause_sync(&r.parameters)
+    })
 }
 #[utoipa::path(post,path="/v1/commands/sync.catalog",operation_id="sync_catalog",request_body=CommandRequest<CatalogSync>,responses((status=200,body=CommandResponse<SyncCatalog>)),security(("access_key"=[])))]
 pub fn catalog(
@@ -244,15 +234,13 @@ pub fn catalog(
     r: &CommandRequest<CatalogSync>,
 ) -> CommandResult<Execution<SyncCatalog>> {
     validate(r)?;
-    let access = tx
-        .resolve_access(key)?
-        .ok_or(error(ErrorCode::AccessDenied))?;
-    with_authorized(
+    with_authorized_access(
         tx,
         key,
         &[RequiredAccess::ActiveGrant],
         clock,
-        |tx, subject| {
+        |tx, access| {
+            let subject = access.subject.as_str();
             paired(tx, subject)?;
             let mut spaces = Vec::new();
             for s in tx.sync_catalog_spaces(subject)? {

@@ -101,6 +101,18 @@ pub fn with_authorized<T: AccessTransaction, R>(
     clock: &impl Clock,
     operation: impl FnOnce(&mut T, &str) -> CommandResult<R>,
 ) -> CommandResult<R> {
+    with_authorized_access(transaction, credential, required, clock, |tx, access| {
+        operation(tx, &access.subject)
+    })
+}
+
+pub fn with_authorized_access<T: AccessTransaction, R>(
+    transaction: &mut T,
+    credential: &Credential<'_>,
+    required: &[RequiredAccess<'_>],
+    clock: &impl Clock,
+    operation: impl FnOnce(&mut T, &ResolvedAccess) -> CommandResult<R>,
+) -> CommandResult<R> {
     if required.is_empty() || credential.0.is_empty() {
         return Err(denied());
     }
@@ -131,7 +143,7 @@ pub fn with_authorized<T: AccessTransaction, R>(
     {
         return Err(denied());
     }
-    let result = operation(transaction, &access.subject)?;
+    let result = operation(transaction, &access)?;
     clock.check_expiry(grant.expires_at)?;
     Ok(result)
 }

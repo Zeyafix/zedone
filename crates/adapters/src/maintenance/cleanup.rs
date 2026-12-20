@@ -215,13 +215,14 @@ impl Maintenance {
                             .cleanup_reopen_failed()
                             .map_err(CommandError::from)?;
                     } else {
-                        let service = Service::new(db);
-                        *self.service.lock().map_err(|_| unavailable())? =
-                            Some(if self.cleanup_background {
-                                service.with_daily_backups()
-                            } else {
-                                service
-                            });
+                        let mut service = Service::new(db);
+                        if self.cleanup_background {
+                            service = service.with_daily_backups();
+                        }
+                        if self.reopen_updates {
+                            service = service.with_github_updates();
+                        }
+                        *self.service.lock().map_err(|_| unavailable())? = Some(service);
                         self.generation.fetch_add(1, Ordering::AcqRel);
                     }
                 }

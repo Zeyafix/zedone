@@ -999,14 +999,12 @@ impl Storage {
                             let recorded = ctx.read().recorded(&replay_key).map(|r| r.is_some());
                             let has_replay = ctx.checked(recorded)?;
                             if has_replay {
-                                let execution = replay::execute_as(
+                                let execution = replay::execute_authorized(
                                     ctx,
-                                    &Credential(&credential),
-                                    clock,
-                                    &[RequiredAccess::ActiveGrant],
+                                    subject,
                                     req.id,
                                     &req.parameters,
-                                    |ctx, subject| ctx.backup_change(subject, &req.parameters),
+                                    |ctx| ctx.backup_change(subject, &req.parameters),
                                 )?;
                                 return Ok(Attempt::Done(execution));
                             }
@@ -1160,45 +1158,37 @@ impl Storage {
             .await
             .map_err(|_| unavailable())??;
         self.timed_transact(move |ctx, clock| {
-            let result = with_authorized(
+            let result = replay::execute_as(
                 ctx,
                 &Credential(&credential),
-                &[RequiredAccess::ActiveGrant],
                 clock,
-                |ctx, _subject| {
-                    replay::execute_as(
-                        ctx,
-                        &Credential(&credential),
-                        clock,
-                        &[RequiredAccess::ActiveGrant],
-                        request.id,
-                        &request.parameters,
-                        |ctx, subject| {
-                            let result = (|| {
-                                let mut loc = location(ctx.connection())?;
-                                require_current(request.parameters.expected, version(&loc)?)?;
-                                let root = folder(ctx.connection())?;
-                                if !capabilities(ctx.connection(), subject)?
-                                    .iter()
-                                    .any(|cap| cap.writable && Path::new(&cap.root) == root)
-                                {
-                                    return Err(rejected(ErrorCode::AccessDenied));
-                                }
-                                if loc.generation == generation
-                                    && loc.pending == pending
-                                    && loc.deletions == deletions
-                                {
-                                    loc.pending = None;
-                                    loc.deletions.clear();
-                                    save(ctx.connection(), KEY, &loc)?;
-                                } else {
-                                    cleanup(ctx.connection())?;
-                                }
-                                location_view(ctx.connection(), subject)
-                            })();
-                            Ok(ctx.checked(result)?)
-                        },
-                    )
+                &[RequiredAccess::ActiveGrant],
+                request.id,
+                &request.parameters,
+                |ctx, subject| {
+                    let result = (|| {
+                        let mut loc = location(ctx.connection())?;
+                        require_current(request.parameters.expected, version(&loc)?)?;
+                        let root = folder(ctx.connection())?;
+                        if !capabilities(ctx.connection(), subject)?
+                            .iter()
+                            .any(|cap| cap.writable && Path::new(&cap.root) == root)
+                        {
+                            return Err(rejected(ErrorCode::AccessDenied));
+                        }
+                        if loc.generation == generation
+                            && loc.pending == pending
+                            && loc.deletions == deletions
+                        {
+                            loc.pending = None;
+                            loc.deletions.clear();
+                            save(ctx.connection(), KEY, &loc)?;
+                        } else {
+                            cleanup(ctx.connection())?;
+                        }
+                        location_view(ctx.connection(), subject)
+                    })();
+                    Ok(ctx.checked(result)?)
                 },
             );
             Ok(result?)

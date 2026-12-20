@@ -1,10 +1,10 @@
 import createClient from "openapi-fetch";
 import type { components, paths } from "../api/schema";
-import validateResponse, { archiveByteLimit, commandResponseTimeoutMs, operations, type Operation, type Parameters, type Response } from "../api/validate-response.js";
+import validateResponse, { commandResponseTimeoutMs, operations, requestByteLimit, type Operation, type Parameters, type Response } from "../api/validate-response.js";
 export type { Operation, Response } from "../api/validate-response.js";
 type Schemas = components["schemas"];
 
-export { commandResponseTimeoutMs } from "../api/validate-response.js";
+export { commandResponseTimeoutMs, requestByteLimit } from "../api/validate-response.js";
 
 export interface Intention { readonly subject: string; readonly operation: Operation; readonly body: string }
 export interface IntentionStore {
@@ -51,12 +51,7 @@ export async function prepare<O extends Operation>(subject: string, operation: O
   const { bytes, id } = randomId();
   if (await store.load(id)) throw new Error("unavailable");
   const body = JSON.stringify({ id: Array.from(bytes), operation, parameters });
-  const limit = ["space.import", "space.recovery.restore", "space.recovery.inspect_missing", "space.recovery.restore_missing"].includes(operation)
-    ? archiveByteLimit * 2 + 65536
-    : operation === "archive.upload.write"
-      ? 2 * 1024 * 1024 + 65536
-      : 65536;
-  if (new TextEncoder().encode(body).byteLength > limit) throw new Error("invalid_request");
+  if (new TextEncoder().encode(body).byteLength > requestByteLimit(operation)) throw new Error("invalid_request");
   await store.save(id, Object.freeze({ subject, operation, body }));
   return id;
 }
@@ -107,6 +102,7 @@ export class CommandClient {
         }
       } catch (error) {
         if (error instanceof IdentityChanged) return { status: "pending", reason: "identity_changed" };
+        previous = undefined;
       } finally {
         if (timer !== undefined) clearTimeout(timer);
         controller.abort();

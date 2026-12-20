@@ -57,6 +57,9 @@ impl Service {
     pub fn background_enabled(&self) -> bool {
         self.backups.is_some()
     }
+    pub fn updates_enabled(&self) -> bool {
+        self.updates.is_some()
+    }
     pub async fn settle_updates(&self) {
         if let Some(worker) = &self.updates {
             worker.notify();
@@ -102,13 +105,14 @@ impl Service {
         self
     }
 
+    pub fn with_github_updates(self) -> Self {
+        self.with_updates(
+            updates::package_build(),
+            std::sync::Arc::new(updates::GitHub),
+        )
+    }
+
     pub fn with_daily_backups(mut self) -> Self {
-        if self.updates.is_none() {
-            self = self.with_updates(
-                updates::package_build(),
-                std::sync::Arc::new(updates::GitHub),
-            );
-        }
         self.backups = Some(std::sync::Arc::new(backups::Worker::new(
             self.storage.clone(),
         )));
@@ -321,5 +325,20 @@ mod archive_encode_tests {
                 assert_eq!(actual, expected);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn with_daily_backups_does_not_enable_github_updates_implicitly() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = zedone_storage::Storage::open(dir.path().join("service.db"))
+            .await
+            .unwrap();
+        let backups_only = super::Service::new(db.clone()).with_daily_backups();
+        assert!(backups_only.background_enabled());
+        assert!(!backups_only.updates_enabled());
+        let with_updates = backups_only.with_github_updates();
+        assert!(with_updates.background_enabled());
+        assert!(with_updates.updates_enabled());
+        with_updates.storage_shutdown().await.unwrap();
     }
 }

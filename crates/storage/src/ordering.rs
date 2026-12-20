@@ -1,5 +1,5 @@
-use crate::{StorageError, StorageResult, WriteContext};
-use automerge::{Automerge, ObjId, ReadDoc, transaction::Transactable};
+use crate::{StorageError, StorageResult, WriteContext, document::put_fresh_scalar};
+use automerge::{Automerge, ObjId, ReadDoc, ScalarValue, transaction::Transactable};
 use zedone_core::{
     command::CommandResult,
     ordering::{CardPlacement, OrderStore, Rank, RankPart},
@@ -73,19 +73,20 @@ pub(crate) fn append(items: impl Iterator<Item = (String, Rank)>, id: &str) -> S
     let last = items.into_iter().map(|(id, r)| r.key(&id)).max();
     Ok(Rank::between(last.as_deref(), None, id)?)
 }
+fn rank_scalar(rank: &Rank) -> StorageResult<ScalarValue> {
+    Ok(match rank {
+        Rank::Legacy(n) => ScalarValue::Uint(*n),
+        Rank::Path(_) => ScalarValue::from(
+            serde_json::to_string(rank).map_err(|_| StorageError::InvalidDatabase)?,
+        ),
+    })
+}
 pub(crate) fn put_rank(
     doc: &mut automerge::transaction::Transaction<'_>,
     object: &ObjId,
     rank: &Rank,
 ) -> StorageResult<()> {
-    match rank {
-        Rank::Legacy(n) => doc.put(object, "position", *n)?,
-        Rank::Path(_) => doc.put(
-            object,
-            "position",
-            serde_json::to_string(rank).map_err(|_| StorageError::InvalidDatabase)?,
-        )?,
-    }
+    doc.put(object, "position", rank_scalar(rank)?)?;
     Ok(())
 }
 impl OrderStore for WriteContext<'_> {
@@ -145,9 +146,9 @@ impl zedone_core::column_positions::ColumnPositionStore for WriteContext<'_> {
         position: &Rank,
     ) -> CommandResult<()> {
         let object = crate::columns::object(self.read().space(space)?.0, column)?;
+        let value = rank_scalar(position)?;
         Ok(self.edit(space, |doc| {
-            doc.delete(&object, "position")?;
-            put_rank(doc, &object, position)
+            put_fresh_scalar(doc, &object, "position", value)
         })?)
     }
 }
@@ -161,9 +162,7 @@ impl zedone_core::placements::PlacementStore for WriteContext<'_> {
         let object = crate::cards::object(self.read().space(space)?.0, card)?;
         let encoded = serde_json::to_string(place).map_err(|_| StorageError::InvalidDatabase)?;
         Ok(self.edit(space, |doc| {
-            doc.delete(&object, "placement")?;
-            doc.put(&object, "placement", encoded)?;
-            Ok(())
+            put_fresh_scalar(doc, &object, "placement", encoded)
         })?)
     }
 }

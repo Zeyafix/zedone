@@ -1,6 +1,6 @@
 use crate::{
     StorageError, StorageResult,
-    document::{compact_description_text, topo_order_lenient},
+    document::{compact_description_text, put_fresh_scalar, topo_order_lenient},
     snapshot::{SpaceSnapshot, import::model},
     space_index::SpaceIndex,
 };
@@ -34,7 +34,7 @@ fn commit(
 
 enum BatchOp {
     Delete(ObjId, String),
-    Put(ObjId, String, ScalarValue),
+    PutFresh(ObjId, String, ScalarValue),
     CreateHistory {
         history: ObjId,
         entry: String,
@@ -55,8 +55,8 @@ fn flush_batch(graph: &mut Automerge, batch: &mut Vec<BatchOp>) -> StorageResult
                 BatchOp::Delete(object, field) => {
                     tx.delete(&object, &field)?;
                 }
-                BatchOp::Put(object, field, value) => {
-                    tx.put(&object, &field, value)?;
+                BatchOp::PutFresh(object, field, value) => {
+                    put_fresh_scalar(tx, &object, &field, value)?;
                 }
                 BatchOp::CreateHistory {
                     history,
@@ -106,26 +106,17 @@ fn assign(
     }
     if desired.len() == 1 {
         let value = desired.into_iter().next().unwrap();
-        batch.push(BatchOp::Delete(object.clone(), field.to_owned()));
-        batch.push(BatchOp::Put(object.clone(), field.to_owned(), value));
+        batch.push(BatchOp::PutFresh(object.clone(), field.to_owned(), value));
         return Ok(());
     }
     flush_batch(graph, batch)?;
     let base = graph.clone();
     for (index, value) in desired.into_iter().enumerate() {
         if index == 0 {
-            commit(graph, |tx| {
-                tx.delete(object, field)?;
-                tx.put(object, field, value)?;
-                Ok(())
-            })?;
+            commit(graph, |tx| put_fresh_scalar(tx, object, field, value))?;
         } else {
             let mut branch = base.fork();
-            commit(&mut branch, |tx| {
-                tx.delete(object, field)?;
-                tx.put(object, field, value)?;
-                Ok(())
-            })?;
+            commit(&mut branch, |tx| put_fresh_scalar(tx, object, field, value))?;
             graph.merge(&mut branch)?;
         }
     }
@@ -280,8 +271,7 @@ fn marker(
     if !value && graph.get_all(object, field)?.is_empty() {
         return Ok(());
     }
-    batch.push(BatchOp::Delete(object.clone(), field.to_owned()));
-    batch.push(BatchOp::Put(
+    batch.push(BatchOp::PutFresh(
         object.clone(),
         field.to_owned(),
         ScalarValue::Boolean(value),
@@ -723,8 +713,7 @@ fn finish_plan(
         &source.index,
         &snapshot.metadata().space,
     )?;
-    batch.push(BatchOp::Delete(ROOT, "format".to_owned()));
-    batch.push(BatchOp::Put(
+    batch.push(BatchOp::PutFresh(
         ROOT,
         "format".to_owned(),
         ScalarValue::Str("zedone.space.v1".into()),

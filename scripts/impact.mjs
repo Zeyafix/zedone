@@ -215,16 +215,15 @@ export function collectQuality(root = defaultRoot) {
   };
 }
 
-function runCargoProbe(root, pkg, targetArgs, testName, marker) {
+function runCargoProbe(root, testName, marker) {
   const env = { ...process.env, CARGO_TARGET_DIR: resolve(root, "target") };
   const result = Bun.spawnSync(
     [
       "cargo",
       `+${versions.rust}`,
       "test",
-      "-p",
-      pkg,
-      ...targetArgs,
+      "--workspace",
+      "--all-features",
       "--locked",
       "--offline",
       testName,
@@ -249,8 +248,6 @@ function runCargoProbe(root, pkg, targetArgs, testName, marker) {
 export function collectPerfCounters(root = defaultRoot) {
   const report = runCargoProbe(
     root,
-    "zedone-storage",
-    ["--lib"],
     "impact_counters::emit_impact_counters_json",
     "ZEDONE_IMPACT_COUNTERS_JSON:",
   );
@@ -261,8 +258,6 @@ export function collectPerfCounters(root = defaultRoot) {
 export function collectNativeUi(root = defaultRoot) {
   const report = runCargoProbe(
     root,
-    "zedone-ui",
-    ["--test", "workspace_flows"],
     "emit_native_ui_impact_json",
     "ZEDONE_NATIVE_UI_IMPACT_JSON:",
   );
@@ -302,8 +297,6 @@ export function runBenchmark(root = defaultRoot, { output = null, compare = null
   const gitSha = Bun.spawnSync(["git", "rev-parse", "--short", "HEAD"], { cwd: root, stdout: "pipe", stderr: "pipe" }).stdout.toString().trim() || "unknown";
   const storageBench = runCargoProbe(
     root,
-    "zedone-storage",
-    ["--lib"],
     "impact_counters::emit_impact_bench_json",
     "ZEDONE_IMPACT_BENCH_JSON:",
   );

@@ -9,7 +9,7 @@
     "crates/adapters/Cargo.toml": "c15c1964ff0e5e13bba7e3f8892fcfac2c5b8549874f26f9243f0b2af672d4cb",
     "crates/ui/Cargo.toml": "5c38c1a6f400dfd8a09fea0409f1f0be44dde3a5d22fe8b8448963dc556b3f4e",
     "ui/src-tauri/Cargo.lock": "27eb44d0c8005a5b5a2f2691ea3bd07ea6f582ef761f889f47427b9c4d164db8",
-    "package.json": "8cbc70477e0ae63f31bb04f72d66e59c138fe882c2886ba9213a5654540adfe8",
+    "package.json": "979e8c01d855cd6c5f91355b8f1f839d5e28986c77a21ca3e9ada37415b90afb",
     "ui/src-tauri/Cargo.toml": "f2987d3993dbc67bb8f42f5dcd659853b157c4eeaeb46b078a8471111ae9c6e9",
     "android/app/build.gradle.kts": "7ac5e6e94586836fc11868d1f36bac6a47ea88f84f83232ac350ae33bb18be8e",
     "android/build.gradle.kts": "f9ed15e10bde8e0271a1dc40d260668ec258e61ed53e161c6cd68ceb649d240d"

@@ -198,7 +198,7 @@ export const nativeScenarios = Object.freeze([
     suite: "impact",
     flow: "shell",
     kind: "impact-check",
-    args: ["scripts/impact.mjs", "--check", "--core"],
+    args: ["scripts/impact.mjs", "--check", "--native"],
   },
 ]);
 

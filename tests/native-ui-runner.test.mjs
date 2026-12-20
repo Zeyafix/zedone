@@ -84,6 +84,9 @@ test("native scenario resolver supports targeted single runs, platform suites an
   expect(linuxHost.some(item => item.suite === "shared")).toBe(true);
   expect(linuxHost.some(item => item.suite === "impact")).toBe(true);
   expect(resolveNativeScenarios({ suite: "all" })).toHaveLength(nativeScenarios.length);
+
+  const impactScenario = nativeScenarios.find(item => item.id === "native-impact-snapshot");
+  expect(buildCommandForScenario(impactScenario)).toEqual([process.execPath, "scripts/impact.mjs", "--check", "--native"]);
 });
 
 test("diagnostics redact bearer tokens and 64-hex secrets and Android checks refuse physical devices", () => {

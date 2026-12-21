@@ -12,6 +12,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import android.util.LruCache
+import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -127,8 +128,13 @@ data class DecodedFrame(
     val editor: DecodedEditor?,
     val qrOverlay: DecodedQrOverlay?,
     val commands: List<DecodedCommand>,
-    val semantics: List<DecodedSemantic>,
-)
+    private val rawBytes: ByteArray,
+    private val semanticsOffset: Int,
+) {
+    val semantics: List<DecodedSemantic> by lazy(LazyThreadSafetyMode.NONE) {
+        FrameDecoder.decodeSemantics(rawBytes, semanticsOffset)
+    }
+}
 
 object FrameDecoder {
     private fun readString(buf: ByteBuffer): String {
@@ -248,6 +254,38 @@ object FrameDecoder {
             }
         }
 
+        val semanticsOffset = buf.position()
+
+        return DecodedFrame(
+            isDark = isDark,
+            fontScale = fontScale,
+            canvasArgb = canvasArgb,
+            surfaceArgb = surfaceArgb,
+            inkArgb = inkArgb,
+            mutedArgb = mutedArgb,
+            accentArgb = accentArgb,
+            borderArgb = borderArgb,
+            totalColumns = totalColumns,
+            visibleColumns = visibleColumns,
+            totalCards = totalCards,
+            visibleCards = visibleCards,
+            drawCommandsCount = drawCommandsCount,
+            semanticNodesCount = semanticNodesCount,
+            layoutUs = layoutUs,
+            frameSeq = frameSeq,
+            idleSkips = idleSkips,
+            lastCommandUs = lastCommandUs,
+            lastCommand = lastCommand,
+            editor = editor,
+            qrOverlay = qrOverlay,
+            commands = commands,
+            rawBytes = raw,
+            semanticsOffset = semanticsOffset,
+        )
+    }
+
+    fun decodeSemantics(raw: ByteArray, offset: Int): List<DecodedSemantic> {
+        val buf = ByteBuffer.wrap(raw, offset, raw.size - offset).order(ByteOrder.LITTLE_ENDIAN)
         val semCount = buf.int
         val semantics = ArrayList<DecodedSemantic>(semCount)
         for (i in 0 until semCount) {
@@ -278,32 +316,7 @@ object FrameDecoder {
                 ),
             )
         }
-
-        return DecodedFrame(
-            isDark = isDark,
-            fontScale = fontScale,
-            canvasArgb = canvasArgb,
-            surfaceArgb = surfaceArgb,
-            inkArgb = inkArgb,
-            mutedArgb = mutedArgb,
-            accentArgb = accentArgb,
-            borderArgb = borderArgb,
-            totalColumns = totalColumns,
-            visibleColumns = visibleColumns,
-            totalCards = totalCards,
-            visibleCards = visibleCards,
-            drawCommandsCount = drawCommandsCount,
-            semanticNodesCount = semanticNodesCount,
-            layoutUs = layoutUs,
-            frameSeq = frameSeq,
-            idleSkips = idleSkips,
-            lastCommandUs = lastCommandUs,
-            lastCommand = lastCommand,
-            editor = editor,
-            qrOverlay = qrOverlay,
-            commands = commands,
-            semantics = semantics,
-        )
+        return semantics
     }
 }
 
@@ -328,21 +341,70 @@ class BoardCanvasView(
     private val density = resources.displayMetrics.density
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val rectFillPaint = Paint().apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val rectStrokePaint = Paint().apply { style = Paint.Style.STROKE }
     private val scratchRect = RectF()
     private val screenLoc = IntArray(2)
+    private val fontMetrics = Paint.FontMetrics()
+    private val roleAscent = FloatArray(6)
+    private val roleDescent = FloatArray(6)
+    private val roleEllipsisWidth = FloatArray(6)
 
     private var downX = 0f
     private var downY = 0f
     private var lastX = 0f
     private var lastY = 0f
     private var dragging = false
+    private var pendingScrollDx = 0f
+    private var pendingScrollDy = 0f
+    private var pendingScrollX = 0f
+    private var pendingScrollY = 0f
+    private var scrollScheduled = false
+    private val scrollFrameCallback = Choreographer.FrameCallback {
+        scrollScheduled = false
+        flushPendingScroll()
+    }
 
     private val sansRegular = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
     private val sansBold = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     private val serifBold = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-    private val textLayoutCache = LruCache<String, StaticLayout>(192)
+    private val rolePaints = Array(6) { role ->
+        TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = when (role) {
+                0 -> serifBold
+                1, 2, 4 -> sansBold
+                else -> sansRegular
+            }
+        }
+    }
+    private var configuredFontScalePct = -1
+
+    private data class SingleLineKey(
+        val role: Int,
+        val scalePct: Int,
+        val widthPx: Int,
+        val text: String,
+    )
+
+    private class SingleLineEntry(
+        val text: String,
+        val widthPx: Float,
+    )
+
+    private data class MultiLineKey(
+        val role: Int,
+        val scalePct: Int,
+        val widthPx: Int,
+        val maxLines: Int,
+        val argb: Int,
+        val text: String,
+    )
+
+    private val singleLineCache = LruCache<SingleLineKey, SingleLineEntry>(512)
+    private val multiLineCache = LruCache<MultiLineKey, StaticLayout>(256)
+    private val deferredStrokes = ArrayList<DecodedCommand.StrokeRect>(64)
+    private val deferredTexts = ArrayList<DecodedCommand.Text>(96)
 
     private val a11yProvider = object : AccessibilityNodeProvider() {
         override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
@@ -449,6 +511,8 @@ class BoardCanvasView(
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 
+    override fun isOpaque(): Boolean = frame != null
+
     override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = a11yProvider
 
     fun applyFrame(next: DecodedFrame, announceAccessibility: Boolean = true) {
@@ -470,9 +534,36 @@ class BoardCanvasView(
         }
     }
 
+    private fun flushPendingScroll() {
+        val dx = pendingScrollDx
+        val dy = pendingScrollDy
+        pendingScrollDx = 0f
+        pendingScrollDy = 0f
+        if (dx != 0f || dy != 0f) {
+            onScroll(dx, dy, pendingScrollX, pendingScrollY)
+        }
+    }
+
+    private fun cancelPendingScrollCallback() {
+        if (scrollScheduled) {
+            Choreographer.getInstance().removeFrameCallback(scrollFrameCallback)
+            scrollScheduled = false
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelPendingScrollCallback()
+        pendingScrollDx = 0f
+        pendingScrollDy = 0f
+        super.onDetachedFromWindow()
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                cancelPendingScrollCallback()
+                pendingScrollDx = 0f
+                pendingScrollDy = 0f
                 downX = event.x
                 downY = event.y
                 lastX = event.x
@@ -491,7 +582,14 @@ class BoardCanvasView(
                     val stepY = (lastY - event.y) / density
                     lastX = event.x
                     lastY = event.y
-                    onScroll(stepX, stepY, event.x / density, event.y / density)
+                    pendingScrollDx += stepX
+                    pendingScrollDy += stepY
+                    pendingScrollX = event.x / density
+                    pendingScrollY = event.y / density
+                    if (!scrollScheduled) {
+                        scrollScheduled = true
+                        Choreographer.getInstance().postFrameCallback(scrollFrameCallback)
+                    }
                 }
                 return true
             }
@@ -499,6 +597,8 @@ class BoardCanvasView(
                 if (!dragging) {
                     onTap(event.x / density, event.y / density)
                 } else {
+                    cancelPendingScrollCallback()
+                    flushPendingScroll()
                     notifyAccessibilityTreeChanged()
                     onScrollEnd()
                 }
@@ -507,6 +607,8 @@ class BoardCanvasView(
             }
             MotionEvent.ACTION_CANCEL -> {
                 if (dragging) {
+                    cancelPendingScrollCallback()
+                    flushPendingScroll()
                     notifyAccessibilityTreeChanged()
                     onScrollEnd()
                 }
@@ -517,13 +619,171 @@ class BoardCanvasView(
         return super.onTouchEvent(event)
     }
 
+    private fun ensureRolePaints(fontScale: Float): Int {
+        val scalePct = (fontScale * 100f).roundToInt()
+        if (configuredFontScalePct != scalePct) {
+            for (role in 0 until rolePaints.size) {
+                val paint = rolePaints[role]
+                paint.textSize = roleFontDp(role) * fontScale * density
+                paint.getFontMetrics(fontMetrics)
+                roleAscent[role] = fontMetrics.ascent
+                roleDescent[role] = fontMetrics.descent
+                roleEllipsisWidth[role] = paint.measureText("\u2026")
+            }
+            configuredFontScalePct = scalePct
+        }
+        return scalePct
+    }
+
+    private fun ellipsizeSingleLine(text: String, paint: TextPaint, role: Int, widthPx: Float): SingleLineEntry {
+        val fullWidth = paint.measureText(text)
+        if (fullWidth <= widthPx) {
+            return SingleLineEntry(text, fullWidth)
+        }
+        val ellipsisW = roleEllipsisWidth[role]
+        val avail = (widthPx - ellipsisW).coerceAtLeast(0f)
+        val count = if (avail > 0f) paint.breakText(text, true, avail, null) else 0
+        val truncated = if (count > 0) text.substring(0, count) + "\u2026" else "\u2026"
+        return SingleLineEntry(truncated, paint.measureText(truncated))
+    }
+
+    private fun rectsOverlap(ax: Float, ay: Float, aw: Float, ah: Float, bx: Float, by: Float, bw: Float, bh: Float): Boolean {
+        return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by
+    }
+
+    private fun overlapsDeferredText(x: Float, y: Float, w: Float, h: Float): Boolean {
+        for (i in 0 until deferredTexts.size) {
+            val t = deferredTexts[i]
+            if (rectsOverlap(x, y, w, h, t.x, t.y, t.w, t.h)) return true
+        }
+        return false
+    }
+
+    private fun overlapsStrokeBorder(x: Float, y: Float, w: Float, h: Float): Boolean {
+        for (i in 0 until deferredStrokes.size) {
+            val s = deferredStrokes[i]
+            val sw = max(1f, s.width)
+            if (!rectsOverlap(x, y, w, h, s.x - sw, s.y - sw, s.w + sw * 2f, s.h + sw * 2f)) continue
+            val strictlyInside = x >= s.x + sw && y >= s.y + sw && x + w <= s.x + s.w - sw && y + h <= s.y + s.h - sw
+            if (!strictlyInside) return true
+        }
+        return false
+    }
+
+    private fun flushDeferred(canvas: Canvas, scalePct: Int) {
+        if (deferredStrokes.isNotEmpty()) {
+            for (i in 0 until deferredStrokes.size) {
+                val cmd = deferredStrokes[i]
+                scratchRect.set(
+                    cmd.x * density,
+                    cmd.y * density,
+                    (cmd.x + cmd.w) * density,
+                    (cmd.y + cmd.h) * density,
+                )
+                val sw = max(1f, cmd.width * density)
+                if (cmd.radius > 0f) {
+                    strokePaint.color = cmd.argb
+                    strokePaint.strokeWidth = sw
+                    val r = cmd.radius * density
+                    canvas.drawRoundRect(scratchRect, r, r, strokePaint)
+                } else {
+                    rectStrokePaint.color = cmd.argb
+                    rectStrokePaint.strokeWidth = sw
+                    canvas.drawRect(scratchRect, rectStrokePaint)
+                }
+            }
+            deferredStrokes.clear()
+        }
+        if (deferredTexts.isNotEmpty()) {
+            for (i in 0 until deferredTexts.size) {
+                drawTextCommand(canvas, deferredTexts[i], scalePct)
+            }
+            deferredTexts.clear()
+        }
+    }
+
+    private fun drawTextCommand(canvas: Canvas, cmd: DecodedCommand.Text, scalePct: Int) {
+        val widthPx = max(1, (cmd.w * density).toInt())
+        val maxLines = max(1, cmd.maxLines)
+        val paintIndex = cmd.role.coerceIn(0, rolePaints.lastIndex)
+        val paint = rolePaints[paintIndex]
+        if (maxLines == 1 && !cmd.text.contains('\n')) {
+            val key = SingleLineKey(paintIndex, scalePct, widthPx, cmd.text)
+            var entry = singleLineCache.get(key)
+            if (entry == null) {
+                entry = ellipsizeSingleLine(cmd.text, paint, paintIndex, widthPx.toFloat())
+                singleLineCache.put(key, entry)
+            }
+            paint.color = cmd.argb
+            val drawX = if (paintIndex == 4) {
+                cmd.x * density + ((cmd.w * density - entry.widthPx) * 0.5f).coerceAtLeast(0f)
+            } else {
+                cmd.x * density
+            }
+            val baseline = if (paintIndex == 4) {
+                cmd.y * density + (cmd.h * density - (roleAscent[paintIndex] + roleDescent[paintIndex])) * 0.5f
+            } else {
+                cmd.y * density - roleAscent[paintIndex]
+            }
+            canvas.drawText(entry.text, drawX, baseline, paint)
+        } else {
+            val key = MultiLineKey(paintIndex, scalePct, widthPx, maxLines, cmd.argb, cmd.text)
+            var layout = multiLineCache.get(key)
+            if (layout == null) {
+                val tp = TextPaint(paint)
+                tp.color = cmd.argb
+                layout = StaticLayout.Builder
+                    .obtain(cmd.text, 0, cmd.text.length, tp, widthPx)
+                    .setAlignment(if (paintIndex == 4) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL)
+                    .setMaxLines(maxLines)
+                    .setEllipsize(TextUtils.TruncateAt.END)
+                    .setIncludePad(false)
+                    .build()
+                multiLineCache.put(key, layout)
+            }
+            canvas.save()
+            canvas.translate(cmd.x * density, cmd.y * density)
+            canvas.clipRect(0f, 0f, cmd.w * density, cmd.h * density)
+            layout.draw(canvas)
+            canvas.restore()
+        }
+    }
+
+    private fun strictlyInsideOpaqueFill(cmd: DecodedCommand.FillRect, parent: DecodedCommand.FillRect): Boolean {
+        if (cmd.argb != parent.argb) return false
+        val r = parent.radius
+        val inVerticalCore = cmd.x >= parent.x + r &&
+            cmd.x + cmd.w <= parent.x + parent.w - r &&
+            cmd.y >= parent.y &&
+            cmd.y + cmd.h <= parent.y + parent.h
+        if (inVerticalCore) return true
+        return cmd.x >= parent.x &&
+            cmd.x + cmd.w <= parent.x + parent.w &&
+            cmd.y >= parent.y + r &&
+            cmd.y + cmd.h <= parent.y + parent.h - r
+    }
+
     override fun onDraw(canvas: Canvas) {
         val current = frame ?: return
         val started = System.nanoTime()
+        val scalePct = ensureRolePaints(current.fontScale)
+        deferredStrokes.clear()
+        deferredTexts.clear()
+        var lastOpaqueFill: DecodedCommand.FillRect? = null
         for (cmd in current.commands) {
             when (cmd) {
                 is DecodedCommand.FillRect -> {
-                    fillPaint.color = cmd.argb
+                    val opaque = (cmd.argb ushr 24) == 0xFF
+                    if (
+                        (deferredTexts.isNotEmpty() && (!opaque || overlapsDeferredText(cmd.x, cmd.y, cmd.w, cmd.h))) ||
+                        (deferredStrokes.isNotEmpty() && (!opaque || overlapsStrokeBorder(cmd.x, cmd.y, cmd.w, cmd.h)))
+                    ) {
+                        flushDeferred(canvas, scalePct)
+                        lastOpaqueFill = null
+                    }
+                    if (opaque && lastOpaqueFill != null && strictlyInsideOpaqueFill(cmd, lastOpaqueFill)) {
+                        continue
+                    }
                     scratchRect.set(
                         cmd.x * density,
                         cmd.y * density,
@@ -531,59 +791,29 @@ class BoardCanvasView(
                         (cmd.y + cmd.h) * density,
                     )
                     if (cmd.radius > 0f) {
+                        fillPaint.color = cmd.argb
                         val r = cmd.radius * density
                         canvas.drawRoundRect(scratchRect, r, r, fillPaint)
                     } else {
-                        canvas.drawRect(scratchRect, fillPaint)
+                        rectFillPaint.color = cmd.argb
+                        canvas.drawRect(scratchRect, rectFillPaint)
                     }
+                    lastOpaqueFill = if (opaque) cmd else null
                 }
                 is DecodedCommand.StrokeRect -> {
-                    strokePaint.color = cmd.argb
-                    strokePaint.strokeWidth = max(1f, cmd.width * density)
-                    scratchRect.set(
-                        cmd.x * density,
-                        cmd.y * density,
-                        (cmd.x + cmd.w) * density,
-                        (cmd.y + cmd.h) * density,
-                    )
-                    if (cmd.radius > 0f) {
-                        val r = cmd.radius * density
-                        canvas.drawRoundRect(scratchRect, r, r, strokePaint)
-                    } else {
-                        canvas.drawRect(scratchRect, strokePaint)
+                    if (deferredTexts.isNotEmpty() && overlapsDeferredText(cmd.x, cmd.y, cmd.w, cmd.h)) {
+                        flushDeferred(canvas, scalePct)
+                        lastOpaqueFill = null
                     }
+                    deferredStrokes.add(cmd)
                 }
                 is DecodedCommand.Text -> {
-                    val widthPx = max(1, (cmd.w * density).roundToInt())
-                    val maxLines = max(1, cmd.maxLines)
-                    val scalePct = (current.fontScale * 100f).roundToInt()
-                    val cacheKey = "${cmd.role}|$scalePct|$widthPx|$maxLines|${cmd.argb}|${cmd.text}"
-                    var layout = textLayoutCache.get(cacheKey)
-                    if (layout == null) {
-                        val tp = TextPaint(textPaint)
-                        tp.color = cmd.argb
-                        tp.textSize = roleFontDp(cmd.role) * current.fontScale * density
-                        tp.typeface = when (cmd.role) {
-                            0 -> serifBold
-                            1, 2, 4 -> sansBold
-                            else -> sansRegular
-                        }
-                        layout = StaticLayout.Builder
-                            .obtain(cmd.text, 0, cmd.text.length, tp, widthPx)
-                            .setAlignment(if (cmd.role == 4) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL)
-                            .setMaxLines(maxLines)
-                            .setEllipsize(TextUtils.TruncateAt.END)
-                            .setIncludePad(false)
-                            .build()
-                        textLayoutCache.put(cacheKey, layout)
-                    }
-                    canvas.save()
-                    canvas.translate(cmd.x * density, cmd.y * density)
-                    canvas.clipRect(0f, 0f, cmd.w * density, cmd.h * density)
-                    layout.draw(canvas)
-                    canvas.restore()
+                    if (cmd.text.isEmpty()) continue
+                    deferredTexts.add(cmd)
                 }
                 is DecodedCommand.PushClip -> {
+                    flushDeferred(canvas, scalePct)
+                    lastOpaqueFill = null
                     canvas.save()
                     canvas.clipRect(
                         cmd.x * density,
@@ -593,20 +823,23 @@ class BoardCanvasView(
                     )
                 }
                 DecodedCommand.PopClip -> {
+                    flushDeferred(canvas, scalePct)
+                    lastOpaqueFill = null
                     canvas.restore()
                 }
             }
         }
+        flushDeferred(canvas, scalePct)
         lastPaintUs = (System.nanoTime() - started) / 1000L
         paintCount += 1L
     }
 
     private fun roleFontDp(role: Int): Float = when (role) {
-        0 -> 20f
-        1 -> 16f
-        2 -> 14.5f
+        0 -> 18f
+        1 -> 15f
+        2 -> 14f
         3 -> 13f
-        4 -> 14f
-        else -> 12f
+        4 -> 13f
+        else -> 11.5f
     }
 }

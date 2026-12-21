@@ -36,6 +36,13 @@ class QrCameraBridge {
         return nextHandler
     }
 
+    private fun reportErrorIfActive(generation: Long, onError: (Long) -> Unit) {
+        val active = synchronized(lock) { activeGeneration == generation }
+        if (active) {
+            onError(generation)
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun start(
         context: Context,
@@ -45,21 +52,24 @@ class QrCameraBridge {
         onError: (Long) -> Unit,
     ) {
         synchronized(lock) {
-            releaseLocked()
             activeGeneration = generation
             lastFrameMs = 0L
         }
         val handler = ensureHandler()
         handler.post {
+            synchronized(lock) {
+                if (activeGeneration != generation) return@post
+                releaseLocked()
+            }
             try {
                 val manager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
                 if (manager == null) {
-                    onError(generation)
+                    reportErrorIfActive(generation, onError)
                     return@post
                 }
                 val cameraId = selectCameraId(manager)
                 if (cameraId == null) {
-                    onError(generation)
+                    reportErrorIfActive(generation, onError)
                     return@post
                 }
                 val reader = ImageReader.newInstance(640, 480, ImageFormat.YUV_420_888, 2)
@@ -127,7 +137,7 @@ class QrCameraBridge {
                                 camera.close()
                             } catch (_: Exception) {
                             }
-                            onError(generation)
+                            reportErrorIfActive(generation, onError)
                         }
 
                         override fun onError(camera: CameraDevice, error: Int) {
@@ -138,13 +148,13 @@ class QrCameraBridge {
                                 camera.close()
                             } catch (_: Exception) {
                             }
-                            onError(generation)
+                            reportErrorIfActive(generation, onError)
                         }
                     },
                     handler,
                 )
             } catch (_: Exception) {
-                onError(generation)
+                reportErrorIfActive(generation, onError)
             }
         }
     }
@@ -190,18 +200,18 @@ class QrCameraBridge {
                             }
                             session.setRepeatingRequest(builder.build(), null, handler)
                         } catch (_: Exception) {
-                            onError(generation)
+                            reportErrorIfActive(generation, onError)
                         }
                     }
 
                     override fun onConfigureFailed(session: CameraCaptureSession) {
-                        onError(generation)
+                        reportErrorIfActive(generation, onError)
                     }
                 },
                 handler,
             )
         } catch (_: Exception) {
-            onError(generation)
+            reportErrorIfActive(generation, onError)
         }
     }
 

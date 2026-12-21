@@ -35,6 +35,7 @@ import kotlin.math.roundToInt
 
 class MainActivity : Activity() {
     private val ioWorker = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val qrCamera = QrCameraBridge()
 
     private lateinit var rootContainer: FrameLayout
@@ -51,9 +52,11 @@ class MainActivity : Activity() {
     private var safInFlight = false
     private var pendingQrPermissionGen = 0L
     private var pendingCameraStartGen = 0L
+    private var pendingCameraFallback: Runnable? = null
     private var previewSurface: Surface? = null
     private var backCallbackRegistered = false
     private var backCallback: OnBackInvokedCallback? = null
+    private var clearedWindowBackground = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -89,11 +92,12 @@ class MainActivity : Activity() {
             visibility = View.GONE
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+                    surface.setDefaultBufferSize(640, 480)
                     previewSurface?.release()
                     previewSurface = Surface(surface)
                     val pending = pendingCameraStartGen
                     if (pending != 0L) {
-                        pendingCameraStartGen = 0L
+                        cancelPendingCameraStart()
                         startQrCameraWithSurface(pending)
                     }
                 }
@@ -185,6 +189,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         unregisterBackCallback()
+        cancelPendingCameraStart()
         qrCamera.shutdown()
         previewSurface?.release()
         previewSurface = null
@@ -317,6 +322,11 @@ class MainActivity : Activity() {
         if (bytes == null || bytes.isEmpty()) return
         val decoded = FrameDecoder.decode(bytes)
         boardView.applyFrame(decoded, announceAccessibility = !isScrollStep)
+        if (!clearedWindowBackground) {
+            clearedWindowBackground = true
+            window.setBackgroundDrawable(null)
+            rootContainer.background = null
+        }
         if (!isScrollStep) {
             syncSystemBars(decoded)
             syncEditorOverlay(decoded)
@@ -617,6 +627,12 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun cancelPendingCameraStart() {
+        pendingCameraStartGen = 0L
+        pendingCameraFallback?.let { mainHandler.removeCallbacks(it) }
+        pendingCameraFallback = null
+    }
+
     fun handleQrEffect(effect: Int, generation: Long) {
         when (effect) {
             QR_EFFECT_CHECK_PERMISSION -> {
@@ -629,15 +645,23 @@ class MainActivity : Activity() {
                 requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAMERA_PERMISSION)
             }
             QR_EFFECT_START_CAMERA -> {
+                cancelPendingCameraStart()
                 if (qrPreviewView.isAvailable && previewSurface != null) {
                     startQrCameraWithSurface(generation)
                 } else {
                     pendingCameraStartGen = generation
-                    startQrCameraWithSurface(generation)
+                    val fallback = Runnable {
+                        if (pendingCameraStartGen == generation && !isFinishing && !isDestroyed) {
+                            cancelPendingCameraStart()
+                            startQrCameraWithSurface(generation)
+                        }
+                    }
+                    pendingCameraFallback = fallback
+                    mainHandler.postDelayed(fallback, 500L)
                 }
             }
             QR_EFFECT_STOP_CAMERA -> {
-                pendingCameraStartGen = 0L
+                cancelPendingCameraStart()
                 qrCamera.stop(generation) { gen, ok ->
                     if (!isFinishing && !isDestroyed) {
                         applyEncoded(NativeBridge.nativeQrCameraStopped(gen, ok), "qr_stopped")

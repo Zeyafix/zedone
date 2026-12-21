@@ -1005,6 +1005,82 @@ fn narrow_layout_font_scaling_focus_scroll_and_k1_virtualization() {
         }
     }
 
+    engine.set_viewport(411.0, 860.0);
+    engine.set_font_scale(1.1);
+    engine
+        .set_status("Сканер недоступен. Приглашение не проверялось. Введите адрес и код вручную.");
+    let phone_frame = engine.render_now();
+    let trash_btn = phone_frame
+        .semantics
+        .iter()
+        .find(|n| n.label == "Корзина пространства")
+        .expect("trash button");
+    let list_btn = phone_frame
+        .semantics
+        .iter()
+        .find(|n| n.label == "Список пространств")
+        .expect("spaces list button");
+    let scale_btn = phone_frame
+        .semantics
+        .iter()
+        .find(|n| n.label.starts_with("Масштаб шрифта:"))
+        .expect("scale button");
+    assert!(
+        trash_btn.rect.width > list_btn.rect.width && trash_btn.rect.width >= 82.0,
+        "compact trash button too narrow: {:?}",
+        trash_btn.rect
+    );
+    let status_cmd = phone_frame
+        .commands
+        .iter()
+        .find_map(|cmd| match cmd {
+            zedone_ui::DrawCommand::Text {
+                rect,
+                text,
+                max_lines,
+                ..
+            } if text.starts_with("Сканер недоступен.") => {
+                Some((*rect, *max_lines))
+            }
+            _ => None,
+        })
+        .expect("status draw command");
+    assert!(
+        status_cmd.0.width >= 380.0,
+        "status subtitle should span full toolbar width: {:?}",
+        status_cmd.0
+    );
+    assert_eq!(status_cmd.1, 2);
+    assert!(
+        status_cmd.0.y >= scale_btn.rect.bottom(),
+        "status subtitle overlaps utility buttons"
+    );
+    assert!(
+        trash_btn.rect.y >= status_cmd.0.bottom(),
+        "toolbar row overlaps multiline status subtitle"
+    );
+
+    let sample_card = engine.cards.values().next().expect("sample card").clone();
+    engine.editor = Some(zedone_ui::EditorState::open(&sample_card, None));
+    let editor_frame = engine.render_now();
+    let copy_btn = editor_frame
+        .semantics
+        .iter()
+        .find(|n| n.label == "Копировать текст карточки")
+        .expect("copy button");
+    let history_btn = editor_frame
+        .semantics
+        .iter()
+        .find(|n| n.label == "История карточки")
+        .expect("history button");
+    assert!(
+        copy_btn.rect.width > history_btn.rect.width && copy_btn.rect.width >= 100.0,
+        "editor copy button too narrow: {:?}",
+        copy_btn.rect
+    );
+    engine.editor = None;
+    engine.set_status("");
+
     engine.set_viewport(1280.0, 800.0);
     engine.set_font_scale(1.0);
     let _ = engine.render_now();

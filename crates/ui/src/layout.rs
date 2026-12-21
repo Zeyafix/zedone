@@ -567,14 +567,37 @@ impl UiEngine {
         (COLUMN_HEADER_HEIGHT * self.font_scale.min(1.25)).round()
     }
 
+    fn status_copy(&self) -> String {
+        if !self.status_message.is_empty() {
+            self.status_message.clone()
+        } else if self.screen == ActiveScreen::Panel {
+            self.app_title.clone()
+        } else if let Some(folder) = &self.backup_folder_label {
+            format!("{} · Копии: {folder}", self.theme.label())
+        } else {
+            format!("{} · {} колонок", self.theme.label(), self.columns.len())
+        }
+    }
+
+    fn status_multiline(&self) -> bool {
+        if self.viewport_width >= 780.0 {
+            return false;
+        }
+        let status = self.status_copy();
+        let avail = (self.viewport_width - BOARD_PADDING * 2.0).max(80.0);
+        let approx_char_w = 6.2 * self.font_scale.min(1.5);
+        (status.chars().count() as f32) * approx_char_w > avail
+    }
+
     pub fn topbar_height(&self) -> f32 {
+        let extra = if self.status_multiline() { 16.0 } else { 0.0 };
         if !matches!(self.view_state, HostViewState::Board) {
-            return 96.;
+            return 96.0 + extra;
         }
         if self.screen != ActiveScreen::Panel && self.viewport_width < 780.0 {
-            132.0
+            132.0 + extra
         } else {
-            96.0
+            96.0 + extra
         }
     }
 
@@ -998,19 +1021,15 @@ impl UiEngine {
         }
 
         let btn_gap = 6.0;
-        let row1_btn_y = (TOPBAR_HEIGHT - BUTTON_HEIGHT) * 0.5;
+        let row1_btn_y = 6.0;
+        let row1_btn_h = 32.0;
         let mut placed_buttons: Vec<(Rect, String, String, bool, UiAction)> = Vec::new();
         let mut cursor_right = self.viewport_width - BOARD_PADDING;
         let mut top_row = Vec::new();
         for (caption, a11y_label, width, action) in utility_actions.into_iter().rev() {
             let next_left = cursor_right - width;
             top_row.push((
-                Rect::new(
-                    next_left.max(BOARD_PADDING),
-                    row1_btn_y,
-                    width,
-                    BUTTON_HEIGHT,
-                ),
+                Rect::new(next_left.max(BOARD_PADDING), row1_btn_y, width, row1_btn_h),
                 caption,
                 a11y_label,
                 false,
@@ -1026,6 +1045,11 @@ impl UiEngine {
             });
         placed_buttons.extend(top_row);
 
+        let status_multiline = self.status_multiline();
+        let status_extra = if status_multiline { 16.0 } else { 0.0 };
+        let action_row1_y = 60.0 + status_extra;
+        let action_row2_y = 96.0 + status_extra;
+
         if matches!(self.view_state, HostViewState::Board) || self.screen == ActiveScreen::Panel {
             let has_space = self.active_space_id.is_some();
             let mut primary_row: Vec<(String, String, f32, bool, UiAction)> = vec![(
@@ -1036,7 +1060,7 @@ impl UiEngine {
                 }
                 .to_owned(),
                 "Список пространств".to_owned(),
-                104.0,
+                if compact_toolbar { 72.0 } else { 104.0 },
                 self.screen == ActiveScreen::SpacesList,
                 UiAction::OpenSpacesView,
             )];
@@ -1049,7 +1073,7 @@ impl UiEngine {
                     }
                     .to_owned(),
                     "Создать колонку".to_owned(),
-                    86.0,
+                    if compact_toolbar { 70.0 } else { 86.0 },
                     false,
                     UiAction::OpenCreateColumn,
                 ));
@@ -1065,14 +1089,14 @@ impl UiEngine {
                 primary_row.push((
                     "Теги".to_owned(),
                     "Теги пространства".to_owned(),
-                    62.0,
+                    if compact_toolbar { 58.0 } else { 62.0 },
                     self.screen == ActiveScreen::Tags,
                     UiAction::OpenTags,
                 ));
                 primary_row.push((
                     "Корзина".to_owned(),
                     "Корзина пространства".to_owned(),
-                    76.0,
+                    if compact_toolbar { 88.0 } else { 76.0 },
                     self.screen == ActiveScreen::Trash,
                     UiAction::OpenTrash,
                 ));
@@ -1087,14 +1111,14 @@ impl UiEngine {
                     }
                     .to_owned(),
                     "Обновить пространство".to_owned(),
-                    78.0,
+                    if compact_toolbar { 58.0 } else { 78.0 },
                     false,
                     UiAction::Refresh,
                 ),
                 (
                     "Связь".to_owned(),
                     "Доступ, устройства и конфликты".to_owned(),
-                    64.0,
+                    if compact_toolbar { 68.0 } else { 64.0 },
                     false,
                     UiAction::OpenConnections,
                 ),
@@ -1106,14 +1130,14 @@ impl UiEngine {
                     }
                     .to_owned(),
                     "Настройки".to_owned(),
-                    92.0,
+                    if compact_toolbar { 74.0 } else { 92.0 },
                     false,
                     UiAction::OpenAdministration,
                 ),
                 (
                     "Импорт".to_owned(),
                     "Импортировать архив пространства".to_owned(),
-                    72.0,
+                    if compact_toolbar { 78.0 } else { 72.0 },
                     false,
                     UiAction::ImportArchive,
                 ),
@@ -1122,7 +1146,7 @@ impl UiEngine {
                 host_row.push((
                     "Экспорт".to_owned(),
                     "Экспортировать архив пространства".to_owned(),
-                    74.0,
+                    if compact_toolbar { 84.0 } else { 74.0 },
                     false,
                     UiAction::ExportArchive,
                 ));
@@ -1175,7 +1199,7 @@ impl UiEngine {
                     primary_row,
                     BOARD_PADDING,
                     self.viewport_width - BOARD_PADDING,
-                    TOPBAR_HEIGHT + 2.0,
+                    action_row1_y,
                     32.0,
                     btn_gap,
                 );
@@ -1184,7 +1208,7 @@ impl UiEngine {
                     host_row,
                     BOARD_PADDING,
                     self.viewport_width - BOARD_PADDING,
-                    TOPBAR_HEIGHT + 38.0,
+                    action_row2_y,
                     32.0,
                     btn_gap,
                 );
@@ -1195,14 +1219,14 @@ impl UiEngine {
                     primary_row,
                     BOARD_PADDING,
                     self.viewport_width - BOARD_PADDING,
-                    TOPBAR_HEIGHT + 4.0,
+                    action_row1_y,
                     32.0,
                     btn_gap,
                 );
             }
         } else {
             placed_buttons.push((
-                Rect::new(BOARD_PADDING, TOPBAR_HEIGHT + 4., 120., 32.),
+                Rect::new(BOARD_PADDING, action_row1_y, 120., 32.),
                 "Настройки".into(),
                 "Настройки".into(),
                 false,
@@ -1212,11 +1236,16 @@ impl UiEngine {
 
         let title_rect = Rect::new(
             BOARD_PADDING,
-            6.0,
+            8.0,
             (title_max_x - BOARD_PADDING).max(80.0),
-            24.0,
+            28.0,
         );
-        let subtitle_rect = Rect::new(BOARD_PADDING, 31.0, title_rect.width, 20.0);
+        let subtitle_rect = Rect::new(
+            BOARD_PADDING,
+            40.0,
+            (self.viewport_width - BOARD_PADDING * 2.0).max(80.0),
+            if status_multiline { 34.0 } else { 18.0 },
+        );
 
         let heading_text = match &self.view_state {
             _ if self.screen == ActiveScreen::Panel => self.panels.title.clone(),
@@ -1235,21 +1264,13 @@ impl UiEngine {
             role: TextRole::DisplayTitle,
             max_lines: 1,
         });
-        let status_copy = if !self.status_message.is_empty() {
-            self.status_message.clone()
-        } else if self.screen == ActiveScreen::Panel {
-            self.app_title.clone()
-        } else if let Some(folder) = &self.backup_folder_label {
-            format!("{} · Копии: {folder}", self.theme.label())
-        } else {
-            format!("{} · {} колонок", self.theme.label(), self.columns.len())
-        };
+        let status_copy = self.status_copy();
         commands.push(DrawCommand::Text {
             rect: subtitle_rect,
             text: status_copy.clone(),
             color: palette.muted,
             role: TextRole::Caption,
-            max_lines: 1,
+            max_lines: if status_multiline { 2 } else { 1 },
         });
         let heading_id = alloc_id(&mut next_id);
         semantics.push(SemanticNode {
@@ -2463,12 +2484,14 @@ pub(crate) fn draw_button(
         width: if focused { 2.5 } else { 1.0 },
         radius: 6.0,
     });
+    let pad_x = if rect.width < 96.0 { 3.0 } else { 5.0 };
+    let text_h = (rect.height - 4.0).max(18.0);
     commands.push(DrawCommand::Text {
         rect: Rect::new(
-            rect.x + 5.0,
-            rect.y + (rect.height - 18.0) * 0.5,
-            (rect.width - 10.0).max(8.0),
-            18.0,
+            rect.x + pad_x,
+            rect.y + (rect.height - text_h) * 0.5,
+            (rect.width - pad_x * 2.0).max(8.0),
+            text_h,
         ),
         text: label.to_owned(),
         color: text_color,

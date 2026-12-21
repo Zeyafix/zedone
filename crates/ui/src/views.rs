@@ -889,9 +889,9 @@ pub(crate) fn render_editor_modal(
     });
     y += 26.0;
 
-    let tool_btn_h = 30.0;
+    let tool_btn_h = (30.0 * ctx.font_scale.min(1.25)).round();
     let tool_gap = 6.0;
-    let top_actions: Vec<(&str, String, bool, bool, UiAction)> = vec![
+    let top_actions: Vec<(&str, String, f32, bool, bool, UiAction)> = vec![
         (
             if editor.preview_mode {
                 "Редактор"
@@ -903,6 +903,7 @@ pub(crate) fn render_editor_modal(
             } else {
                 "Просмотр Markdown".to_owned()
             },
+            82.0,
             false,
             editor.preview_mode,
             UiAction::ToggleEditorPreview,
@@ -914,6 +915,7 @@ pub(crate) fn render_editor_modal(
                 "☐ Готово"
             },
             "Переключить выполнение карточки".to_owned(),
+            82.0,
             false,
             editor.completed,
             UiAction::ToggleCardCompleted {
@@ -923,6 +925,7 @@ pub(crate) fn render_editor_modal(
         (
             "История",
             "История карточки".to_owned(),
+            74.0,
             false,
             false,
             UiAction::OpenCardHistory {
@@ -932,24 +935,32 @@ pub(crate) fn render_editor_modal(
         (
             "Копировать",
             "Копировать текст карточки".to_owned(),
+            106.0,
             false,
             false,
             UiAction::CopyEditorText,
         ),
     ];
     let t_count = top_actions.len();
-    let tw = ((inner_w - tool_gap * (t_count.saturating_sub(1) as f32)) / t_count as f32).floor();
-    for (idx, (cap, lbl, prim, hl, act)) in top_actions.into_iter().enumerate() {
-        let bx = dialog_rect.x + pad + idx as f32 * (tw + tool_gap);
+    let avail_w = (inner_w - tool_gap * (t_count.saturating_sub(1) as f32)).max(120.0);
+    let total_weight: f32 = top_actions.iter().map(|(_, _, w, _, _, _)| *w).sum();
+    let mut bx = dialog_rect.x + pad;
+    for (idx, (cap, lbl, weight, prim, hl, act)) in top_actions.into_iter().enumerate() {
+        let bw = if idx + 1 == t_count {
+            (dialog_rect.x + pad + inner_w - bx).max(48.0)
+        } else {
+            (avail_w * (weight / total_weight)).floor().max(48.0)
+        };
         ctx.button(
             dialog_id,
-            Rect::new(bx, y, tw, tool_btn_h),
+            Rect::new(bx, y, bw, tool_btn_h),
             cap,
             lbl,
             prim,
             hl,
             act,
         );
+        bx += bw + tool_gap;
     }
     y += tool_btn_h + 8.0;
 

@@ -64,7 +64,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native UI checks failed.' }
           $env:CARGO_TARGET_DIR = (Resolve-Path target).Path
           $rust = (Get-Content -Raw scripts/environment-versions.json | ConvertFrom-Json).rust
-          cargo "+$rust" test --manifest-path ui/src-tauri/Cargo.toml --locked --offline
+          cargo "+$rust" test --manifest-path shell/Cargo.toml --locked --offline
           if ($LASTEXITCODE -ne 0) { throw 'Host shell tests failed.' }
 
   # Preserve the required Linux check; a green subset cannot pass it.
@@ -117,7 +117,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native Windows UI checks failed.' }
           $env:CARGO_TARGET_DIR = (Resolve-Path target).Path
           $rust = (Get-Content -Raw scripts/environment-versions.json | ConvertFrom-Json).rust
-          cargo "+$rust" test --manifest-path ui/src-tauri/Cargo.toml --test application --test installation --test installation_cleanup --test instance --test shell --test shutdown --locked --offline
+          cargo "+$rust" test --manifest-path shell/Cargo.toml --test application --test installation --test installation_cleanup --test instance --test shell --test shutdown --locked --offline
           if ($LASTEXITCODE -ne 0) { throw 'Host shell tests failed.' }
           bun scripts/build-windows-native.mjs --release
           if ($LASTEXITCODE -ne 0) { throw 'Windows native release build failed.' }

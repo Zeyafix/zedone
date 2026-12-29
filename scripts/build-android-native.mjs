@@ -83,7 +83,7 @@ assert.ok(javaCheck.stderr.toString().includes(`"${versions.android.jdk}"`));
 
 const tree = run([
   "cargo", `+${versions.rust}`, "tree",
-  "--manifest-path", "ui/src-tauri/Cargo.toml",
+  "--manifest-path", "shell/Cargo.toml",
   "--target", targetTriple,
   "--prefix", "none", "--format", "{p}",
   "--locked", "--offline",
@@ -94,7 +94,7 @@ if (values.release) verifyAndroidNotices([], root);
 
 run([
   "cargo", `+${versions.rust}`, "build",
-  "--manifest-path", "ui/src-tauri/Cargo.toml",
+  "--manifest-path", "shell/Cargo.toml",
   "--lib", "--target", targetTriple,
   ...(values.release ? ["--release"] : []),
   "--locked", "--offline",

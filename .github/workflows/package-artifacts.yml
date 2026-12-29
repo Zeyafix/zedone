@@ -83,7 +83,7 @@ jobs:
         run: |
           rustup toolchain install ${{ needs.source.outputs.rust }} --profile minimal
           if ($LASTEXITCODE -ne 0) { throw 'Rust installation failed' }
-          cargo fetch --locked --manifest-path ui/src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
+          cargo fetch --locked --manifest-path shell/Cargo.toml --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Cargo fetch failed' }
           $versions = Get-Content scripts/environment-versions.json -Raw | ConvertFrom-Json
           $installer = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
@@ -141,7 +141,7 @@ jobs:
         run: |
           bash scripts/prepare-package-android.sh
           rustup toolchain install "${{ needs.source.outputs.rust }}" --profile minimal --target x86_64-linux-android --target aarch64-linux-android
-          cargo fetch --locked --manifest-path ui/src-tauri/Cargo.toml
+          cargo fetch --locked --manifest-path shell/Cargo.toml
           bun install --frozen-lockfile --ignore-scripts
       - name: Prepare external signing profile
         env:

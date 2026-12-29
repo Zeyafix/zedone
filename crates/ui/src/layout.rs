@@ -2116,8 +2116,13 @@ impl UiEngine {
             let last_card = ((scroll_y + body_h) / card_stride).ceil().max(0.0) as usize;
             let end_card = last_card.min(column.card_ids.len());
 
-            for card_idx in first_card..end_card {
-                let card_id = &column.card_ids[card_idx];
+            for (card_idx, card_id) in column
+                .card_ids
+                .iter()
+                .enumerate()
+                .take(end_card)
+                .skip(first_card)
+            {
                 let Some(card) = self.cards.get(card_id) else {
                     continue;
                 };

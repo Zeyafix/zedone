@@ -133,7 +133,7 @@ try {
       const [name, revision] = entry.split("@"); await mkdir(resolve(sdk, name), { recursive: true });
       if (mode !== "missing-package" || name !== "emulator") await writeFile(resolve(sdk, name, "source.properties"), `Pkg.Revision = ${mode === "wrong-package-version" && name === "emulator" ? "0.0.0" : revision}\n`);
     }
-    await writeFile(resolve(directory, "scripts/environment-versions.json"), JSON.stringify({ rust: "1.99.1", android: { command_line_tools: "23.0", cli: "1.2.3", ndk: "30.0.0", packages, linux_cli_sha256: createHash("sha256").update(cli).digest("hex") } }));
+    await writeFile(resolve(directory, "scripts/environment-versions.json"), JSON.stringify({ rust: "1.101.0", android: { command_line_tools: "23.0", cli: "1.2.3", ndk: "30.0.0", packages, linux_cli_sha256: createHash("sha256").update(cli).digest("hex") } }));
     await writeFile(resolve(directory, "scripts/check-android-sdk.sh"), sdkSource);
     await writeFile(resolve(directory, "verify.sh"), sdkVerify.run);
     await writeFile(resolve(directory, "jq.mjs"), 'const q=Bun.argv.at(-2);const data=await Bun.file(Bun.argv.at(-1)).json();if(q===".android.packages[]")for(const p of data.android.packages)console.log(p);else console.log(q.slice(1).split(".").reduce((v,k)=>v[k],data));\n');

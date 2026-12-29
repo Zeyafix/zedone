@@ -287,15 +287,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     if (process.argv[2] === "--cargo") {
       const manifest = process.env.CARGO_MANIFEST_DIR;
       if (!manifest) throw new Error("--cargo requires CARGO_MANIFEST_DIR");
-      const realRepo = realpathSync(repository);
-      const realManifest = realpathSync(manifest);
+      const canonical = realpathSync.native || realpathSync;
+      const realRepo = canonical(repository);
+      const realManifest = canonical(manifest);
       const manifestRel = relative(realRepo, realManifest).replaceAll("\\", "/");
       if (manifestRel.startsWith("..") || isAbsolute(manifestRel)) throw new Error(`CARGO_MANIFEST_DIR outside repository: ${manifest}`);
       const scope = manifestRel && manifestRel !== "." ? manifestRel : null;
       const files = checkSources(realRepo, { scope });
       if (!files.length) throw new Error(`No policy sources found for Cargo scope: ${scope || "."}`);
       const { directories } = watched(realRepo, scope);
-      for (const path of [...directories, ...files, "scripts/comment-policy.json"]) console.log(`cargo:rerun-if-changed=${relative(realManifest, resolve(realRepo, path))}`);
+      for (const path of [...directories, ...files, "scripts/comment-policy.json"]) console.log(`cargo:rerun-if-changed=${relative(realManifest, resolve(realRepo, path)) || "."}`);
     } else {
       const files = checkSources();
       console.log(`Comment policy passed (${files.length} source files).`);

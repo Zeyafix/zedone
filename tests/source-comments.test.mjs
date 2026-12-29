@@ -82,3 +82,19 @@ test("scoped Cargo comment checks watch only the target crate without cross-crat
     expect(() => checkSources(root)).toThrow("crates/ui/src/lib.rs:1");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("source-comments CLI --cargo scopes rerun directives to CARGO_MANIFEST_DIR", () => {
+  const repoRoot = resolve(import.meta.dir, "..");
+  const coreManifest = resolve(repoRoot, "crates/core");
+  const result = Bun.spawnSync([process.execPath, resolve(repoRoot, "scripts/source-comments.mjs"), "--cargo"], {
+    cwd: repoRoot,
+    env: { ...process.env, CARGO_MANIFEST_DIR: coreManifest },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(result.exitCode).toBe(0);
+  const lines = result.stdout.toString().trim().split(/\r?\n/);
+  expect(lines).toContain("cargo:rerun-if-changed=src");
+  expect(lines.some(line => line.includes("comment-policy.json"))).toBe(true);
+  expect(lines.some(line => line.includes("adapters") || line.includes("shell"))).toBe(false);
+});

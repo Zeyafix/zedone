@@ -29,6 +29,7 @@ SetupMutex=ZeDone.Setup.{#PackageChannel}
 CloseApplications=no
 RestartApplications=no
 AlwaysRestart=no
+SetupIconFile={#SourceRoot}\packaging\icons\ZeDone.ico
 UninstallDisplayIcon={app}\zedone-desktop.exe
 UninstallDisplayName={#PackageName}
 LicenseFile={#SourceRoot}\LICENSE

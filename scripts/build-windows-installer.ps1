@@ -60,7 +60,73 @@ try {
     Invoke-Checked $compilerPath @('/Qp', "/DPackageId=$($identity.app_id)", "/DPackageName=$($identity.name)", "/DChannelDirectory=$($identity.directory)", "/DPackageChannel=$Channel", "/DPackageVersion=$Version", "/DSourceRoot=$repository", "/DPayloadDirectory=$payload", "/DOutputDirectory=$buildRoot", (Join-Path $repository 'packaging/windows/zedone.iss'))
     $installer = Join-Path $buildRoot "ZeDone-$Channel-$Version-windows-x64.exe"
     $env:ZEDONE_INNO_PAYLOAD = Join-Path $buildRoot 'zedone-setup-payload.exe'
-    Invoke-Checked rustc @('--edition=2024', '--target=x86_64-pc-windows-msvc', '-C', 'target-feature=+crt-static', '-C', 'link-arg=/Brepro', '-C', 'link-arg=/INCREMENTAL:NO', '-O', '-o', $installer, 'packaging/windows/setup.rs')
+    $iconRes = Join-Path $buildTemp 'zedone-icon.res'
+    $icoBytes = [IO.File]::ReadAllBytes((Join-Path $repository 'packaging/icons/ZeDone.ico'))
+    if ($icoBytes.Length -lt 6 -or [BitConverter]::ToUInt16($icoBytes, 0) -ne 0 -or [BitConverter]::ToUInt16($icoBytes, 2) -ne 1) { throw 'Invalid packaging/icons/ZeDone.ico.' }
+    $icoCount = [int][BitConverter]::ToUInt16($icoBytes, 4)
+    if ($icoCount -lt 1 -or $icoBytes.Length -lt (6 + $icoCount * 16)) { throw 'Truncated packaging/icons/ZeDone.ico.' }
+    $resStream = [IO.MemoryStream]::new()
+    $resWriter = [IO.BinaryWriter]::new($resStream)
+    try {
+        $resWriter.Write([uint32]0)
+        $resWriter.Write([uint32]32)
+        $resWriter.Write([uint16]0xFFFF)
+        $resWriter.Write([uint16]0)
+        $resWriter.Write([uint16]0xFFFF)
+        $resWriter.Write([uint16]0)
+        $resWriter.Write([uint32]0)
+        $resWriter.Write([uint16]0)
+        $resWriter.Write([uint16]0)
+        $resWriter.Write([uint32]0)
+        $resWriter.Write([uint32]0)
+        $groupStream = [IO.MemoryStream]::new()
+        $groupStream.Write($icoBytes, 0, 6)
+        for ($idx = 0; $idx -lt $icoCount; $idx++) {
+            $base = 6 + $idx * 16
+            $imgSize = [int][BitConverter]::ToUInt32($icoBytes, $base + 8)
+            $imgOffset = [int][BitConverter]::ToUInt32($icoBytes, $base + 12)
+            $imgId = [uint16]($idx + 1)
+            $resWriter.Write([uint32]$imgSize)
+            $resWriter.Write([uint32]32)
+            $resWriter.Write([uint16]0xFFFF)
+            $resWriter.Write([uint16]3)
+            $resWriter.Write([uint16]0xFFFF)
+            $resWriter.Write($imgId)
+            $resWriter.Write([uint32]0)
+            $resWriter.Write([uint16]0x1030)
+            $resWriter.Write([uint16]0)
+            $resWriter.Write([uint32]0)
+            $resWriter.Write([uint32]0)
+            $resWriter.Write($icoBytes, $imgOffset, $imgSize)
+            $pad = (4 - ($imgSize -band 3)) -band 3
+            for ($p = 0; $p -lt $pad; $p++) { $resWriter.Write([byte]0) }
+            $groupStream.Write($icoBytes, $base, 12)
+            $groupStream.Write([BitConverter]::GetBytes($imgId), 0, 2)
+        }
+        $groupBytes = $groupStream.ToArray()
+        $groupStream.Dispose()
+        $resWriter.Write([uint32]$groupBytes.Length)
+        $resWriter.Write([uint32]32)
+        $resWriter.Write([uint16]0xFFFF)
+        $resWriter.Write([uint16]14)
+        $resWriter.Write([uint16]0xFFFF)
+        $resWriter.Write([uint16]1)
+        $resWriter.Write([uint32]0)
+        $resWriter.Write([uint16]0x1030)
+        $resWriter.Write([uint16]0)
+        $resWriter.Write([uint32]0)
+        $resWriter.Write([uint32]0)
+        $resWriter.Write($groupBytes)
+        $pad = (4 - ($groupBytes.Length -band 3)) -band 3
+        for ($p = 0; $p -lt $pad; $p++) { $resWriter.Write([byte]0) }
+        $resWriter.Flush()
+        [IO.File]::WriteAllBytes($iconRes, $resStream.ToArray())
+    }
+    finally {
+        $resWriter.Dispose()
+        $resStream.Dispose()
+    }
+    Invoke-Checked rustc @('--edition=2024', '--target=x86_64-pc-windows-msvc', '-C', 'target-feature=+crt-static', '-C', 'link-arg=/Brepro', '-C', 'link-arg=/INCREMENTAL:NO', '-C', "link-arg=$iconRes", '-O', '-o', $installer, 'packaging/windows/setup.rs')
     $receipt = [ordered]@{
         channel = $Channel
         version = $Version

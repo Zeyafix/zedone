@@ -1,24 +1,21 @@
 #![allow(unsafe_code)]
 
-use std::ffi::c_void;
-
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, POINT, WPARAM},
-        Graphics::Gdi::{
-            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
-            DeleteObject, GetDC, HBITMAP, ReleaseDC,
-        },
+        Foundation::{HINSTANCE, HWND, LPARAM, POINT, WPARAM},
+        System::LibraryLoader::GetModuleHandleW,
         UI::{
+            HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
             Shell::{
-                NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_SETVERSION,
+                NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
                 NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
             },
             WindowsAndMessaging::{
-                AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu,
-                GetCursorPos, HICON, ICONINFO, MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW,
-                RegisterWindowMessageW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
-                TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_APP, WM_NULL,
+                AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyIcon, DestroyMenu,
+                GetCursorPos, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, MF_GRAYED,
+                MF_SEPARATOR, MF_STRING, PostMessageW, RegisterWindowMessageW, SM_CXICON,
+                SM_CXSMICON, SM_CYICON, SM_CYSMICON, SetForegroundWindow, TPM_BOTTOMALIGN,
+                TPM_LEFTALIGN, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_APP, WM_NULL,
             },
         },
     },
@@ -29,7 +26,10 @@ pub const WM_ZEDONE_TRAY: u32 = WM_APP + 10;
 pub const ID_TRAY_OPEN: usize = 2001;
 pub const ID_TRAY_HIDE: usize = 2002;
 pub const ID_TRAY_STOP: usize = 2003;
+pub const ZEDONE_ICON_RESOURCE_ID: u16 = 1;
 const TRAY_UID: u32 = 1;
+const ICON_RESOURCE_VERSION: u32 = 0x0003_0000;
+const ZEDONE_ICO_BYTES: &[u8] = include_bytes!("../../../packaging/icons/ZeDone.ico");
 
 pub struct NativeTrayIcon {
     hwnd: HWND,
@@ -43,76 +43,120 @@ fn to_wide_z(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-pub(crate) fn create_zedone_icon() -> Result<HICON, String> {
-    const SIZE: i32 = 32;
-    let bmi = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: SIZE,
-            biHeight: -SIZE,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+fn select_ico_frame(ico: &[u8], target_width: i32, target_height: i32) -> Result<&[u8], String> {
+    if ico.len() < 6 {
+        return Err("ico_header_too_short".to_owned());
+    }
+    let reserved = u16::from_le_bytes([ico[0], ico[1]]);
+    let icon_type = u16::from_le_bytes([ico[2], ico[3]]);
+    let count = usize::from(u16::from_le_bytes([ico[4], ico[5]]));
+    if reserved != 0 || icon_type != 1 || count == 0 || ico.len() < 6 + count * 16 {
+        return Err("ico_directory_invalid".to_owned());
+    }
+    let target = target_width.max(target_height).max(1);
+    let mut best_ge: Option<(i32, &[u8])> = None;
+    let mut best_lt: Option<(i32, &[u8])> = None;
 
-    unsafe {
-        let hdc = GetDC(None);
-        let mut bits: *mut c_void = std::ptr::null_mut();
-        let color_bmp = CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
-            .map_err(|e| format!("dib_failed: {e}"))?;
-        let _ = ReleaseDC(None, hdc);
-
-        if bits.is_null() {
-            let _ = DeleteObject(color_bmp.into());
-            return Err("dib_bits_null".to_owned());
+    for index in 0..count {
+        let entry = &ico[6 + index * 16..6 + (index + 1) * 16];
+        let width = if entry[0] == 0 {
+            256
+        } else {
+            i32::from(entry[0])
+        };
+        let height = if entry[1] == 0 {
+            256
+        } else {
+            i32::from(entry[1])
+        };
+        let size = usize::try_from(u32::from_le_bytes([
+            entry[8], entry[9], entry[10], entry[11],
+        ]))
+        .map_err(|_| "ico_size_overflow".to_owned())?;
+        let offset = usize::try_from(u32::from_le_bytes([
+            entry[12], entry[13], entry[14], entry[15],
+        ]))
+        .map_err(|_| "ico_offset_overflow".to_owned())?;
+        let end = offset
+            .checked_add(size)
+            .ok_or_else(|| "ico_range_overflow".to_owned())?;
+        let payload = ico
+            .get(offset..end)
+            .ok_or_else(|| "ico_payload_truncated".to_owned())?;
+        let dim = width.max(height);
+        if dim >= target {
+            if best_ge.is_none_or(|(best_dim, _)| dim < best_dim) {
+                best_ge = Some((dim, payload));
+            }
+        } else if best_lt.is_none_or(|(best_dim, _)| dim > best_dim) {
+            best_lt = Some((dim, payload));
         }
+    }
 
-        let pixels = std::slice::from_raw_parts_mut(bits as *mut u8, (SIZE * SIZE * 4) as usize);
-        for y in 0..SIZE {
-            for x in 0..SIZE {
-                let stroke = (7..=24).contains(&x)
-                    && ((7..=10).contains(&y)
-                        || (21..=24).contains(&y)
-                        || (7..=24).contains(&y) && (x + y - 31).abs() <= 2);
-                let idx = ((y * SIZE + x) * 4) as usize;
-                let (b, g, r, a) = if stroke {
-                    (185u8, 210u8, 134u8, 255u8)
-                } else {
-                    (40u8, 36u8, 32u8, 255u8)
-                };
-                pixels[idx] = b;
-                pixels[idx + 1] = g;
-                pixels[idx + 2] = r;
-                pixels[idx + 3] = a;
+    best_ge
+        .or(best_lt)
+        .map(|(_, payload)| payload)
+        .ok_or_else(|| "ico_empty".to_owned())
+}
+
+pub(crate) fn system_icon_dimensions(dpi: u32, small: bool) -> (i32, i32) {
+    let effective_dpi = if dpi == 0 { 96 } else { dpi };
+    let (cx_metric, cy_metric) = if small {
+        (SM_CXSMICON, SM_CYSMICON)
+    } else {
+        (SM_CXICON, SM_CYICON)
+    };
+    let cx = unsafe { GetSystemMetricsForDpi(cx_metric, effective_dpi) };
+    let cy = unsafe { GetSystemMetricsForDpi(cy_metric, effective_dpi) };
+    if cx > 0 && cy > 0 {
+        (cx, cy)
+    } else {
+        let base = if small { 16 } else { 32 };
+        let scaled = ((base * effective_dpi as i32) + 48) / 96;
+        (scaled.max(16), scaled.max(16))
+    }
+}
+
+pub(crate) fn load_zedone_icon(width: i32, height: i32) -> Result<HICON, String> {
+    let width = width.max(1);
+    let height = height.max(1);
+    unsafe {
+        if let Ok(module) = GetModuleHandleW(None) {
+            let hinstance: HINSTANCE = module.into();
+            if let Ok(handle) = LoadImageW(
+                Some(hinstance),
+                PCWSTR(usize::from(ZEDONE_ICON_RESOURCE_ID) as *const u16),
+                IMAGE_ICON,
+                width,
+                height,
+                LR_DEFAULTCOLOR,
+            ) && !handle.0.is_null()
+            {
+                return Ok(HICON(handle.0));
             }
         }
-
-        let mask_bmp: HBITMAP = CreateBitmap(SIZE, SIZE, 1, 1, None);
-        if mask_bmp.0.is_null() {
-            let _ = DeleteObject(color_bmp.into());
-            return Err("mask_bmp_failed".to_owned());
-        }
-
-        let info = ICONINFO {
-            fIcon: true.into(),
-            xHotspot: 0,
-            yHotspot: 0,
-            hbmMask: mask_bmp,
-            hbmColor: color_bmp,
-        };
-        let icon = CreateIconIndirect(&info).map_err(|e| format!("create_icon: {e}"));
-        let _ = DeleteObject(color_bmp.into());
-        let _ = DeleteObject(mask_bmp.into());
-        icon
+        let frame = select_ico_frame(ZEDONE_ICO_BYTES, width, height)?;
+        CreateIconFromResourceEx(
+            frame,
+            true,
+            ICON_RESOURCE_VERSION,
+            width,
+            height,
+            LR_DEFAULTCOLOR,
+        )
+        .map_err(|e| format!("create_icon_from_resource: {e}"))
     }
+}
+
+pub(crate) fn load_zedone_icon_for_dpi(dpi: u32, small: bool) -> Result<HICON, String> {
+    let (width, height) = system_icon_dimensions(dpi, small);
+    load_zedone_icon(width, height)
 }
 
 impl NativeTrayIcon {
     pub fn create(hwnd: HWND, tooltip: &str) -> Result<Self, String> {
-        let hicon = create_zedone_icon()?;
+        let dpi = unsafe { GetDpiForWindow(hwnd) };
+        let hicon = load_zedone_icon_for_dpi(dpi, true)?;
         let taskbar_created_msg = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
         let mut tray = Self {
             hwnd,
@@ -143,6 +187,25 @@ impl NativeTrayIcon {
             let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
         }
         self.added = true;
+        Ok(())
+    }
+
+    pub fn update_dpi(&mut self, dpi: u32) -> Result<(), String> {
+        let new_icon = load_zedone_icon_for_dpi(dpi, true)?;
+        let old_icon = std::mem::replace(&mut self.hicon, new_icon);
+        if self.added {
+            let mut data = self.notify_data();
+            data.uFlags = NIF_ICON;
+            data.hIcon = self.hicon;
+            unsafe {
+                let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+            }
+        }
+        if !old_icon.0.is_null() {
+            unsafe {
+                let _ = DestroyIcon(old_icon);
+            }
+        }
         Ok(())
     }
 
@@ -210,6 +273,37 @@ impl Drop for NativeTrayIcon {
         if !self.hicon.0.is_null() {
             unsafe {
                 let _ = DestroyIcon(self.hicon);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_ico_contains_standard_and_hidpi_frames() {
+        let count = usize::from(u16::from_le_bytes([
+            ZEDONE_ICO_BYTES[4],
+            ZEDONE_ICO_BYTES[5],
+        ]));
+        assert_eq!(count, 9);
+        for size in [16, 20, 24, 32, 40, 48, 64, 128, 256] {
+            let frame = select_ico_frame(ZEDONE_ICO_BYTES, size, size).unwrap();
+            assert!(!frame.is_empty());
+        }
+    }
+
+    #[test]
+    fn loads_native_brand_icons_across_dpi_scales() {
+        for dpi in [96u32, 120, 144, 192] {
+            for small in [true, false] {
+                let icon = load_zedone_icon_for_dpi(dpi, small).unwrap();
+                assert!(!icon.0.is_null());
+                unsafe {
+                    let _ = DestroyIcon(icon);
+                }
             }
         }
     }

@@ -72,7 +72,7 @@ use crate::{
         renderer::Direct2dRenderer,
         tray_icon::{
             ID_TRAY_HIDE, ID_TRAY_OPEN, ID_TRAY_STOP, NativeTrayIcon, WM_ZEDONE_TRAY,
-            create_zedone_icon,
+            load_zedone_icon_for_dpi,
         },
     },
 };
@@ -313,6 +313,72 @@ struct ActiveHost {
     tray: Option<NativeTrayIcon>,
 }
 
+struct WindowIcons {
+    small: Option<HICON>,
+    big: Option<HICON>,
+}
+
+impl WindowIcons {
+    fn empty() -> Self {
+        Self {
+            small: None,
+            big: None,
+        }
+    }
+
+    fn apply(&mut self, hwnd: HWND, dpi: u32) {
+        let next_small = load_zedone_icon_for_dpi(dpi, true).ok();
+        let next_big = load_zedone_icon_for_dpi(dpi, false).ok();
+        let prev_small = if let Some(icon) = next_small {
+            unsafe {
+                let _ = SendMessageW(
+                    hwnd,
+                    WM_SETICON,
+                    Some(WPARAM(ICON_SMALL_TYPE)),
+                    Some(LPARAM(icon.0 as isize)),
+                );
+            }
+            self.small.replace(icon)
+        } else {
+            None
+        };
+        let prev_big = if let Some(icon) = next_big {
+            unsafe {
+                let _ = SendMessageW(
+                    hwnd,
+                    WM_SETICON,
+                    Some(WPARAM(ICON_BIG_TYPE)),
+                    Some(LPARAM(icon.0 as isize)),
+                );
+            }
+            self.big.replace(icon)
+        } else {
+            None
+        };
+        unsafe {
+            if let Some(icon) = prev_small {
+                let _ = DestroyIcon(icon);
+            }
+            if let Some(icon) = prev_big {
+                let _ = DestroyIcon(icon);
+            }
+        }
+    }
+}
+
+impl Drop for WindowIcons {
+    fn drop(&mut self) {
+        unsafe {
+            if let Some(icon) = self.small.take() {
+                let _ = DestroyIcon(icon);
+            }
+            if let Some(icon) = self.big.take() {
+                let _ = DestroyIcon(icon);
+            }
+        }
+    }
+}
+
 struct WindowHost {
     hwnd: Cell<HWND>,
     title: String,
@@ -323,6 +389,7 @@ struct WindowHost {
     paint_count: Arc<AtomicU64>,
     renderer: RefCell<Direct2dRenderer>,
     editor: RefCell<NativeEditorControls>,
+    icons: RefCell<WindowIcons>,
     active: RefCell<Option<ActiveHost>>,
     metrics: Cell<ViewportMetrics>,
     drag: Cell<DragState>,
@@ -1014,6 +1081,15 @@ unsafe extern "system" fn wnd_proc(
                 if let Ok(mut editor) = host.editor.try_borrow_mut() {
                     editor.update_dpi(updated.dpi);
                 }
+                if let Ok(mut icons) = host.icons.try_borrow_mut() {
+                    icons.apply(hwnd, new_dpi as u32);
+                }
+                if let Ok(mut active_guard) = host.active.try_borrow_mut()
+                    && let Some(active) = active_guard.as_mut()
+                    && let Some(tray) = active.tray.as_mut()
+                {
+                    let _ = tray.update_dpi(new_dpi as u32);
+                }
                 host.sync_viewport_into_engine();
             }
             LRESULT(0)
@@ -1317,6 +1393,7 @@ where
         paint_count: Arc::new(AtomicU64::new(0)),
         renderer: RefCell::new(renderer),
         editor: RefCell::new(NativeEditorControls::empty()),
+        icons: RefCell::new(WindowIcons::empty()),
         active: RefCell::new(None),
         metrics: Cell::new(ViewportMetrics {
             width_px: 1280,
@@ -1349,26 +1426,10 @@ where
     };
 
     host.hwnd.set(hwnd);
-    let window_icon: Option<HICON> = create_zedone_icon().ok();
-    if let Some(icon) = window_icon {
-        unsafe {
-            let _ = SendMessageW(
-                hwnd,
-                WM_SETICON,
-                Some(WPARAM(ICON_SMALL_TYPE)),
-                Some(LPARAM(icon.0 as isize)),
-            );
-            let _ = SendMessageW(
-                hwnd,
-                WM_SETICON,
-                Some(WPARAM(ICON_BIG_TYPE)),
-                Some(LPARAM(icon.0 as isize)),
-            );
-        }
-    }
-
     let dpi = unsafe { GetDpiForWindow(hwnd) };
-    let initial_dpi = if dpi > 0 { dpi as f32 } else { 96.0 };
+    let initial_dpi_u32 = if dpi > 0 { dpi } else { 96 };
+    let initial_dpi = initial_dpi_u32 as f32;
+    host.icons.borrow_mut().apply(hwnd, initial_dpi_u32);
     dpi_bits.store(initial_dpi.to_bits(), Ordering::Release);
     let mut client = RECT::default();
     unsafe {
@@ -1469,9 +1530,6 @@ where
     unsafe {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         let _ = DestroyWindow(hwnd);
-        if let Some(icon) = window_icon {
-            let _ = DestroyIcon(icon);
-        }
     }
 
     let join_res = worker.join().map_err(|_| "application worker failed");

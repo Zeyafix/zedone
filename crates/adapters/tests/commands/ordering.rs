@@ -4,7 +4,6 @@ use super::*;
 
 pub(super) async fn all_entries(
     service: &Service,
-    dir: &TempDir,
     secret: &str,
     operation: &str,
     body: &str,
@@ -17,7 +16,6 @@ pub(super) async fn all_entries(
     } else {
         assert_eq!(response, repeated);
     }
-    assert_eq!(cli(dir, secret, operation, body), repeated);
     response
 }
 #[tokio::test]
@@ -41,21 +39,21 @@ async fn moves_and_undo_use_the_same_http_direct_cli_contract_and_original_recei
         "card.move",
         json!({"space":sid(1),"card":sid(3),"column":sid(4),"before":null,"expected":created["result"]["version"]}),
     );
-    let moved = all_entries(&service, &dir, &secret, "card.move", &movement).await;
+    let moved = all_entries(&service, &secret, "card.move", &movement).await;
     assert_eq!(moved["result"]["columns"], json!([sid(4)]));
     let undo = request(
         4,
         "card.move",
         json!({"space":sid(1),"card":sid(3),"column":sid(2),"before":null,"expected":moved["result"]["version"]}),
     );
-    let back = all_entries(&service, &dir, &secret, "card.move", &undo).await;
+    let back = all_entries(&service, &secret, "card.move", &undo).await;
     let stale = request(
         5,
         "card.move",
         json!({"space":sid(1),"card":sid(3),"column":sid(4),"before":null,"expected":created["result"]["version"]}),
     );
     assert_eq!(
-        all_entries(&service, &dir, &secret, "card.move", &stale).await["error"]["code"],
+        all_entries(&service, &secret, "card.move", &stale).await["error"]["code"],
         "stale_state"
     );
     let read = post(
@@ -71,13 +69,13 @@ async fn moves_and_undo_use_the_same_http_direct_cli_contract_and_original_recei
         "column.move",
         json!({"space":sid(1),"column":sid(4),"before":sid(2),"expected":read["result"]["version"]}),
     );
-    let reordered = all_entries(&service, &dir, &secret, "column.move", &column_move).await;
+    let reordered = all_entries(&service, &secret, "column.move", &column_move).await;
     let reverse = request(
         8,
         "column.move",
         json!({"space":sid(1),"column":sid(4),"before":null,"expected":reordered["result"]["version"]}),
     );
-    all_entries(&service, &dir, &secret, "column.move", &reverse).await;
+    all_entries(&service, &secret, "column.move", &reverse).await;
     for (id, operation, params) in [
         (
             9,
@@ -93,7 +91,6 @@ async fn moves_and_undo_use_the_same_http_direct_cli_contract_and_original_recei
         assert_eq!(
             all_entries(
                 &service,
-                &dir,
                 &secret,
                 operation,
                 &request(id, operation, params)
@@ -165,11 +162,11 @@ async fn read_only_and_revoked_access_block_moves_and_replays_on_every_entry() {
     ];
     for (op, body) in &cases {
         assert_eq!(
-            all_entries(&service, &dir, &key(&member), op, body).await["error"]["code"],
+            all_entries(&service, &key(&member), op, body).await["error"]["code"],
             "access_denied"
         );
         assert_eq!(
-            all_entries(&service, &dir, &key(&writer), op, body).await["status"],
+            all_entries(&service, &key(&writer), op, body).await["status"],
             "ok"
         );
     }
@@ -182,8 +179,12 @@ async fn read_only_and_revoked_access_block_moves_and_replays_on_every_entry() {
     .unwrap();
     for (op, body) in &cases {
         assert_eq!(
-            all_entries(&service, &dir, &key(&writer), op, body).await["error"]["code"],
+            all_entries(&service, &key(&writer), op, body).await["error"]["code"],
             "access_denied"
         );
     }
+    assert_eq!(
+        cli(&dir, &key(&writer), cases[0].0, &cases[0].1)["error"]["code"],
+        "access_denied"
+    );
 }

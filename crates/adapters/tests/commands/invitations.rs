@@ -66,8 +66,8 @@ async fn invitations_share_http_direct_cli_replay_without_admitting_a_device_or_
                 &request(5, forbidden, json!({})),
                 &code
             )
-            .await["status"],
-            "error"
+            .await["error"]["code"],
+            "invalid_request"
         );
     }
     for parameters in [

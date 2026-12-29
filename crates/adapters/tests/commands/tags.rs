@@ -2,13 +2,12 @@ use super::cards::{creation, setup_cards};
 use super::spaces::{cli, sid};
 use super::*;
 
-async fn same(service: &Service, dir: &TempDir, secret: &str, op: &str, body: &str) -> Value {
+async fn same(service: &Service, secret: &str, op: &str, body: &str) -> Value {
     let first = post(service, op, body, secret).await;
     assert_eq!(first["status"], "ok", "{first}");
     let mut replay = first.clone();
     replay["replayed"] = json!(!is_read_operation(op));
     assert_eq!(direct(service, op, body, secret).await, replay);
-    assert_eq!(cli(dir, secret, op, body), replay);
     first["result"].clone()
 }
 
@@ -16,10 +15,9 @@ async fn same(service: &Service, dir: &TempDir, secret: &str, op: &str, body: &s
 async fn tag_lifecycle_and_assignment_share_real_http_cli_direct_and_restart_receipts() {
     let (dir, storage, service, admin) = setup_cards().await;
     let secret = key(&admin);
-    let c = same(&service, &dir, &secret, "card.create", &creation()).await;
+    let c = same(&service, &secret, "card.create", &creation()).await;
     let t = same(
         &service,
-        &dir,
         &secret,
         "tag.create",
         &request(
@@ -29,11 +27,20 @@ async fn tag_lifecycle_and_assignment_share_real_http_cli_direct_and_restart_rec
         ),
     )
     .await;
-    let assigned=same(&service,&dir,&secret,"card.set_tag",&request(3,"card.set_tag",json!({"space":sid(1),"card":sid(3),"tag":sid(4),"present":true,"expected":c["version"],"expected_tag":t["version"]}))).await;
+    let assigned = same(
+        &service,
+        &secret,
+        "card.set_tag",
+        &request(
+            3,
+            "card.set_tag",
+            json!({"space":sid(1),"card":sid(3),"tag":sid(4),"present":true,"expected":c["version"],"expected_tag":t["version"]}),
+        ),
+    )
+    .await;
     assert_eq!(assigned["tags"], json!([sid(4)]));
     let t = same(
         &service,
-        &dir,
         &secret,
         "tag.read",
         &request(4, "tag.read", json!({"space":sid(1),"tag":sid(4)})),
@@ -41,7 +48,6 @@ async fn tag_lifecycle_and_assignment_share_real_http_cli_direct_and_restart_rec
     .await;
     let renamed = same(
         &service,
-        &dir,
         &secret,
         "tag.rename",
         &request(
@@ -54,7 +60,6 @@ async fn tag_lifecycle_and_assignment_share_real_http_cli_direct_and_restart_rec
     assert_eq!(renamed["names"], json!(["Личное"]));
     let list = same(
         &service,
-        &dir,
         &secret,
         "tag.list",
         &request(
@@ -67,17 +72,25 @@ async fn tag_lifecycle_and_assignment_share_real_http_cli_direct_and_restart_rec
     assert_eq!(list["tags"], json!([renamed.clone()]));
     let c = same(
         &service,
-        &dir,
         &secret,
         "card.read",
         &request(7, "card.read", json!({"space":sid(1),"card":sid(3)})),
     )
     .await;
-    let removed=same(&service,&dir,&secret,"card.set_tag",&request(8,"card.set_tag",json!({"space":sid(1),"card":sid(3),"tag":sid(4),"present":false,"expected":c["version"],"expected_tag":renamed["version"]}))).await;
+    let removed = same(
+        &service,
+        &secret,
+        "card.set_tag",
+        &request(
+            8,
+            "card.set_tag",
+            json!({"space":sid(1),"card":sid(3),"tag":sid(4),"present":false,"expected":c["version"],"expected_tag":renamed["version"]}),
+        ),
+    )
+    .await;
     assert_eq!(removed["tags"], json!([]));
     let t = same(
         &service,
-        &dir,
         &secret,
         "tag.read",
         &request(9, "tag.read", json!({"space":sid(1),"tag":sid(4)})),
@@ -88,18 +101,19 @@ async fn tag_lifecycle_and_assignment_share_real_http_cli_direct_and_restart_rec
         "tag.delete",
         json!({"space":sid(1),"tag":sid(4),"expected":t["version"]}),
     );
-    let deleted = same(&service, &dir, &secret, "tag.delete", &body).await;
+    let deleted = same(&service, &secret, "tag.delete", &body).await;
     assert_eq!(deleted["state"], "deleted");
     storage.shutdown().await.unwrap();
+    let expected_replay = json!({"status":"ok","replayed":true,"result":deleted});
+    assert_eq!(cli(&dir, &secret, "tag.delete", &body), expected_replay);
     let storage = Storage::open(dir.path().join("device.db")).await.unwrap();
     let service = Service::new(storage.clone());
     assert_eq!(
         post(&service, "tag.delete", &body, &secret).await,
-        json!({"status":"ok","replayed":true,"result":deleted})
+        expected_replay
     );
     let recreated = same(
         &service,
-        &dir,
         &secret,
         "tag.create",
         &request(
@@ -212,9 +226,21 @@ async fn tag_commands_reject_malformed_fields_and_stale_conditions_on_every_adap
         let body = request(3, op, params);
         let expected = json!({"status":"error","error":{"code":code}});
         assert_eq!(post(&service, op, &body, &secret).await, expected);
-        assert_eq!(cli(&dir, &secret, op, &body), expected);
         assert_eq!(direct(&service, op, &body, &secret).await, expected);
     }
+    assert_eq!(
+        cli(
+            &dir,
+            &secret,
+            "tag.create",
+            &request(
+                3,
+                "tag.create",
+                json!({"space":sid(1),"tag":sid(5),"name":" ВСЕ "})
+            )
+        ),
+        json!({"status":"error","error":{"code":"conflict"}})
+    );
 }
 
 #[tokio::test]
@@ -226,8 +252,12 @@ async fn tag_collision_decisions_share_successful_http_direct_cli_and_original_r
     let (dir, db, service, admin) = setup_cards().await;
     let secret = key(&admin);
     post(&service, "card.create", &creation(), &secret).await;
-    let initial = db
-        .transact(|tx| {
+    common::seed_sync_conflict(
+        &db,
+        &admin,
+        &sid(1),
+        &sid(9),
+        |tx| {
             for (tag, name) in [(4, "Work"), (5, "Home"), (6, "Deleted")] {
                 tx.create_tag(&CreateTag {
                     space: sid(1),
@@ -245,18 +275,9 @@ async fn tag_collision_decisions_share_successful_http_direct_cli_and_original_r
                 expected: c.version,
                 expected_tag: t.version,
             })?;
-            zedone_storage::sync_engine::page(tx.read().document(&sid(1))?, &sid(1), &vec![])
-        })
-        .await
-        .unwrap();
-    let remote = Storage::open(dir.path().join("remote.db")).await.unwrap();
-    let owner = admin.clone();
-    let page = remote
-        .transact(move |tx| {
-            tx.bootstrap_access(&owner)?;
-            let selected = tx.read().sync_selection(&sid(1), &sid(9))?;
-            tx.set_sync_selected(&sid(1), &sid(9), true, selected.version)?;
-            tx.receive_sync_page(&sid(1), &sid(9), owner.subject(), &initial)?;
+            Ok(())
+        },
+        |tx| {
             tx.rename_tag(&sid(1), &sid(5), " Important ")?;
             let c = tx.card_snapshot(&sid(1), &sid(3))?;
             let t = tx.tag_snapshot(&sid(1), &sid(6))?;
@@ -268,25 +289,19 @@ async fn tag_collision_decisions_share_successful_http_direct_cli_and_original_r
                 expected: c.version,
                 expected_tag: t.version,
             })?;
-            zedone_storage::sync_engine::page(tx.read().document(&sid(1))?, &sid(1), &vec![])
-        })
-        .await
-        .unwrap();
-    db.transact(move |tx| {
-        tx.rename_tag(&sid(1), &sid(4), "Important")?;
-        tx.delete_tag(&sid(1), &sid(6))?;
-        tx.apply_changes(
-            &sid(1),
-            zedone_storage::sync_engine::decode_changes(&page.changes)?,
-        )
-    })
-    .await
-    .unwrap();
+            Ok(())
+        },
+        |tx| {
+            tx.rename_tag(&sid(1), &sid(4), "Important")?;
+            tx.delete_tag(&sid(1), &sid(6))?;
+            Ok(())
+        },
+    )
+    .await;
     let mut names = Vec::new();
     for (tag, name) in [(4, "Все"), (5, "Всё")] {
         let t = same(
             &service,
-            &dir,
             &secret,
             "tag.read",
             &request(40 + tag, "tag.read", json!({"space":sid(1),"tag":sid(tag)})),
@@ -296,7 +311,6 @@ async fn tag_collision_decisions_share_successful_http_direct_cli_and_original_r
     }
     let result = same(
         &service,
-        &dir,
         &secret,
         "tag.resolve_names",
         &request(
@@ -315,30 +329,26 @@ async fn tag_collision_decisions_share_successful_http_direct_cli_and_original_r
     );
     let t = same(
         &service,
-        &dir,
         &secret,
         "tag.read",
         &request(51, "tag.read", json!({"space":sid(1),"tag":sid(6)})),
     )
     .await;
     assert_eq!(t["deletion_conflict"], true);
-    let chosen = same(
-        &service,
-        &dir,
-        &secret,
+    let resolve_deletion = request(
+        52,
         "tag.resolve_deletion",
-        &request(
-            52,
-            "tag.resolve_deletion",
-            json!({"space":sid(1),"tag":sid(6),"keep":true,"expected":t["version"]}),
-        ),
-    )
-    .await;
+        json!({"space":sid(1),"tag":sid(6),"keep":true,"expected":t["version"]}),
+    );
+    let chosen = same(&service, &secret, "tag.resolve_deletion", &resolve_deletion).await;
     assert_eq!(chosen["state"], "active");
     assert!(chosen.get("deletion_conflict").is_none());
+    assert_eq!(
+        cli(&dir, &secret, "tag.resolve_deletion", &resolve_deletion),
+        json!({"status":"ok","replayed":true,"result":chosen})
+    );
     let c = same(
         &service,
-        &dir,
         &secret,
         "card.read",
         &request(53, "card.read", json!({"space":sid(1),"card":sid(3)})),

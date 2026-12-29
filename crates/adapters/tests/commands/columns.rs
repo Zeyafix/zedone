@@ -272,12 +272,24 @@ async fn column_decoding_rights_and_receipt_authorization_are_identical_at_every
         let body = request(2, "column.create", params);
         let denied = post(&service, "column.create", &body, &secret).await;
         assert_eq!(denied["error"]["code"], "invalid_request");
-        assert_eq!(cli(&dir, &secret, "column.create", &body), denied);
         assert_eq!(
             direct(&service, "column.create", &body, &secret).await,
             denied
         );
     }
+    assert_eq!(
+        cli(
+            &dir,
+            &secret,
+            "column.create",
+            &request(
+                2,
+                "column.create",
+                json!({"space":sid(1),"column":"0".repeat(32),"name":"No"})
+            )
+        )["error"]["code"],
+        "invalid_request"
+    );
     let duplicate = creation.replace(
         "\"name\":\"Base\"",
         "\"name\":\"Base\",\"name\":\"Override\"",

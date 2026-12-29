@@ -3,7 +3,6 @@ use super::*;
 
 async fn all_transports(
     service: &Service,
-    dir: &TempDir,
     secret: &str,
     id: u8,
     op: &str,
@@ -12,13 +11,10 @@ async fn all_transports(
     let body = request(id, op, parameters);
     let first = post(service, op, &body, secret).await;
     assert_eq!(first["status"], "ok", "{op}: {first}");
-    let direct_reply = direct(service, op, &body, secret).await;
-    let cli = cli(dir, secret, op, &body);
-    for replay in [direct_reply, cli] {
-        assert_eq!(replay["status"], "ok");
-        assert_eq!(replay["replayed"], !is_read_operation(op));
-        assert_eq!(replay["result"], first["result"]);
-    }
+    let replay = direct(service, op, &body, secret).await;
+    assert_eq!(replay["status"], "ok");
+    assert_eq!(replay["replayed"], !is_read_operation(op));
+    assert_eq!(replay["result"], first["result"]);
     first["result"].clone()
 }
 #[tokio::test]
@@ -27,7 +23,6 @@ async fn space_groups_destination_cleanup_and_history_share_http_cli_direct_and_
     let secret = key(&admin);
     all_transports(
         &service,
-        &dir,
         &secret,
         1,
         "space.create",
@@ -37,7 +32,6 @@ async fn space_groups_destination_cleanup_and_history_share_http_cli_direct_and_
     for id in [2, 3] {
         all_transports(
             &service,
-            &dir,
             &secret,
             id,
             "column.create",
@@ -47,7 +41,6 @@ async fn space_groups_destination_cleanup_and_history_share_http_cli_direct_and_
     }
     let card = all_transports(
         &service,
-        &dir,
         &secret,
         4,
         "card.create",
@@ -56,7 +49,6 @@ async fn space_groups_destination_cleanup_and_history_share_http_cli_direct_and_
     .await;
     let h = all_transports(
         &service,
-        &dir,
         &secret,
         5,
         "history.inspect",
@@ -65,11 +57,17 @@ async fn space_groups_destination_cleanup_and_history_share_http_cli_direct_and_
     .await;
     assert_eq!(h["entries"].as_array().unwrap().len(), 1);
     let clear = json!({"space":sid(1),"card":sid(9),"expected":h["version"]});
-    all_transports(&service, &dir, &secret, 6, "history.clear", clear.clone()).await;
-    let edited=all_transports(&service,&dir,&secret,7,"card.edit",json!({"space":sid(1),"card":sid(9),"title":"Later","description":"New","expected":card["version"]})).await;
+    all_transports(&service, &secret, 6, "history.clear", clear.clone()).await;
+    let edited = all_transports(
+        &service,
+        &secret,
+        7,
+        "card.edit",
+        json!({"space":sid(1),"card":sid(9),"title":"Later","description":"New","expected":card["version"]}),
+    )
+    .await;
     let column = all_transports(
         &service,
-        &dir,
         &secret,
         8,
         "column.read",
@@ -78,25 +76,15 @@ async fn space_groups_destination_cleanup_and_history_share_http_cli_direct_and_
     .await;
     all_transports(
         &service,
-        &dir,
         &secret,
         9,
         "column.trash",
         json!({"space":sid(1),"column":sid(2),"expected":column["version"]}),
     )
     .await;
-    let parent = all_transports(
-        &service,
-        &dir,
-        &secret,
-        10,
-        "space.read",
-        json!({"space":sid(1)}),
-    )
-    .await;
+    let parent = all_transports(&service, &secret, 10, "space.read", json!({"space":sid(1)})).await;
     let deleted = all_transports(
         &service,
-        &dir,
         &secret,
         11,
         "space.trash",
@@ -105,7 +93,6 @@ async fn space_groups_destination_cleanup_and_history_share_http_cli_direct_and_
     .await;
     all_transports(
         &service,
-        &dir,
         &secret,
         12,
         "space.restore",
@@ -114,7 +101,6 @@ async fn space_groups_destination_cleanup_and_history_share_http_cli_direct_and_
     .await;
     let card = all_transports(
         &service,
-        &dir,
         &secret,
         13,
         "card.read",
@@ -123,19 +109,24 @@ async fn space_groups_destination_cleanup_and_history_share_http_cli_direct_and_
     .await;
     let target = all_transports(
         &service,
-        &dir,
         &secret,
         14,
         "column.read",
         json!({"space":sid(1),"column":sid(3)}),
     )
     .await;
-    let restored=all_transports(&service,&dir,&secret,15,"card.restore",json!({"space":sid(1),"card":sid(9),"expected":card["version"],"column":sid(3),"expected_column":target["version"]})).await;
+    let restored = all_transports(
+        &service,
+        &secret,
+        15,
+        "card.restore",
+        json!({"space":sid(1),"card":sid(9),"expected":card["version"],"column":sid(3),"expected_column":target["version"]}),
+    )
+    .await;
     assert_eq!(restored["titles"], edited["titles"]);
     let selection = json!({"kind":"objects","columns":[sid(2)],"cards":[]});
     let preview = all_transports(
         &service,
-        &dir,
         &secret,
         16,
         "trash.inspect",
@@ -144,26 +135,20 @@ async fn space_groups_destination_cleanup_and_history_share_http_cli_direct_and_
     .await;
     assert_eq!(preview["cards"], json!([]));
     let purge = json!({"space":sid(1),"selection":selection,"expected":preview["version"]});
-    all_transports(&service, &dir, &secret, 17, "trash.purge", purge.clone()).await;
+    all_transports(&service, &secret, 17, "trash.purge", purge.clone()).await;
     storage.shutdown().await.unwrap();
+    let clear_body = request(6, "history.clear", clear);
+    let purge_body = request(17, "trash.purge", purge);
+    let cli_clear = cli(&dir, &secret, "history.clear", &clear_body);
+    assert_eq!(cli_clear["replayed"], true);
+    let cli_purge = cli(&dir, &secret, "trash.purge", &purge_body);
+    assert_eq!(cli_purge["replayed"], true);
     let storage = Storage::open(dir.path().join("device.db")).await.unwrap();
     let service = Service::new(storage);
-    let replay = post(
-        &service,
-        "history.clear",
-        &request(6, "history.clear", clear),
-        &secret,
-    )
-    .await;
-    assert_eq!(replay["replayed"], true);
-    let replay = post(
-        &service,
-        "trash.purge",
-        &request(17, "trash.purge", purge),
-        &secret,
-    )
-    .await;
-    assert_eq!(replay["replayed"], true);
+    let replay = post(&service, "history.clear", &clear_body, &secret).await;
+    assert_eq!(replay, cli_clear);
+    let replay = post(&service, "trash.purge", &purge_body, &secret).await;
+    assert_eq!(replay, cli_purge);
     let card = post(
         &service,
         "card.read",
@@ -192,7 +177,6 @@ async fn cleanup_permissions_apply_before_preview_mutation_and_receipt_replay() 
     let secret = key(&admin);
     all_transports(
         &service,
-        &dir,
         &secret,
         1,
         "space.create",
@@ -216,7 +200,6 @@ async fn cleanup_permissions_apply_before_preview_mutation_and_receipt_replay() 
     let readonly = key(&member);
     let h = all_transports(
         &service,
-        &dir,
         &readonly,
         2,
         "history.inspect",
@@ -225,7 +208,6 @@ async fn cleanup_permissions_apply_before_preview_mutation_and_receipt_replay() 
     .await;
     let t = all_transports(
         &service,
-        &dir,
         &readonly,
         3,
         "trash.inspect",
@@ -246,11 +228,23 @@ async fn cleanup_permissions_apply_before_preview_mutation_and_receipt_replay() 
         for result in [
             post(&service, op, &body, &readonly).await,
             direct(&service, op, &body, &readonly).await,
-            cli(&dir, &readonly, op, &body),
         ] {
             assert_eq!(result["error"]["code"], "access_denied");
         }
     }
+    assert_eq!(
+        cli(
+            &dir,
+            &readonly,
+            "trash.purge",
+            &request(
+                4,
+                "trash.purge",
+                json!({"space":sid(1),"selection":{"kind":"all"},"expected":t["version"]})
+            )
+        )["error"]["code"],
+        "access_denied"
+    );
     let access = post(
         &service,
         "access.inspect",

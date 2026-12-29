@@ -284,11 +284,17 @@ async fn setup_http_refuses_browser_origins_bad_credentials_and_nonlocal_routes_
         &[("authorization", bearer)],
     )
     .await;
-    assert_eq!(public["status"], "error");
-    for parameters in [
-        json!({"action":"inspect","extra":true}),
-        json!({"action":"initialize","confirmed":false,"expected":view["result"]["version"]}),
-        json!({"action":"initialize","confirmed":true,"expected":vec![0;32]}),
+    assert_eq!(public["error"]["code"], "invalid_request");
+    for (parameters, expected_code) in [
+        (json!({"action":"inspect","extra":true}), "invalid_request"),
+        (
+            json!({"action":"initialize","confirmed":false,"expected":view["result"]["version"]}),
+            "invalid_request",
+        ),
+        (
+            json!({"action":"initialize","confirmed":true,"expected":vec![0;32]}),
+            "stale_state",
+        ),
     ] {
         assert_eq!(
             http_reply(
@@ -296,8 +302,8 @@ async fn setup_http_refuses_browser_origins_bad_credentials_and_nonlocal_routes_
                 request("installation.setup", 2, parameters),
                 &credentials
             )
-            .await["status"],
-            "error"
+            .await["error"]["code"],
+            expected_code
         );
     }
     assert_eq!(
@@ -306,8 +312,8 @@ async fn setup_http_refuses_browser_origins_bad_credentials_and_nonlocal_routes_
             vec![b' '; zedone_adapters::MAX_REQUEST_BYTES + 1],
             &credentials
         )
-        .await["status"],
-        "error"
+        .await["error"]["code"],
+        "invalid_request"
     );
     assert!(db.read(|ctx| ctx.initial_access_available()).await.unwrap());
     assert!(

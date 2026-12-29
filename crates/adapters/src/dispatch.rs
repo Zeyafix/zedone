@@ -942,52 +942,38 @@ impl CommandClient {
 
 #[cfg(test)]
 mod tests {
-    use super::{PostEffect, post_effect_for};
+    use super::{PostEffect, SERVICE_OPERATIONS, post_effect_for};
 
     #[test]
-    fn read_only_inspect_operations_do_not_notify_backups() {
-        for operation in [
-            "card.inspect_tags",
-            "card.inspect_placements",
-            "card.read",
-            "card.list",
-            "card.history",
-            "card.search",
-            "column.inspect_positions",
-            "column.read",
-            "column.list",
-            "space.read",
-            "space.list",
-            "space.export",
-            "tag.read",
-            "tag.list",
-            "space.recovery.inspect",
-            "space.recovery.inspect_missing",
-            "space.recovery.read_backup",
-            "space.backups.inspect",
-            "space.backups.read",
-            "backups.folders",
-            "backups.location.inspect",
-            "backups.catalog",
-            "backups.catalog.read",
-            "sync.inspect",
-            "sync.catalog",
-            "sync.pull",
-            "access.inspect",
-            "access.list",
-            "invitation.inspect",
-            "invitation.list",
-            "pairing.inspect",
-            "pairing.list",
-            "trash.inspect",
-            "history.inspect",
-            "updates.execute",
-        ] {
-            assert_eq!(
-                post_effect_for(operation),
-                Some(PostEffect::None),
-                "{operation}"
-            );
+    fn every_service_operation_has_expected_backup_post_effect() {
+        for &operation in SERVICE_OPERATIONS {
+            let effect = post_effect_for(operation).expect(operation);
+            let is_read_or_non_backup_state = matches!(
+                operation,
+                "updates.execute"
+                    | "backups.folder.forget"
+                    | "backups.location.cleanup"
+                    | "archive.upload.write"
+                    | "archive.upload.abort"
+            ) || operation.ends_with(".read")
+                || operation.ends_with(".list")
+                || operation.ends_with(".inspect")
+                || operation.ends_with(".inspect_positions")
+                || operation.ends_with(".inspect_placements")
+                || operation.ends_with(".inspect_tags")
+                || operation.ends_with(".inspect_missing")
+                || operation.ends_with(".read_backup")
+                || operation.ends_with(".history")
+                || operation.ends_with(".search")
+                || operation.ends_with(".export")
+                || operation.ends_with(".catalog")
+                || operation.ends_with(".folders")
+                || operation.ends_with(".pull");
+            if is_read_or_non_backup_state {
+                assert_eq!(effect, PostEffect::None, "{operation}");
+            } else {
+                assert_ne!(effect, PostEffect::None, "{operation}");
+            }
         }
     }
 }

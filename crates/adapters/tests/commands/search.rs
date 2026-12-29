@@ -45,12 +45,24 @@ async fn search_has_one_strict_contract_and_receipts_on_http_direct_cli_and_rest
             post(&service, "card.search", &body, &secret).await,
             expected
         );
-        assert_eq!(cli(&dir, &secret, "card.search", &body), expected);
         assert_eq!(
             direct(&service, "card.search", &body, &secret).await,
             expected
         );
     }
+    assert_eq!(
+        cli(
+            &dir,
+            &secret,
+            "card.search",
+            &request(
+                20,
+                "card.search",
+                json!({"query":"","scope":{"kind":"space"}})
+            )
+        ),
+        json!({"status":"error","error":{"code":"invalid_request"}})
+    );
     storage.shutdown().await.unwrap();
     let storage = Storage::open(dir.path().join("device.db")).await.unwrap();
     let service = Service::new(storage.clone());

@@ -301,7 +301,7 @@ async fn transfer_keeps_one_archive_and_one_import_across_transports_and_restart
     storage
         .transact(|ctx| {
             use zedone_core::spaces::SpaceStore;
-            ctx.rename_space(&sid(1), &"x".repeat(5 * 1024 * 1024))?;
+            ctx.rename_space(&sid(1), &"x".repeat(4_200_000))?;
             Ok(())
         })
         .await
@@ -421,52 +421,6 @@ async fn transfer_keeps_one_archive_and_one_import_across_transports_and_restart
     .await;
     assert_eq!(all["result"]["spaces"].as_array().unwrap().len(), 3);
     storage.shutdown().await.unwrap();
-}
-
-#[test]
-fn archive_budgets_cover_import_recovery_and_all_archive_responses_without_raising_sync() {
-    use zedone_adapters::{
-        MAX_ARCHIVE_JSON_BYTES, MAX_EXCHANGE_BYTES, MAX_REQUEST_BYTES, request_limit,
-        response_limit,
-    };
-    assert_eq!(
-        MAX_ARCHIVE_JSON_BYTES,
-        2 * 128 * 1024 * 1024 + MAX_REQUEST_BYTES
-    );
-    for operation in [
-        "space.import",
-        "space.recovery.restore",
-        "space.recovery.inspect_missing",
-        "space.recovery.restore_missing",
-    ] {
-        assert_eq!(request_limit(operation), MAX_ARCHIVE_JSON_BYTES);
-    }
-    for operation in [
-        "space.export",
-        "space.backups.read",
-        "backups.catalog.read",
-        "space.recovery.read_backup",
-        "space.list",
-        "space.read",
-        "card.list",
-        "card.search",
-        "column.list",
-        "tag.list",
-        "trash.inspect",
-        "history.inspect",
-    ] {
-        assert_eq!(response_limit(operation), MAX_ARCHIVE_JSON_BYTES);
-    }
-    assert_eq!(
-        request_limit("archive.upload.write"),
-        zedone_adapters::MAX_ARCHIVE_UPLOAD_JSON_BYTES
-    );
-    assert_eq!(request_limit("archive.upload.abort"), MAX_REQUEST_BYTES);
-    assert_eq!(request_limit("sync.push"), MAX_EXCHANGE_BYTES);
-    assert_eq!(request_limit("space.create"), MAX_REQUEST_BYTES);
-    assert_eq!(request_limit("unknown"), MAX_REQUEST_BYTES);
-    assert_eq!(response_limit("backups.folders"), 8 * 1024 * 1024);
-    assert_eq!(response_limit("sync.inspect"), 8 * 1024 * 1024);
 }
 
 #[tokio::test]

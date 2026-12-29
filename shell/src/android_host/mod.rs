@@ -297,7 +297,7 @@ impl HostBridge for AndroidBridge {
 }
 
 enum ActorMsg {
-    Attach(std_mpsc::SyncSender<Reply>),
+    Attach(bool, std_mpsc::SyncSender<Reply>),
     SetViewport(f32, f32, std_mpsc::SyncSender<Reply>),
     RenderIfDirty(std_mpsc::SyncSender<Reply>),
     RenderForce(std_mpsc::SyncSender<Reply>),
@@ -308,6 +308,7 @@ enum ActorMsg {
     ActivateFocused(std_mpsc::SyncSender<Reply>),
     BackPressed(std_mpsc::SyncSender<Reply>),
     SetTheme(bool, std_mpsc::SyncSender<Reply>),
+    SetSystemTheme(bool, std_mpsc::SyncSender<Reply>),
     SetFontScale(f32, std_mpsc::SyncSender<Reply>),
     EditorTextChanged(i32, String, std_mpsc::SyncSender<Reply>),
     EditorAction(i32, std_mpsc::SyncSender<Reply>),
@@ -757,6 +758,9 @@ impl ActorState {
             "backup_folder": self.session.engine.backup_folder_label.as_deref().unwrap_or(""),
             "status_message": self.session.engine.status_message,
             "theme": self.session.engine.theme.label(),
+            "theme_preference": self.session.engine.theme_preference.as_str(),
+            "system_theme": self.session.engine.system_theme.as_str(),
+            "resolved_theme": self.session.engine.resolved_theme().as_str(),
         })
         .to_string()
     }
@@ -775,7 +779,11 @@ static HOST: Mutex<Option<HostClient>> = Mutex::new(None);
 pub struct AndroidNativeHost;
 
 impl AndroidNativeHost {
-    pub fn open_or_attach(files_dir: String, app_title: String) -> Option<Vec<u8>> {
+    pub fn open_or_attach(
+        files_dir: String,
+        app_title: String,
+        system_dark: bool,
+    ) -> Option<Vec<u8>> {
         let existing_tx = {
             let guard = HOST.lock().ok()?;
             guard.as_ref().and_then(|client| {
@@ -788,7 +796,7 @@ impl AndroidNativeHost {
         };
         if let Some(tx) = existing_tx {
             let (rtx, rrx) = std_mpsc::sync_channel(1);
-            if tx.send(ActorMsg::Attach(rtx)).is_ok()
+            if tx.send(ActorMsg::Attach(system_dark, rtx)).is_ok()
                 && let Ok(reply) = rrx.recv()
             {
                 dispatch_effects(reply.effects);
@@ -823,6 +831,11 @@ impl AndroidNativeHost {
                     let mut session =
                         NativeSession::new(app_title, shell.command_client(), client_state);
                     session.engine.show_hide_button = false;
+                    session.set_system_theme(if system_dark {
+                        Theme::Dark
+                    } else {
+                        Theme::Light
+                    });
 
                     let mut actor = ActorState {
                         shell,
@@ -861,7 +874,12 @@ impl AndroidNativeHost {
                             }
                         };
                         match msg {
-                            ActorMsg::Attach(reply) => {
+                            ActorMsg::Attach(system_dark, reply) => {
+                                actor.session.set_system_theme(if system_dark {
+                                    Theme::Dark
+                                } else {
+                                    Theme::Light
+                                });
                                 let _ = reply.send(Reply::frame(Some(actor.render_force())));
                             }
                             ActorMsg::SetViewport(w, h, reply) => {
@@ -922,6 +940,14 @@ impl AndroidNativeHost {
                             }
                             ActorMsg::SetTheme(dark, reply) => {
                                 actor.session.set_theme(if dark {
+                                    Theme::Dark
+                                } else {
+                                    Theme::Light
+                                });
+                                let _ = reply.send(Reply::frame(actor.render_if_dirty()));
+                            }
+                            ActorMsg::SetSystemTheme(dark, reply) => {
+                                actor.session.set_system_theme(if dark {
                                     Theme::Dark
                                 } else {
                                     Theme::Light
@@ -1207,6 +1233,10 @@ impl LiveHandle {
 
     pub fn set_theme(&self, dark: bool) -> Option<Vec<u8>> {
         self.roundtrip(|r| ActorMsg::SetTheme(dark, r))
+    }
+
+    pub fn set_system_theme(&self, dark: bool) -> Option<Vec<u8>> {
+        self.roundtrip(|r| ActorMsg::SetSystemTheme(dark, r))
     }
 
     pub fn set_font_scale(&self, scale: f32) -> Option<Vec<u8>> {

@@ -485,12 +485,13 @@ pub unsafe extern "C" fn Java_app_zedone_local_NativeBridge_nativeOpenOrAttach(
     _class: JClass,
     files_dir: JString,
     app_title: JString,
+    system_dark: JBoolean,
 ) -> JByteArray {
     let Some(files) = (unsafe { read_jstring(env, files_dir) }) else {
         return ptr::null_mut();
     };
     let title = unsafe { read_jstring(env, app_title) }.unwrap_or_else(|| "ZeDone".to_owned());
-    let bytes = AndroidNativeHost::open_or_attach(files, title);
+    let bytes = AndroidNativeHost::open_or_attach(files, title, system_dark != 0);
     unsafe { make_jbyte_array(env, bytes.as_deref()) }
 }
 
@@ -596,6 +597,16 @@ pub unsafe extern "C" fn Java_app_zedone_local_NativeBridge_nativeSetTheme(
     dark: JBoolean,
 ) -> JByteArray {
     let bytes = AndroidNativeHost::with_live(|host| host.set_theme(dark != 0));
+    unsafe { make_jbyte_array(env, bytes.as_deref()) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_app_zedone_local_NativeBridge_nativeSetSystemTheme(
+    env: JniEnv,
+    _class: JClass,
+    dark: JBoolean,
+) -> JByteArray {
+    let bytes = AndroidNativeHost::with_live(|host| host.set_system_theme(dark != 0));
     unsafe { make_jbyte_array(env, bytes.as_deref()) }
 }
 

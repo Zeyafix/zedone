@@ -772,12 +772,14 @@ test_suites:
     - historical-large-archives
     - workflow-guards
     - qr-and-markdown-units
+    - system-theme
     - windows-lifecycle-uia
     - windows-desktop-cli
     - windows-dialogs-secrets
     - windows-219-workloads
     - windows-setup-cleanup
     - windows-full-recovery
+    - windows-system-theme
     - android-secrets-lifecycle
     - android-snapshot-streams
     - android-backup-trees

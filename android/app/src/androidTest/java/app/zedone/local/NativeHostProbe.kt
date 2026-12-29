@@ -383,6 +383,45 @@ fun verifyNativeHost(instrumentation: Instrumentation, folderProbe: String?) {
         check(snap.getInt("font_scale_pct") != 100) { "Font scale did not change: ${snap.getInt("font_scale_pct")}" }
         main { activity.applyEncoded(NativeBridge.nativeSetFontScale(1.0f), "reset_scale") }
 
+        stage = "system-theme-and-override"
+        val initialNight = main {
+            (activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+        }
+        snap = snapshot()
+        check(snap.getString("theme_preference") == "system") { "Expected system theme preference, got ${snap.getString("theme_preference")}" }
+        check(snap.getString("resolved_theme") == if (initialNight) "dark" else "light") {
+            "Initial resolved theme did not match OS uiMode"
+        }
+        main { activity.applyEncoded(NativeBridge.nativeSetSystemTheme(!initialNight), "sys_theme_flip") }
+        snap = snapshot()
+        check(snap.getString("theme_preference") == "system")
+        check(snap.getString("resolved_theme") == if (!initialNight) "dark" else "light") {
+            "Live system theme change did not update resolved theme"
+        }
+        check(main { activity.boardView.frame!!.isDark } == !initialNight)
+        clickSemantic(activity, "Переключить тему:")
+        snap = snapshot()
+        val manualTheme = snap.getString("resolved_theme")
+        check(snap.getString("theme_preference") == manualTheme) { "Manual toggle did not set explicit override" }
+        main { activity.applyEncoded(NativeBridge.nativeSetSystemTheme(initialNight), "sys_theme_under_override") }
+        snap = snapshot()
+        check(snap.getString("resolved_theme") == manualTheme) { "System theme change overwrote manual override" }
+        var returnedToSystem = false
+        repeat(3) {
+            if (!returnedToSystem) {
+                clickSemantic(activity, "Переключить тему:")
+                snap = snapshot()
+                if (snap.getString("theme_preference") == "system") {
+                    returnedToSystem = true
+                }
+            }
+        }
+        check(returnedToSystem) { "Could not reversibly return to system theme" }
+        check(snap.getString("resolved_theme") == if (initialNight) "dark" else "light") {
+            "Returning to system mode did not adopt latest system theme"
+        }
+
         stage = "saf-cancel-and-invalid-archive"
         main {
             activity.applyEncoded(NativeBridge.nativeSafFolderResult(1, null), "saf_folder_cancel")

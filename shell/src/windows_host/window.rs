@@ -13,7 +13,7 @@ use std::{
 
 use windows::{
     Win32::{
-        Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Foundation::{ERROR_SUCCESS, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::{
             Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
             Gdi::{
@@ -23,6 +23,7 @@ use windows::{
         System::{
             Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
             LibraryLoader::GetModuleHandleW,
+            Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
         },
         UI::{
             Accessibility::{
@@ -52,8 +53,8 @@ use windows::{
                 WINDOW_EX_STYLE, WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
                 WM_DPICHANGED, WM_ENDSESSION, WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN,
                 WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
-                WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_TIMER,
-                WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
+                WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WM_RBUTTONUP, WM_SETICON, WM_SETTINGCHANGE,
+                WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
             },
         },
     },
@@ -101,6 +102,7 @@ pub struct LiveWindowHandle {
     pub app: Arc<Application>,
     pub runtime: tokio::runtime::Handle,
     tray_active: Arc<AtomicBool>,
+    dark_titlebar: Arc<AtomicBool>,
     dpi_bits: Arc<AtomicU32>,
     paint_count: Arc<AtomicU64>,
 }
@@ -116,6 +118,22 @@ impl LiveWindowHandle {
 
     pub fn tray_active(&self) -> bool {
         self.tray_active.load(Ordering::Acquire)
+    }
+
+    pub fn dark_titlebar(&self) -> bool {
+        self.dark_titlebar.load(Ordering::Acquire)
+    }
+
+    pub fn simulate_system_theme_change(&self) {
+        let param = to_wide_z("ImmersiveColorSet");
+        unsafe {
+            let _ = SendMessageW(
+                self.raw_hwnd(),
+                WM_SETTINGCHANGE,
+                Some(WPARAM(0)),
+                Some(LPARAM(param.as_ptr() as isize)),
+            );
+        }
     }
 
     pub fn current_dpi(&self) -> f32 {
@@ -385,6 +403,7 @@ struct WindowHost {
     shared_frame: Arc<RwLock<Option<Frame>>>,
     cross: Arc<CrossThreadBridge>,
     tray_active: Arc<AtomicBool>,
+    dark_titlebar: Arc<AtomicBool>,
     dpi_bits: Arc<AtomicU32>,
     paint_count: Arc<AtomicU64>,
     renderer: RefCell<Direct2dRenderer>,
@@ -394,6 +413,8 @@ struct WindowHost {
     metrics: Cell<ViewportMetrics>,
     drag: Cell<DragState>,
     flags: Cell<HostFlags>,
+    system_theme: Cell<Theme>,
+    theme_source: Box<dyn Fn() -> Theme>,
     taskbar_created_msg: Cell<u32>,
     worker_result: RefCell<std::result::Result<(), String>>,
 }
@@ -424,6 +445,7 @@ impl WindowHost {
         let mut flags = self.flags.get();
         if flags.applied_dark_bar != Some(is_dark) {
             apply_dark_titlebar(hwnd, is_dark);
+            self.dark_titlebar.store(is_dark, Ordering::Release);
             flags.applied_dark_bar = Some(is_dark);
             self.flags.set(flags);
         }
@@ -433,6 +455,32 @@ impl WindowHost {
         }
         unsafe {
             let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+    }
+
+    fn handle_system_theme_change(&self) {
+        let next = (self.theme_source)();
+        self.system_theme.set(next);
+        let updated = {
+            let Ok(mut active_guard) = self.active.try_borrow_mut() else {
+                return;
+            };
+            if let Some(active) = active_guard.as_mut() {
+                active.session.set_system_theme(next)
+            } else {
+                let is_dark = matches!(next, Theme::Dark);
+                let mut flags = self.flags.get();
+                if flags.applied_dark_bar != Some(is_dark) {
+                    apply_dark_titlebar(self.hwnd.get(), is_dark);
+                    self.dark_titlebar.store(is_dark, Ordering::Release);
+                    flags.applied_dark_bar = Some(is_dark);
+                    self.flags.set(flags);
+                }
+                false
+            }
+        };
+        if updated {
+            self.sync_ui(false);
         }
     }
 
@@ -694,6 +742,7 @@ impl WindowHost {
             let _entered = runtime.enter();
             NativeSession::new(self.title.clone(), app.shell.command_client(), client_state)
         };
+        session.set_system_theme(self.system_theme.get());
         let metrics = self.metrics.get();
         let scale = (metrics.dpi / 96.0).max(0.5);
         session.engine.set_viewport(
@@ -708,6 +757,7 @@ impl WindowHost {
             app: app.clone(),
             runtime: runtime.clone(),
             tray_active: self.tray_active.clone(),
+            dark_titlebar: self.dark_titlebar.clone(),
             dpi_bits: self.dpi_bits.clone(),
             paint_count: self.paint_count.clone(),
         };
@@ -921,6 +971,51 @@ impl WindowHost {
             active.session.persist_on_hide();
         }
     }
+}
+
+pub fn parse_apps_use_light_theme(value: Option<u32>) -> Theme {
+    match value {
+        Some(0) => Theme::Dark,
+        _ => Theme::Light,
+    }
+}
+
+pub fn detect_system_theme() -> Theme {
+    let mut data: u32 = 1;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut data as *mut u32 as *mut c_void),
+            Some(&mut size),
+        )
+    };
+    if status == ERROR_SUCCESS && size == std::mem::size_of::<u32>() as u32 {
+        parse_apps_use_light_theme(Some(data))
+    } else {
+        parse_apps_use_light_theme(None)
+    }
+}
+
+fn is_theme_setting_change(lparam: LPARAM) -> bool {
+    if lparam.0 == 0 {
+        return true;
+    }
+    let ptr = lparam.0 as *const u16;
+    let mut len = 0usize;
+    while len < 64 {
+        let unit = unsafe { *ptr.add(len) };
+        if unit == 0 {
+            break;
+        }
+        len += 1;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
+    String::from_utf16_lossy(slice).eq_ignore_ascii_case("ImmersiveColorSet")
 }
 
 fn to_wide_z(text: &str) -> Vec<u16> {
@@ -1311,6 +1406,12 @@ unsafe extern "system" fn wnd_proc(
             host.apply_ui_action(action);
             LRESULT(0)
         }
+        WM_SETTINGCHANGE => {
+            if is_theme_setting_change(lparam) {
+                host.handle_system_theme_change();
+            }
+            LRESULT(0)
+        }
         WM_CLOSE => {
             host.hide_window();
             LRESULT(0)
@@ -1346,8 +1447,23 @@ pub fn run_with_ready_hook<F>(
 where
     F: FnOnce(LiveWindowHandle) + Send + 'static,
 {
+    run_with_theme_source_and_ready_hook(directory, show_window, detect_system_theme, on_ready)
+}
+
+pub fn run_with_theme_source_and_ready_hook<T, F>(
+    directory: PathBuf,
+    show_window: bool,
+    theme_source: T,
+    on_ready: F,
+) -> desktop::Result<()>
+where
+    T: Fn() -> Theme + 'static,
+    F: FnOnce(LiveWindowHandle) + Send + 'static,
+{
     let title =
         crate::installation::package()?.map_or_else(|| "ZeDone".to_owned(), |p| p.identity.name);
+    let initial_system_theme = theme_source();
+    let initial_dark = matches!(initial_system_theme, Theme::Dark);
 
     let com_hr = unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1383,12 +1499,14 @@ where
         ready_hook: Mutex::new(Some(Box::new(on_ready))),
     });
     let dpi_bits = Arc::new(AtomicU32::new(96.0_f32.to_bits()));
+    let dark_titlebar = Arc::new(AtomicBool::new(initial_dark));
     let host = Box::new(WindowHost {
         hwnd: Cell::new(HWND::default()),
         title: title.clone(),
         shared_frame: Arc::new(RwLock::new(None)),
         cross: cross.clone(),
         tray_active: Arc::new(AtomicBool::new(false)),
+        dark_titlebar: dark_titlebar.clone(),
         dpi_bits: dpi_bits.clone(),
         paint_count: Arc::new(AtomicU64::new(0)),
         renderer: RefCell::new(renderer),
@@ -1401,7 +1519,12 @@ where
             dpi: 96.0,
         }),
         drag: Cell::new(DragState::default()),
-        flags: Cell::new(HostFlags::default()),
+        flags: Cell::new(HostFlags {
+            applied_dark_bar: Some(initial_dark),
+            ..HostFlags::default()
+        }),
+        system_theme: Cell::new(initial_system_theme),
+        theme_source: Box::new(theme_source),
         taskbar_created_msg: Cell::new(0),
         worker_result: RefCell::new(Ok(())),
     });
@@ -1426,6 +1549,7 @@ where
     };
 
     host.hwnd.set(hwnd);
+    apply_dark_titlebar(hwnd, initial_dark);
     let dpi = unsafe { GetDpiForWindow(hwnd) };
     let initial_dpi_u32 = if dpi > 0 { dpi } else { 96 };
     let initial_dpi = initial_dpi_u32 as f32;

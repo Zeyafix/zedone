@@ -162,7 +162,7 @@ object NativeBridge {
     }
 
     @JvmStatic
-    external fun nativeOpenOrAttach(filesDir: String, appTitle: String): ByteArray?
+    external fun nativeOpenOrAttach(filesDir: String, appTitle: String, systemDark: Boolean): ByteArray?
 
     @JvmStatic
     external fun nativeSetViewport(widthDp: Float, heightDp: Float): ByteArray?
@@ -193,6 +193,9 @@ object NativeBridge {
 
     @JvmStatic
     external fun nativeSetTheme(dark: Boolean): ByteArray?
+
+    @JvmStatic
+    external fun nativeSetSystemTheme(dark: Boolean): ByteArray?
 
     @JvmStatic
     external fun nativeSetFontScale(scale: Float): ByteArray?

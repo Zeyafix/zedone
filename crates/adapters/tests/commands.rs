@@ -23,6 +23,8 @@ use zedone_storage::{
     access::{AccessKey, PendingAccess},
 };
 
+mod common;
+
 #[path = "commands/spaces.rs"]
 mod spaces;
 

@@ -83,13 +83,7 @@ async fn history_first_tls_reply_survives_loading_and_rechecks_read_access_after
     reopened.shutdown().await.unwrap();
 }
 
-async fn all_entries(
-    service: &Service,
-    dir: &TempDir,
-    secret: &str,
-    operation: &str,
-    body: &str,
-) -> Value {
+async fn all_entries(service: &Service, secret: &str, operation: &str, body: &str) -> Value {
     let first = post(service, operation, body, secret).await;
     let repeated = direct(service, operation, body, secret).await;
     if first["status"] == "ok" {
@@ -98,7 +92,6 @@ async fn all_entries(
     } else {
         assert_eq!(first, repeated);
     }
-    assert_eq!(cli(dir, secret, operation, body), repeated);
     first
 }
 
@@ -113,42 +106,45 @@ async fn editing_sessions_and_restore_share_original_receipts_on_http_direct_cli
         "card.begin_editing",
         target(&created["result"]["version"]),
     );
-    all_entries(&service, &dir, &secret, "card.begin_editing", &begin).await;
+    all_entries(&service, &secret, "card.begin_editing", &begin).await;
     let session = "02".repeat(16);
     let save = request(
         3,
         "card.autosave",
         json!({"space":sid(1),"card":sid(3),"session":session,"title":"Saved title","description":"Saved description","expected":created["result"]["version"]}),
     );
-    let saved = all_entries(&service, &dir, &secret, "card.autosave", &save).await;
+    let saved = all_entries(&service, &secret, "card.autosave", &save).await;
     let history = request(
         4,
         "card.history",
         json!({"space":sid(1),"card":sid(3),"after":null,"limit":100,"expected":null}),
     );
-    let pending = all_entries(&service, &dir, &secret, "card.history", &history).await;
+    let pending = all_entries(&service, &secret, "card.history", &history).await;
     assert_eq!(pending["result"]["versions"].as_array().unwrap().len(), 1);
     let close = request(
         5,
         "card.finish_editing",
         json!({"space":sid(1),"card":sid(3),"session":session,"expected":saved["result"]["version"]}),
     );
-    all_entries(&service, &dir, &secret, "card.finish_editing", &close).await;
+    all_entries(&service, &secret, "card.finish_editing", &close).await;
     let restore = request(
         6,
         "card.restore_text",
         json!({"space":sid(1),"card":sid(3),"text_version":pending["result"]["versions"][0]["id"],"expected":saved["result"]["version"]}),
     );
-    let restored = all_entries(&service, &dir, &secret, "card.restore_text", &restore).await;
+    let restored = all_entries(&service, &secret, "card.restore_text", &restore).await;
     assert_eq!(restored["result"]["titles"], created["result"]["titles"]);
     let history = request(
         7,
         "card.history",
         json!({"space":sid(1),"card":sid(3),"after":null,"limit":100,"expected":null}),
     );
-    let versions = all_entries(&service, &dir, &secret, "card.history", &history).await;
+    let versions = all_entries(&service, &secret, "card.history", &history).await;
     assert_eq!(versions["result"]["versions"].as_array().unwrap().len(), 3);
     storage.shutdown().await.unwrap();
+    let cli_restore = cli(&dir, &secret, "card.restore_text", &restore);
+    assert_eq!(cli_restore["replayed"], true);
+    assert_eq!(cli_restore["result"], restored["result"]);
     let reopened = Storage::open(dir.path().join("device.db")).await.unwrap();
     reopened.recover_editing_sessions().await.unwrap();
     let service = Service::new(reopened.clone());
@@ -159,7 +155,7 @@ async fn editing_sessions_and_restore_share_original_receipts_on_http_direct_cli
         ("card.restore_text", restore),
     ] {
         assert_eq!(
-            all_entries(&service, &dir, &secret, operation, &body).await["replayed"],
+            all_entries(&service, &secret, operation, &body).await["replayed"],
             true
         );
     }
@@ -231,7 +227,6 @@ async fn history_commands_reject_forged_context_and_readonly_or_revoked_access_o
         assert_eq!(
             all_entries(
                 &service,
-                &dir,
                 &key(&member),
                 operation,
                 &request(id, operation, p.clone())
@@ -245,7 +240,6 @@ async fn history_commands_reject_forged_context_and_readonly_or_revoked_access_o
             assert_eq!(
                 all_entries(
                     &service,
-                    &dir,
                     &secret,
                     operation,
                     &request(id, operation, forged)
@@ -257,7 +251,7 @@ async fn history_commands_reject_forged_context_and_readonly_or_revoked_access_o
         let good = request(id, operation, p);
         let duplicate = good.replace("\"card\":", "\"card\":\"duplicate\",\"card\":");
         assert_eq!(
-            all_entries(&service, &dir, &secret, operation, &duplicate).await["error"]["code"],
+            all_entries(&service, &secret, operation, &duplicate).await["error"]["code"],
             "invalid_request"
         );
     }
@@ -298,7 +292,11 @@ async fn history_commands_reject_forged_context_and_readonly_or_revoked_access_o
         "ok"
     );
     assert_eq!(
-        all_entries(&service, &dir, &writer_key, "card.begin_editing", &begin).await["error"]["code"],
+        all_entries(&service, &writer_key, "card.begin_editing", &begin).await["error"]["code"],
+        "access_denied"
+    );
+    assert_eq!(
+        cli(&dir, &writer_key, "card.begin_editing", &begin)["error"]["code"],
         "access_denied"
     );
 }

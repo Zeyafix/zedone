@@ -14,8 +14,12 @@ use zedone_core::{
 async fn saved_column_positions_share_http_direct_cli_validation_replay_and_access_rules() {
     let (dir, db, service, admin) = setup_spaces().await;
     let owner = admin.clone();
-    let initial = db
-        .transact(move |tx| {
+    common::seed_sync_conflict(
+        &db,
+        &admin,
+        &sid(1),
+        &sid(9),
+        move |tx| {
             tx.create_space(&sid(1), "Board", owner.subject())?;
             for column in [2, 4] {
                 tx.create_column(&sid(1), &sid(column), "Column")?;
@@ -31,36 +35,21 @@ async fn saved_column_positions_share_http_direct_cli_validation_replay_and_acce
                 owner.subject(),
                 &sid(3),
             )?;
-            zedone_storage::sync_engine::page(tx.read().document(&sid(1))?, &sid(1), &vec![])
-        })
-        .await
-        .unwrap();
-    let remote = Storage::open(dir.path().join("remote.db")).await.unwrap();
-    let owner = admin.clone();
-    let page = remote
-        .transact(move |tx| {
-            tx.bootstrap_access(&owner)?;
-            let selected = tx.read().sync_selection(&sid(1), &sid(9))?;
-            tx.set_sync_selected(&sid(1), &sid(9), true, selected.version)?;
-            tx.receive_sync_page(&sid(1), &sid(9), owner.subject(), &initial)?;
+            Ok(())
+        },
+        |tx| {
             tx.place_column(&sid(1), &sid(2), &Rank::Legacy(10))?;
-            zedone_storage::sync_engine::page(tx.read().document(&sid(1))?, &sid(1), &vec![])
-        })
-        .await
-        .unwrap();
-    db.transact(move |tx| {
-        tx.place_column(&sid(1), &sid(2), &Rank::Legacy(20))?;
-        tx.apply_changes(
-            &sid(1),
-            zedone_storage::sync_engine::decode_changes(&page.changes)?,
-        )
-    })
-    .await
-    .unwrap();
+            Ok(())
+        },
+        |tx| {
+            tx.place_column(&sid(1), &sid(2), &Rank::Legacy(20))?;
+            Ok(())
+        },
+    )
+    .await;
     let secret = key(&admin);
     let child = all_entries(
         &service,
-        &dir,
         &secret,
         "card.read",
         &request(60, "card.read", json!({"space":sid(1),"card":sid(3)})),
@@ -68,7 +57,6 @@ async fn saved_column_positions_share_http_direct_cli_validation_replay_and_acce
     .await;
     let trashed = all_entries(
         &service,
-        &dir,
         &secret,
         "card.trash",
         &request(
@@ -79,13 +67,12 @@ async fn saved_column_positions_share_http_direct_cli_validation_replay_and_acce
     )
     .await;
     assert_eq!(trashed["status"], "ok");
-    let restored = all_entries(&service, &dir, &secret, "card.restore", &request(62, "card.restore", json!({"space":sid(1),"card":sid(3),"column":null,"expected_column":null,"expected":trashed["result"]["version"]}))).await;
+    let restored = all_entries(&service, &secret, "card.restore", &request(62, "card.restore", json!({"space":sid(1),"card":sid(3),"column":null,"expected_column":null,"expected":trashed["result"]["version"]}))).await;
     assert_eq!(restored["status"], "ok");
     assert_eq!(restored["result"]["columns"], child["result"]["columns"]);
     assert_eq!(restored["result"]["titles"], child["result"]["titles"]);
     let inspection = all_entries(
         &service,
-        &dir,
         &secret,
         "column.inspect_positions",
         &request(
@@ -121,7 +108,6 @@ async fn saved_column_positions_share_http_direct_cli_validation_replay_and_acce
     assert_eq!(
         all_entries(
             &service,
-            &dir,
             &key(&reader),
             "column.inspect_positions",
             &request(
@@ -136,7 +122,6 @@ async fn saved_column_positions_share_http_direct_cli_validation_replay_and_acce
     assert_eq!(
         all_entries(
             &service,
-            &dir,
             &key(&reader),
             "column.resolve_position",
             &request(12, "column.resolve_position", parameters.clone())
@@ -154,7 +139,6 @@ async fn saved_column_positions_share_http_direct_cli_validation_replay_and_acce
         assert_eq!(
             all_entries(
                 &service,
-                &dir,
                 &secret,
                 "column.resolve_position",
                 &request(id, "column.resolve_position", invalid)
@@ -164,30 +148,16 @@ async fn saved_column_positions_share_http_direct_cli_validation_replay_and_acce
         );
     }
     let body = request(16, "column.resolve_position", parameters.clone());
-    let chosen = all_entries(
-        &service,
-        &dir,
-        &key(&writer),
-        "column.resolve_position",
-        &body,
-    )
-    .await;
+    let chosen = all_entries(&service, &key(&writer), "column.resolve_position", &body).await;
     assert_eq!(chosen["result"]["state"], "active");
     let movement = request(
         17,
         "column.move",
         json!({"space":sid(1),"column":sid(2),"before":null,"expected":chosen["result"]["version"]}),
     );
-    let back = all_entries(&service, &dir, &secret, "column.move", &movement).await;
+    let back = all_entries(&service, &secret, "column.move", &movement).await;
     assert_eq!(back["result"]["contents"], card["contents"]);
-    let replay = all_entries(
-        &service,
-        &dir,
-        &key(&writer),
-        "column.resolve_position",
-        &body,
-    )
-    .await;
+    let replay = all_entries(&service, &key(&writer), "column.resolve_position", &body).await;
     assert_eq!(replay["result"], chosen["result"]);
     assert_eq!(replay["replayed"], true);
     let mut mismatch = parameters.clone();
@@ -195,7 +165,6 @@ async fn saved_column_positions_share_http_direct_cli_validation_replay_and_acce
     assert_eq!(
         all_entries(
             &service,
-            &dir,
             &key(&writer),
             "column.resolve_position",
             &request(16, "column.resolve_position", mismatch)
@@ -208,14 +177,7 @@ async fn saved_column_positions_share_http_direct_cli_validation_replay_and_acce
         .await
         .unwrap();
     assert_eq!(
-        all_entries(
-            &service,
-            &dir,
-            &key(&writer),
-            "column.resolve_position",
-            &body
-        )
-        .await["error"]["code"],
+        all_entries(&service, &key(&writer), "column.resolve_position", &body).await["error"]["code"],
         "access_denied"
     );
     db.shutdown().await.unwrap();

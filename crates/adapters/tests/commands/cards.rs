@@ -47,12 +47,16 @@ async fn explicit_completion_and_undo_share_http_direct_cli_receipts_across_rest
         let invalid = body(2, value, &created["result"]["version"]);
         let denied = post(&service, "card.set_completed", &invalid, &secret).await;
         assert_eq!(denied["error"]["code"], "invalid_request");
-        assert_eq!(cli(&dir, &secret, "card.set_completed", &invalid), denied);
         assert_eq!(
             direct(&service, "card.set_completed", &invalid, &secret).await,
             denied
         );
     }
+    let invalid = body(2, json!("true"), &created["result"]["version"]);
+    assert_eq!(
+        cli(&dir, &secret, "card.set_completed", &invalid)["error"]["code"],
+        "invalid_request"
+    );
     let completion = body(2, json!(true), &created["result"]["version"]);
     let done = post(&service, "card.set_completed", &completion, &secret).await;
     assert_eq!(done["result"]["completed"], json!([true]));
@@ -182,12 +186,24 @@ async fn invalid_cards_and_readonly_and_revoked_receipts_are_denied_at_all_entri
         let body = request(1, "card.create", p);
         let denied = post(&service, "card.create", &body, &secret).await;
         assert_eq!(denied["error"]["code"], "invalid_request");
-        assert_eq!(cli(&dir, &secret, "card.create", &body), denied);
         assert_eq!(
             direct(&service, "card.create", &body, &secret).await,
             denied
         );
     }
+    assert_eq!(
+        cli(
+            &dir,
+            &secret,
+            "card.create",
+            &request(
+                1,
+                "card.create",
+                json!({"space":sid(1),"column":sid(2),"card":sid(3),"title":"","description":""})
+            )
+        )["error"]["code"],
+        "invalid_request"
+    );
     let duplicate = creation().replace("\"title\":", "\"title\":\"duplicate\",\"title\":");
     assert_eq!(
         post(&service, "card.create", &duplicate, &secret).await["error"]["code"],

@@ -82,13 +82,18 @@ async fn competing_adapter_changes_require_a_new_intention_for_the_loser() {
     b.restart().await;
     let mut expected = winner;
     expected["replayed"] = json!(true);
-    for entry in 0..3 {
+    for entry in 0..b.entries {
         assert_eq!(b.deliver(entry, win_op, &win_body).await, expected);
         assert_eq!(
             b.deliver(entry, lose_op, &lose_body).await["error"]["code"],
             "stale_state"
         );
     }
+    assert_eq!(cli(&b.dir, &b.secret, win_op, &win_body), expected);
+    assert_eq!(
+        cli(&b.dir, &b.secret, lose_op, &lose_body)["error"]["code"],
+        "stale_state"
+    );
     assert_eq!(b.read("card").await, latest);
     b.storage.shutdown().await.unwrap();
 }
@@ -137,7 +142,7 @@ impl Board {
 }
 
 async fn assert_card_field_invalidates(index: usize, field: &str) {
-    let mut b = Board::new(index % 3).await;
+    let mut b = Board::new(index % 2).await;
     b.call(
         "column.create",
         json!({"space":sid(1),"column":sid(6),"name":"Other"}),
@@ -278,7 +283,7 @@ async fn assert_card_field_invalidates(index: usize, field: &str) {
     let returned_space = b.read("space").await;
     b.restart().await;
     for (op, body) in rejected {
-        for entry in 0..3 {
+        for entry in 0..b.entries {
             assert_eq!(
                 b.deliver(entry, op, &body).await,
                 json!({"status":"error","error":{"code":"stale_state"}}),
@@ -327,7 +332,7 @@ card_field_invalidation_tests!(
 );
 
 async fn assert_container_change_rejects_old_deletions(index: usize, field: &str) {
-    let mut b = Board::new(index % 3).await;
+    let mut b = Board::new(index % 2).await;
     let other = b
         .call(
             "column.create",

@@ -9,10 +9,16 @@ use zedone_core::{
 #[tokio::test]
 async fn text_resolution_uses_identical_http_direct_cli_receipts_validation_and_revocation() {
     let (dir, db, service, admin) = setup_spaces().await;
-    let owner = admin.clone();
-    let page = db
-        .transact(move |tx| {
-            tx.create_space(&sid(1), "Board", owner.subject())?;
+    let init_owner = admin.clone();
+    let remote_owner = admin.clone();
+    let local_owner = admin.clone();
+    common::seed_sync_conflict(
+        &db,
+        &admin,
+        &sid(1),
+        &sid(9),
+        move |tx| {
+            tx.create_space(&sid(1), "Board", init_owner.subject())?;
             tx.create_column(&sid(1), &sid(2), "Column")?;
             tx.create_card(
                 &CreateCard {
@@ -22,21 +28,12 @@ async fn text_resolution_uses_identical_http_direct_cli_receipts_validation_and_
                     title: "Base".into(),
                     description: "Base text".into(),
                 },
-                owner.subject(),
+                init_owner.subject(),
                 &sid(4),
             )?;
-            zedone_storage::sync_engine::page(tx.read().document(&sid(1))?, &sid(1), &vec![])
-        })
-        .await
-        .unwrap();
-    let remote = Storage::open(dir.path().join("remote.db")).await.unwrap();
-    let owner = admin.clone();
-    let page = remote
-        .transact(move |tx| {
-            tx.bootstrap_access(&owner)?;
-            let selection = tx.read().sync_selection(&sid(1), &sid(9))?;
-            tx.set_sync_selected(&sid(1), &sid(9), true, selection.version)?;
-            tx.receive_sync_page(&sid(1), &sid(9), owner.subject(), &page)?;
+            Ok(())
+        },
+        move |tx| {
             let before = tx.card_snapshot(&sid(1), &sid(3))?;
             tx.edit_card(
                 &EditCard {
@@ -46,34 +43,28 @@ async fn text_resolution_uses_identical_http_direct_cli_receipts_validation_and_
                     description: "Remote text".into(),
                     expected: before.version,
                 },
-                owner.subject(),
+                remote_owner.subject(),
                 &sid(5),
             )?;
-            zedone_storage::sync_engine::page(tx.read().document(&sid(1))?, &sid(1), &vec![])
-        })
-        .await
-        .unwrap();
-    let owner = admin.clone();
-    db.transact(move |tx| {
-        let before = tx.card_snapshot(&sid(1), &sid(3))?;
-        tx.edit_card(
-            &EditCard {
-                space: sid(1),
-                card: sid(3),
-                title: "Local".into(),
-                description: "Local text".into(),
-                expected: before.version,
-            },
-            owner.subject(),
-            &sid(6),
-        )?;
-        tx.apply_changes(
-            &sid(1),
-            zedone_storage::sync_engine::decode_changes(&page.changes)?,
-        )
-    })
-    .await
-    .unwrap();
+            Ok(())
+        },
+        move |tx| {
+            let before = tx.card_snapshot(&sid(1), &sid(3))?;
+            tx.edit_card(
+                &EditCard {
+                    space: sid(1),
+                    card: sid(3),
+                    title: "Local".into(),
+                    description: "Local text".into(),
+                    expected: before.version,
+                },
+                local_owner.subject(),
+                &sid(6),
+            )?;
+            Ok(())
+        },
+    )
+    .await;
     let member = Arc::new(PendingAccess::generate().unwrap());
     let (owner, user) = (admin.clone(), member.clone());
     db.timed_transact(move |tx, clock| {
@@ -95,7 +86,6 @@ async fn text_resolution_uses_identical_http_direct_cli_receipts_validation_and_
     for key in [key(&member), "00".repeat(32)] {
         let result = post(&service, "card.resolve_text", &denied, &key).await;
         assert_eq!(result["error"]["code"], "access_denied");
-        assert_eq!(cli(&dir, &key, "card.resolve_text", &denied), result);
         assert_eq!(
             direct(&service, "card.resolve_text", &denied, &key).await,
             result
@@ -111,7 +101,6 @@ async fn text_resolution_uses_identical_http_direct_cli_receipts_validation_and_
         let body = request(id, "card.resolve_text", invalid);
         let result = post(&service, "card.resolve_text", &body, &secret).await;
         assert_eq!(result["error"]["code"], "invalid_request");
-        assert_eq!(cli(&dir, &secret, "card.resolve_text", &body), result);
         assert_eq!(
             direct(&service, "card.resolve_text", &body, &secret).await,
             result

@@ -7,3 +7,4 @@
 -keep class app.zedone.local.BackupTrees { *; }
 -keep class app.zedone.local.SnapshotTransfer { *; }
 -keep class app.zedone.local.QrCameraBridge { *; }
+-keep class app.zedone.local.AppUpdateInstaller { *; }

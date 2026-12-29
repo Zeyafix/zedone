@@ -16406,11 +16406,13 @@ validate239.evaluated = {"dynamicProps":true,"dynamicItems":false};
 
 export const CommandResponse_UpdateView = validate245;
 const schema239 = {"oneOf":[{"$ref":"#/$defs/CommandSuccess_UpdateView"},{"$ref":"#/$defs/CommandFailure"}],"description":"Transport JSON is explicitly tagged, never Rust Result's Ok/Err encoding.\nA success confirms the original completion, not the current object state.\nConstruct success only AFTER the storage transaction commits. Cancellation,\na lost response or uncertain commit must never be converted to success."};
-const schema240 = {"type":"object","required":["status","result","replayed"],"properties":{"replayed":{"type":"boolean"},"result":{"type":"object","required":["version","automatic","channel","installed_version","installation_channel","status","manual_after_ms"],"properties":{"automatic":{"type":"boolean"},"channel":{"$ref":"#/$defs/UpdateChannel"},"failure":{"oneOf":[{"$ref":"#/$defs/UpdateFailure"},{"type":"null"}]},"installation_channel":{"type":"string"},"installed_version":{"type":"string"},"last_attempt_ms":{"type":["integer","null"],"format":"int64","minimum":0},"last_success_ms":{"type":["integer","null"],"format":"int64","minimum":0},"manual_after_ms":{"type":"integer","format":"int64","minimum":0},"next_automatic_ms":{"type":["integer","null"],"format":"int64","minimum":0},"release":{"oneOf":[{"$ref":"#/$defs/UpdateRelease"},{"type":"null"}]},"status":{"$ref":"#/$defs/UpdateStatus"},"version":{"$ref":"#/$defs/StateVersion"}},"additionalProperties":false},"status":{"$ref":"#/$defs/SuccessStatus"}},"additionalProperties":false};
+const schema240 = {"type":"object","required":["status","result","replayed"],"properties":{"replayed":{"type":"boolean"},"result":{"type":"object","required":["version","automatic","channel","installed_version","installation_channel","status","manual_after_ms","can_download","download"],"properties":{"automatic":{"type":"boolean"},"can_download":{"type":"boolean"},"channel":{"$ref":"#/$defs/UpdateChannel"},"download":{"$ref":"#/$defs/UpdateDownload"},"failure":{"oneOf":[{"$ref":"#/$defs/UpdateFailure"},{"type":"null"}]},"installation_channel":{"type":"string"},"installed_version":{"type":"string"},"last_attempt_ms":{"type":["integer","null"],"format":"int64","minimum":0},"last_success_ms":{"type":["integer","null"],"format":"int64","minimum":0},"manual_after_ms":{"type":"integer","format":"int64","minimum":0},"next_automatic_ms":{"type":["integer","null"],"format":"int64","minimum":0},"release":{"oneOf":[{"$ref":"#/$defs/UpdateRelease"},{"type":"null"}]},"status":{"$ref":"#/$defs/UpdateStatus"},"target":{"oneOf":[{"$ref":"#/$defs/UpdateTarget"},{"type":"null"}]},"version":{"$ref":"#/$defs/StateVersion"}},"additionalProperties":false},"status":{"$ref":"#/$defs/SuccessStatus"}},"additionalProperties":false};
 const schema241 = {"type":"string","enum":["stable","nightly"]};
-const schema242 = {"type":"string","enum":["network","invalid_feed","rate_limited","interrupted"]};
-const schema245 = {"type":"string","enum":["never","checking","current","available","failed"]};
-const schema243 = {"type":"object","required":["version","channel","url"],"properties":{"channel":{"$ref":"#/$defs/UpdateChannel"},"url":{"type":"string"},"version":{"type":"string"}},"additionalProperties":false};
+const schema244 = {"type":"string","enum":["network","invalid_feed","rate_limited","interrupted","untrusted_signature","checksum_mismatch","channel_mismatch","target_mismatch","downgrade_rejected","certificate_mismatch","verification_unavailable","install_permission_denied","install_failed","cancelled"]};
+const schema250 = {"type":"string","enum":["never","checking","current","available","failed"]};
+const schema246 = {"type":"string","enum":["windows_x64","android_aarch64","android_x86_64"]};
+const schema242 = {"type":"object","required":["status","downloaded_bytes"],"properties":{"channel":{"oneOf":[{"$ref":"#/$defs/UpdateChannel"},{"type":"null"}]},"downloaded_bytes":{"type":"integer","format":"int64","minimum":0},"failure":{"oneOf":[{"$ref":"#/$defs/UpdateFailure"},{"type":"null"}]},"sha256":{"type":["string","null"]},"status":{"$ref":"#/$defs/UpdateDownloadStatus"},"target":{"oneOf":[{"$ref":"#/$defs/UpdateTarget"},{"type":"null"}]},"total_bytes":{"type":["integer","null"],"format":"int64","minimum":0},"version":{"type":["string","null"]}},"additionalProperties":false};
+const schema245 = {"type":"string","enum":["idle","downloading","verifying","ready","permission_required","installing","failed"]};
 
 function validate247(data, {instancePath="", parentData, parentDataProperty, rootData=data, dynamicAnchors={}}={}){
 let vErrors = null;
@@ -16425,14 +16427,14 @@ evaluated0.items = undefined;
 if(errors === 0){
 if(data && typeof data == "object" && !Array.isArray(data)){
 let missing0;
-if((((data.version === undefined) && (missing0 = "version")) || ((data.channel === undefined) && (missing0 = "channel"))) || ((data.url === undefined) && (missing0 = "url"))){
+if(((data.status === undefined) && (missing0 = "status")) || ((data.downloaded_bytes === undefined) && (missing0 = "downloaded_bytes"))){
 validate247.errors = [{instancePath,schemaPath:"#/required",keyword:"required",params:{missingProperty: missing0},message:"must have required property '"+missing0+"'"}];
 return false;
 }
 else {
 const _errs1 = errors;
 for(const key0 in data){
-if(!(((key0 === "channel") || (key0 === "url")) || (key0 === "version"))){
+if(!((((((((key0 === "channel") || (key0 === "downloaded_bytes")) || (key0 === "failure")) || (key0 === "sha256")) || (key0 === "status")) || (key0 === "target")) || (key0 === "total_bytes")) || (key0 === "version"))){
 validate247.errors = [{instancePath,schemaPath:"#/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key0},message:"must NOT have additional properties"}];
 return false;
 break;
@@ -16442,13 +16444,79 @@ if(_errs1 === errors){
 if(data.channel !== undefined){
 let data0 = data.channel;
 const _errs2 = errors;
+const _errs3 = errors;
+let valid1 = false;
+let passing0 = null;
+const _errs4 = errors;
 if(typeof data0 !== "string"){
-validate247.errors = [{instancePath:instancePath+"/channel",schemaPath:"#/$defs/UpdateChannel/type",keyword:"type",params:{type: "string"},message:"must be string"}];
-return false;
+const err0 = {instancePath:instancePath+"/channel",schemaPath:"#/$defs/UpdateChannel/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err0];
+}
+else {
+vErrors.push(err0);
+}
+errors++;
 }
 if(!((data0 === "stable") || (data0 === "nightly"))){
-validate247.errors = [{instancePath:instancePath+"/channel",schemaPath:"#/$defs/UpdateChannel/enum",keyword:"enum",params:{allowedValues: schema241.enum},message:"must be equal to one of the allowed values"}];
+const err1 = {instancePath:instancePath+"/channel",schemaPath:"#/$defs/UpdateChannel/enum",keyword:"enum",params:{allowedValues: schema241.enum},message:"must be equal to one of the allowed values"};
+if(vErrors === null){
+vErrors = [err1];
+}
+else {
+vErrors.push(err1);
+}
+errors++;
+}
+var _valid0 = _errs4 === errors;
+if(_valid0){
+valid1 = true;
+passing0 = 0;
+}
+const _errs7 = errors;
+if(data0 !== null){
+const err2 = {instancePath:instancePath+"/channel",schemaPath:"#/properties/channel/oneOf/1/type",keyword:"type",params:{type: "null"},message:"must be null"};
+if(vErrors === null){
+vErrors = [err2];
+}
+else {
+vErrors.push(err2);
+}
+errors++;
+}
+var _valid0 = _errs7 === errors;
+if(_valid0 && valid1){
+valid1 = false;
+passing0 = [passing0, 1];
+}
+else {
+if(_valid0){
+valid1 = true;
+passing0 = 1;
+}
+}
+if(!valid1){
+const err3 = {instancePath:instancePath+"/channel",schemaPath:"#/properties/channel/oneOf",keyword:"oneOf",params:{passingSchemas: passing0},message:"must match exactly one schema in oneOf"};
+if(vErrors === null){
+vErrors = [err3];
+}
+else {
+vErrors.push(err3);
+}
+errors++;
+validate247.errors = vErrors;
 return false;
+}
+else {
+errors = _errs3;
+if(vErrors !== null){
+if(_errs3){
+vErrors.length = _errs3;
+}
+else {
+vErrors = null;
+}
+}
 }
 var valid0 = _errs2 === errors;
 }
@@ -16456,28 +16524,260 @@ else {
 var valid0 = true;
 }
 if(valid0){
-if(data.url !== undefined){
-const _errs5 = errors;
-if(typeof data.url !== "string"){
-validate247.errors = [{instancePath:instancePath+"/url",schemaPath:"#/properties/url/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+if(data.downloaded_bytes !== undefined){
+let data1 = data.downloaded_bytes;
+const _errs9 = errors;
+if(!((typeof data1 == "number") && (!(data1 % 1) && !isNaN(data1)))){
+validate247.errors = [{instancePath:instancePath+"/downloaded_bytes",schemaPath:"#/properties/downloaded_bytes/type",keyword:"type",params:{type: "integer"},message:"must be integer"}];
 return false;
 }
-var valid0 = _errs5 === errors;
+if(errors === _errs9){
+if(typeof data1 == "number"){
+if(data1 < 0 || isNaN(data1)){
+validate247.errors = [{instancePath:instancePath+"/downloaded_bytes",schemaPath:"#/properties/downloaded_bytes/minimum",keyword:"minimum",params:{comparison: ">=", limit: 0},message:"must be >= 0"}];
+return false;
+}
+}
+}
+var valid0 = _errs9 === errors;
+}
+else {
+var valid0 = true;
+}
+if(valid0){
+if(data.failure !== undefined){
+let data2 = data.failure;
+const _errs11 = errors;
+const _errs12 = errors;
+let valid3 = false;
+let passing1 = null;
+const _errs13 = errors;
+if(typeof data2 !== "string"){
+const err4 = {instancePath:instancePath+"/failure",schemaPath:"#/$defs/UpdateFailure/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err4];
+}
+else {
+vErrors.push(err4);
+}
+errors++;
+}
+if(!((((((((((((((data2 === "network") || (data2 === "invalid_feed")) || (data2 === "rate_limited")) || (data2 === "interrupted")) || (data2 === "untrusted_signature")) || (data2 === "checksum_mismatch")) || (data2 === "channel_mismatch")) || (data2 === "target_mismatch")) || (data2 === "downgrade_rejected")) || (data2 === "certificate_mismatch")) || (data2 === "verification_unavailable")) || (data2 === "install_permission_denied")) || (data2 === "install_failed")) || (data2 === "cancelled"))){
+const err5 = {instancePath:instancePath+"/failure",schemaPath:"#/$defs/UpdateFailure/enum",keyword:"enum",params:{allowedValues: schema244.enum},message:"must be equal to one of the allowed values"};
+if(vErrors === null){
+vErrors = [err5];
+}
+else {
+vErrors.push(err5);
+}
+errors++;
+}
+var _valid1 = _errs13 === errors;
+if(_valid1){
+valid3 = true;
+passing1 = 0;
+}
+const _errs16 = errors;
+if(data2 !== null){
+const err6 = {instancePath:instancePath+"/failure",schemaPath:"#/properties/failure/oneOf/1/type",keyword:"type",params:{type: "null"},message:"must be null"};
+if(vErrors === null){
+vErrors = [err6];
+}
+else {
+vErrors.push(err6);
+}
+errors++;
+}
+var _valid1 = _errs16 === errors;
+if(_valid1 && valid3){
+valid3 = false;
+passing1 = [passing1, 1];
+}
+else {
+if(_valid1){
+valid3 = true;
+passing1 = 1;
+}
+}
+if(!valid3){
+const err7 = {instancePath:instancePath+"/failure",schemaPath:"#/properties/failure/oneOf",keyword:"oneOf",params:{passingSchemas: passing1},message:"must match exactly one schema in oneOf"};
+if(vErrors === null){
+vErrors = [err7];
+}
+else {
+vErrors.push(err7);
+}
+errors++;
+validate247.errors = vErrors;
+return false;
+}
+else {
+errors = _errs12;
+if(vErrors !== null){
+if(_errs12){
+vErrors.length = _errs12;
+}
+else {
+vErrors = null;
+}
+}
+}
+var valid0 = _errs11 === errors;
+}
+else {
+var valid0 = true;
+}
+if(valid0){
+if(data.sha256 !== undefined){
+let data3 = data.sha256;
+const _errs18 = errors;
+if((typeof data3 !== "string") && (data3 !== null)){
+validate247.errors = [{instancePath:instancePath+"/sha256",schemaPath:"#/properties/sha256/type",keyword:"type",params:{type: schema242.properties.sha256.type},message:"must be string,null"}];
+return false;
+}
+var valid0 = _errs18 === errors;
+}
+else {
+var valid0 = true;
+}
+if(valid0){
+if(data.status !== undefined){
+let data4 = data.status;
+const _errs20 = errors;
+if(typeof data4 !== "string"){
+validate247.errors = [{instancePath:instancePath+"/status",schemaPath:"#/$defs/UpdateDownloadStatus/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+if(!(((((((data4 === "idle") || (data4 === "downloading")) || (data4 === "verifying")) || (data4 === "ready")) || (data4 === "permission_required")) || (data4 === "installing")) || (data4 === "failed"))){
+validate247.errors = [{instancePath:instancePath+"/status",schemaPath:"#/$defs/UpdateDownloadStatus/enum",keyword:"enum",params:{allowedValues: schema245.enum},message:"must be equal to one of the allowed values"}];
+return false;
+}
+var valid0 = _errs20 === errors;
+}
+else {
+var valid0 = true;
+}
+if(valid0){
+if(data.target !== undefined){
+let data5 = data.target;
+const _errs23 = errors;
+const _errs24 = errors;
+let valid6 = false;
+let passing2 = null;
+const _errs25 = errors;
+if(typeof data5 !== "string"){
+const err8 = {instancePath:instancePath+"/target",schemaPath:"#/$defs/UpdateTarget/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err8];
+}
+else {
+vErrors.push(err8);
+}
+errors++;
+}
+if(!(((data5 === "windows_x64") || (data5 === "android_aarch64")) || (data5 === "android_x86_64"))){
+const err9 = {instancePath:instancePath+"/target",schemaPath:"#/$defs/UpdateTarget/enum",keyword:"enum",params:{allowedValues: schema246.enum},message:"must be equal to one of the allowed values"};
+if(vErrors === null){
+vErrors = [err9];
+}
+else {
+vErrors.push(err9);
+}
+errors++;
+}
+var _valid2 = _errs25 === errors;
+if(_valid2){
+valid6 = true;
+passing2 = 0;
+}
+const _errs28 = errors;
+if(data5 !== null){
+const err10 = {instancePath:instancePath+"/target",schemaPath:"#/properties/target/oneOf/1/type",keyword:"type",params:{type: "null"},message:"must be null"};
+if(vErrors === null){
+vErrors = [err10];
+}
+else {
+vErrors.push(err10);
+}
+errors++;
+}
+var _valid2 = _errs28 === errors;
+if(_valid2 && valid6){
+valid6 = false;
+passing2 = [passing2, 1];
+}
+else {
+if(_valid2){
+valid6 = true;
+passing2 = 1;
+}
+}
+if(!valid6){
+const err11 = {instancePath:instancePath+"/target",schemaPath:"#/properties/target/oneOf",keyword:"oneOf",params:{passingSchemas: passing2},message:"must match exactly one schema in oneOf"};
+if(vErrors === null){
+vErrors = [err11];
+}
+else {
+vErrors.push(err11);
+}
+errors++;
+validate247.errors = vErrors;
+return false;
+}
+else {
+errors = _errs24;
+if(vErrors !== null){
+if(_errs24){
+vErrors.length = _errs24;
+}
+else {
+vErrors = null;
+}
+}
+}
+var valid0 = _errs23 === errors;
+}
+else {
+var valid0 = true;
+}
+if(valid0){
+if(data.total_bytes !== undefined){
+let data6 = data.total_bytes;
+const _errs30 = errors;
+if((!((typeof data6 == "number") && (!(data6 % 1) && !isNaN(data6)))) && (data6 !== null)){
+validate247.errors = [{instancePath:instancePath+"/total_bytes",schemaPath:"#/properties/total_bytes/type",keyword:"type",params:{type: schema242.properties.total_bytes.type},message:"must be integer,null"}];
+return false;
+}
+if(errors === _errs30){
+if(typeof data6 == "number"){
+if(data6 < 0 || isNaN(data6)){
+validate247.errors = [{instancePath:instancePath+"/total_bytes",schemaPath:"#/properties/total_bytes/minimum",keyword:"minimum",params:{comparison: ">=", limit: 0},message:"must be >= 0"}];
+return false;
+}
+}
+}
+var valid0 = _errs30 === errors;
 }
 else {
 var valid0 = true;
 }
 if(valid0){
 if(data.version !== undefined){
-const _errs7 = errors;
-if(typeof data.version !== "string"){
-validate247.errors = [{instancePath:instancePath+"/version",schemaPath:"#/properties/version/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+let data7 = data.version;
+const _errs32 = errors;
+if((typeof data7 !== "string") && (data7 !== null)){
+validate247.errors = [{instancePath:instancePath+"/version",schemaPath:"#/properties/version/type",keyword:"type",params:{type: schema242.properties.version.type},message:"must be string,null"}];
 return false;
 }
-var valid0 = _errs7 === errors;
+var valid0 = _errs32 === errors;
 }
 else {
 var valid0 = true;
+}
+}
+}
+}
+}
 }
 }
 }
@@ -16493,6 +16793,168 @@ validate247.errors = vErrors;
 return errors === 0;
 }
 validate247.evaluated = {"props":true,"dynamicProps":false,"dynamicItems":false};
+
+const schema248 = {"type":"object","required":["version","channel","url"],"properties":{"channel":{"$ref":"#/$defs/UpdateChannel"},"manifest_url":{"type":["string","null"]},"package_bytes":{"type":["integer","null"],"format":"int64","minimum":0},"package_name":{"type":["string","null"]},"package_url":{"type":["string","null"]},"signature_url":{"type":["string","null"]},"url":{"type":"string"},"version":{"type":"string"}},"additionalProperties":false};
+
+function validate249(data, {instancePath="", parentData, parentDataProperty, rootData=data, dynamicAnchors={}}={}){
+let vErrors = null;
+let errors = 0;
+const evaluated0 = validate249.evaluated;
+if(evaluated0.dynamicProps){
+evaluated0.props = undefined;
+}
+if(evaluated0.dynamicItems){
+evaluated0.items = undefined;
+}
+if(errors === 0){
+if(data && typeof data == "object" && !Array.isArray(data)){
+let missing0;
+if((((data.version === undefined) && (missing0 = "version")) || ((data.channel === undefined) && (missing0 = "channel"))) || ((data.url === undefined) && (missing0 = "url"))){
+validate249.errors = [{instancePath,schemaPath:"#/required",keyword:"required",params:{missingProperty: missing0},message:"must have required property '"+missing0+"'"}];
+return false;
+}
+else {
+const _errs1 = errors;
+for(const key0 in data){
+if(!((((((((key0 === "channel") || (key0 === "manifest_url")) || (key0 === "package_bytes")) || (key0 === "package_name")) || (key0 === "package_url")) || (key0 === "signature_url")) || (key0 === "url")) || (key0 === "version"))){
+validate249.errors = [{instancePath,schemaPath:"#/additionalProperties",keyword:"additionalProperties",params:{additionalProperty: key0},message:"must NOT have additional properties"}];
+return false;
+break;
+}
+}
+if(_errs1 === errors){
+if(data.channel !== undefined){
+let data0 = data.channel;
+const _errs2 = errors;
+if(typeof data0 !== "string"){
+validate249.errors = [{instancePath:instancePath+"/channel",schemaPath:"#/$defs/UpdateChannel/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+if(!((data0 === "stable") || (data0 === "nightly"))){
+validate249.errors = [{instancePath:instancePath+"/channel",schemaPath:"#/$defs/UpdateChannel/enum",keyword:"enum",params:{allowedValues: schema241.enum},message:"must be equal to one of the allowed values"}];
+return false;
+}
+var valid0 = _errs2 === errors;
+}
+else {
+var valid0 = true;
+}
+if(valid0){
+if(data.manifest_url !== undefined){
+let data1 = data.manifest_url;
+const _errs5 = errors;
+if((typeof data1 !== "string") && (data1 !== null)){
+validate249.errors = [{instancePath:instancePath+"/manifest_url",schemaPath:"#/properties/manifest_url/type",keyword:"type",params:{type: schema248.properties.manifest_url.type},message:"must be string,null"}];
+return false;
+}
+var valid0 = _errs5 === errors;
+}
+else {
+var valid0 = true;
+}
+if(valid0){
+if(data.package_bytes !== undefined){
+let data2 = data.package_bytes;
+const _errs7 = errors;
+if((!((typeof data2 == "number") && (!(data2 % 1) && !isNaN(data2)))) && (data2 !== null)){
+validate249.errors = [{instancePath:instancePath+"/package_bytes",schemaPath:"#/properties/package_bytes/type",keyword:"type",params:{type: schema248.properties.package_bytes.type},message:"must be integer,null"}];
+return false;
+}
+if(errors === _errs7){
+if(typeof data2 == "number"){
+if(data2 < 0 || isNaN(data2)){
+validate249.errors = [{instancePath:instancePath+"/package_bytes",schemaPath:"#/properties/package_bytes/minimum",keyword:"minimum",params:{comparison: ">=", limit: 0},message:"must be >= 0"}];
+return false;
+}
+}
+}
+var valid0 = _errs7 === errors;
+}
+else {
+var valid0 = true;
+}
+if(valid0){
+if(data.package_name !== undefined){
+let data3 = data.package_name;
+const _errs9 = errors;
+if((typeof data3 !== "string") && (data3 !== null)){
+validate249.errors = [{instancePath:instancePath+"/package_name",schemaPath:"#/properties/package_name/type",keyword:"type",params:{type: schema248.properties.package_name.type},message:"must be string,null"}];
+return false;
+}
+var valid0 = _errs9 === errors;
+}
+else {
+var valid0 = true;
+}
+if(valid0){
+if(data.package_url !== undefined){
+let data4 = data.package_url;
+const _errs11 = errors;
+if((typeof data4 !== "string") && (data4 !== null)){
+validate249.errors = [{instancePath:instancePath+"/package_url",schemaPath:"#/properties/package_url/type",keyword:"type",params:{type: schema248.properties.package_url.type},message:"must be string,null"}];
+return false;
+}
+var valid0 = _errs11 === errors;
+}
+else {
+var valid0 = true;
+}
+if(valid0){
+if(data.signature_url !== undefined){
+let data5 = data.signature_url;
+const _errs13 = errors;
+if((typeof data5 !== "string") && (data5 !== null)){
+validate249.errors = [{instancePath:instancePath+"/signature_url",schemaPath:"#/properties/signature_url/type",keyword:"type",params:{type: schema248.properties.signature_url.type},message:"must be string,null"}];
+return false;
+}
+var valid0 = _errs13 === errors;
+}
+else {
+var valid0 = true;
+}
+if(valid0){
+if(data.url !== undefined){
+const _errs15 = errors;
+if(typeof data.url !== "string"){
+validate249.errors = [{instancePath:instancePath+"/url",schemaPath:"#/properties/url/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+var valid0 = _errs15 === errors;
+}
+else {
+var valid0 = true;
+}
+if(valid0){
+if(data.version !== undefined){
+const _errs17 = errors;
+if(typeof data.version !== "string"){
+validate249.errors = [{instancePath:instancePath+"/version",schemaPath:"#/properties/version/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+var valid0 = _errs17 === errors;
+}
+else {
+var valid0 = true;
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+else {
+validate249.errors = [{instancePath,schemaPath:"#/type",keyword:"type",params:{type: "object"},message:"must be object"}];
+return false;
+}
+}
+validate249.errors = vErrors;
+return errors === 0;
+}
+validate249.evaluated = {"props":true,"dynamicProps":false,"dynamicItems":false};
 
 
 function validate246(data, {instancePath="", parentData, parentDataProperty, rootData=data, dynamicAnchors={}}={}){
@@ -16540,7 +17002,7 @@ const _errs4 = errors;
 if(errors === _errs4){
 if(data1 && typeof data1 == "object" && !Array.isArray(data1)){
 let missing1;
-if((((((((data1.version === undefined) && (missing1 = "version")) || ((data1.automatic === undefined) && (missing1 = "automatic"))) || ((data1.channel === undefined) && (missing1 = "channel"))) || ((data1.installed_version === undefined) && (missing1 = "installed_version"))) || ((data1.installation_channel === undefined) && (missing1 = "installation_channel"))) || ((data1.status === undefined) && (missing1 = "status"))) || ((data1.manual_after_ms === undefined) && (missing1 = "manual_after_ms"))){
+if((((((((((data1.version === undefined) && (missing1 = "version")) || ((data1.automatic === undefined) && (missing1 = "automatic"))) || ((data1.channel === undefined) && (missing1 = "channel"))) || ((data1.installed_version === undefined) && (missing1 = "installed_version"))) || ((data1.installation_channel === undefined) && (missing1 = "installation_channel"))) || ((data1.status === undefined) && (missing1 = "status"))) || ((data1.manual_after_ms === undefined) && (missing1 = "manual_after_ms"))) || ((data1.can_download === undefined) && (missing1 = "can_download"))) || ((data1.download === undefined) && (missing1 = "download"))){
 validate246.errors = [{instancePath:instancePath+"/result",schemaPath:"#/properties/result/required",keyword:"required",params:{missingProperty: missing1},message:"must have required property '"+missing1+"'"}];
 return false;
 }
@@ -16566,15 +17028,10 @@ else {
 var valid1 = true;
 }
 if(valid1){
-if(data1.channel !== undefined){
-let data3 = data1.channel;
+if(data1.can_download !== undefined){
 const _errs9 = errors;
-if(typeof data3 !== "string"){
-validate246.errors = [{instancePath:instancePath+"/result/channel",schemaPath:"#/$defs/UpdateChannel/type",keyword:"type",params:{type: "string"},message:"must be string"}];
-return false;
-}
-if(!((data3 === "stable") || (data3 === "nightly"))){
-validate246.errors = [{instancePath:instancePath+"/result/channel",schemaPath:"#/$defs/UpdateChannel/enum",keyword:"enum",params:{allowedValues: schema241.enum},message:"must be equal to one of the allowed values"}];
+if(typeof data1.can_download !== "boolean"){
+validate246.errors = [{instancePath:instancePath+"/result/can_download",schemaPath:"#/properties/result/properties/can_download/type",keyword:"type",params:{type: "boolean"},message:"must be boolean"}];
 return false;
 }
 var valid1 = _errs9 === errors;
@@ -16583,14 +17040,43 @@ else {
 var valid1 = true;
 }
 if(valid1){
+if(data1.channel !== undefined){
+let data4 = data1.channel;
+const _errs11 = errors;
+if(typeof data4 !== "string"){
+validate246.errors = [{instancePath:instancePath+"/result/channel",schemaPath:"#/$defs/UpdateChannel/type",keyword:"type",params:{type: "string"},message:"must be string"}];
+return false;
+}
+if(!((data4 === "stable") || (data4 === "nightly"))){
+validate246.errors = [{instancePath:instancePath+"/result/channel",schemaPath:"#/$defs/UpdateChannel/enum",keyword:"enum",params:{allowedValues: schema241.enum},message:"must be equal to one of the allowed values"}];
+return false;
+}
+var valid1 = _errs11 === errors;
+}
+else {
+var valid1 = true;
+}
+if(valid1){
+if(data1.download !== undefined){
+const _errs14 = errors;
+if(!(validate247(data1.download, {instancePath:instancePath+"/result/download",parentData:data1,parentDataProperty:"download",rootData,dynamicAnchors}))){
+vErrors = vErrors === null ? validate247.errors : vErrors.concat(validate247.errors);
+errors = vErrors.length;
+}
+var valid1 = _errs14 === errors;
+}
+else {
+var valid1 = true;
+}
+if(valid1){
 if(data1.failure !== undefined){
-let data4 = data1.failure;
-const _errs12 = errors;
-const _errs13 = errors;
+let data6 = data1.failure;
+const _errs15 = errors;
+const _errs16 = errors;
 let valid3 = false;
 let passing0 = null;
-const _errs14 = errors;
-if(typeof data4 !== "string"){
+const _errs17 = errors;
+if(typeof data6 !== "string"){
 const err0 = {instancePath:instancePath+"/result/failure",schemaPath:"#/$defs/UpdateFailure/type",keyword:"type",params:{type: "string"},message:"must be string"};
 if(vErrors === null){
 vErrors = [err0];
@@ -16600,8 +17086,8 @@ vErrors.push(err0);
 }
 errors++;
 }
-if(!((((data4 === "network") || (data4 === "invalid_feed")) || (data4 === "rate_limited")) || (data4 === "interrupted"))){
-const err1 = {instancePath:instancePath+"/result/failure",schemaPath:"#/$defs/UpdateFailure/enum",keyword:"enum",params:{allowedValues: schema242.enum},message:"must be equal to one of the allowed values"};
+if(!((((((((((((((data6 === "network") || (data6 === "invalid_feed")) || (data6 === "rate_limited")) || (data6 === "interrupted")) || (data6 === "untrusted_signature")) || (data6 === "checksum_mismatch")) || (data6 === "channel_mismatch")) || (data6 === "target_mismatch")) || (data6 === "downgrade_rejected")) || (data6 === "certificate_mismatch")) || (data6 === "verification_unavailable")) || (data6 === "install_permission_denied")) || (data6 === "install_failed")) || (data6 === "cancelled"))){
+const err1 = {instancePath:instancePath+"/result/failure",schemaPath:"#/$defs/UpdateFailure/enum",keyword:"enum",params:{allowedValues: schema244.enum},message:"must be equal to one of the allowed values"};
 if(vErrors === null){
 vErrors = [err1];
 }
@@ -16610,13 +17096,13 @@ vErrors.push(err1);
 }
 errors++;
 }
-var _valid0 = _errs14 === errors;
+var _valid0 = _errs17 === errors;
 if(_valid0){
 valid3 = true;
 passing0 = 0;
 }
-const _errs17 = errors;
-if(data4 !== null){
+const _errs20 = errors;
+if(data6 !== null){
 const err2 = {instancePath:instancePath+"/result/failure",schemaPath:"#/properties/result/properties/failure/oneOf/1/type",keyword:"type",params:{type: "null"},message:"must be null"};
 if(vErrors === null){
 vErrors = [err2];
@@ -16626,7 +17112,7 @@ vErrors.push(err2);
 }
 errors++;
 }
-var _valid0 = _errs17 === errors;
+var _valid0 = _errs20 === errors;
 if(_valid0 && valid3){
 valid3 = false;
 passing0 = [passing0, 1];
@@ -16650,148 +17136,148 @@ validate246.errors = vErrors;
 return false;
 }
 else {
-errors = _errs13;
+errors = _errs16;
 if(vErrors !== null){
-if(_errs13){
-vErrors.length = _errs13;
+if(_errs16){
+vErrors.length = _errs16;
 }
 else {
 vErrors = null;
 }
 }
 }
-var valid1 = _errs12 === errors;
+var valid1 = _errs15 === errors;
 }
 else {
 var valid1 = true;
 }
 if(valid1){
 if(data1.installation_channel !== undefined){
-const _errs19 = errors;
+const _errs22 = errors;
 if(typeof data1.installation_channel !== "string"){
 validate246.errors = [{instancePath:instancePath+"/result/installation_channel",schemaPath:"#/properties/result/properties/installation_channel/type",keyword:"type",params:{type: "string"},message:"must be string"}];
 return false;
 }
-var valid1 = _errs19 === errors;
+var valid1 = _errs22 === errors;
 }
 else {
 var valid1 = true;
 }
 if(valid1){
 if(data1.installed_version !== undefined){
-const _errs21 = errors;
+const _errs24 = errors;
 if(typeof data1.installed_version !== "string"){
 validate246.errors = [{instancePath:instancePath+"/result/installed_version",schemaPath:"#/properties/result/properties/installed_version/type",keyword:"type",params:{type: "string"},message:"must be string"}];
 return false;
 }
-var valid1 = _errs21 === errors;
+var valid1 = _errs24 === errors;
 }
 else {
 var valid1 = true;
 }
 if(valid1){
 if(data1.last_attempt_ms !== undefined){
-let data7 = data1.last_attempt_ms;
-const _errs23 = errors;
-if((!((typeof data7 == "number") && (!(data7 % 1) && !isNaN(data7)))) && (data7 !== null)){
+let data9 = data1.last_attempt_ms;
+const _errs26 = errors;
+if((!((typeof data9 == "number") && (!(data9 % 1) && !isNaN(data9)))) && (data9 !== null)){
 validate246.errors = [{instancePath:instancePath+"/result/last_attempt_ms",schemaPath:"#/properties/result/properties/last_attempt_ms/type",keyword:"type",params:{type: schema240.properties.result.properties.last_attempt_ms.type},message:"must be integer,null"}];
 return false;
 }
-if(errors === _errs23){
-if(typeof data7 == "number"){
-if(data7 < 0 || isNaN(data7)){
+if(errors === _errs26){
+if(typeof data9 == "number"){
+if(data9 < 0 || isNaN(data9)){
 validate246.errors = [{instancePath:instancePath+"/result/last_attempt_ms",schemaPath:"#/properties/result/properties/last_attempt_ms/minimum",keyword:"minimum",params:{comparison: ">=", limit: 0},message:"must be >= 0"}];
 return false;
 }
 }
 }
-var valid1 = _errs23 === errors;
+var valid1 = _errs26 === errors;
 }
 else {
 var valid1 = true;
 }
 if(valid1){
 if(data1.last_success_ms !== undefined){
-let data8 = data1.last_success_ms;
-const _errs25 = errors;
-if((!((typeof data8 == "number") && (!(data8 % 1) && !isNaN(data8)))) && (data8 !== null)){
+let data10 = data1.last_success_ms;
+const _errs28 = errors;
+if((!((typeof data10 == "number") && (!(data10 % 1) && !isNaN(data10)))) && (data10 !== null)){
 validate246.errors = [{instancePath:instancePath+"/result/last_success_ms",schemaPath:"#/properties/result/properties/last_success_ms/type",keyword:"type",params:{type: schema240.properties.result.properties.last_success_ms.type},message:"must be integer,null"}];
 return false;
 }
-if(errors === _errs25){
-if(typeof data8 == "number"){
-if(data8 < 0 || isNaN(data8)){
+if(errors === _errs28){
+if(typeof data10 == "number"){
+if(data10 < 0 || isNaN(data10)){
 validate246.errors = [{instancePath:instancePath+"/result/last_success_ms",schemaPath:"#/properties/result/properties/last_success_ms/minimum",keyword:"minimum",params:{comparison: ">=", limit: 0},message:"must be >= 0"}];
 return false;
 }
 }
 }
-var valid1 = _errs25 === errors;
+var valid1 = _errs28 === errors;
 }
 else {
 var valid1 = true;
 }
 if(valid1){
 if(data1.manual_after_ms !== undefined){
-let data9 = data1.manual_after_ms;
-const _errs27 = errors;
-if(!((typeof data9 == "number") && (!(data9 % 1) && !isNaN(data9)))){
+let data11 = data1.manual_after_ms;
+const _errs30 = errors;
+if(!((typeof data11 == "number") && (!(data11 % 1) && !isNaN(data11)))){
 validate246.errors = [{instancePath:instancePath+"/result/manual_after_ms",schemaPath:"#/properties/result/properties/manual_after_ms/type",keyword:"type",params:{type: "integer"},message:"must be integer"}];
 return false;
 }
-if(errors === _errs27){
-if(typeof data9 == "number"){
-if(data9 < 0 || isNaN(data9)){
+if(errors === _errs30){
+if(typeof data11 == "number"){
+if(data11 < 0 || isNaN(data11)){
 validate246.errors = [{instancePath:instancePath+"/result/manual_after_ms",schemaPath:"#/properties/result/properties/manual_after_ms/minimum",keyword:"minimum",params:{comparison: ">=", limit: 0},message:"must be >= 0"}];
 return false;
 }
 }
 }
-var valid1 = _errs27 === errors;
+var valid1 = _errs30 === errors;
 }
 else {
 var valid1 = true;
 }
 if(valid1){
 if(data1.next_automatic_ms !== undefined){
-let data10 = data1.next_automatic_ms;
-const _errs29 = errors;
-if((!((typeof data10 == "number") && (!(data10 % 1) && !isNaN(data10)))) && (data10 !== null)){
+let data12 = data1.next_automatic_ms;
+const _errs32 = errors;
+if((!((typeof data12 == "number") && (!(data12 % 1) && !isNaN(data12)))) && (data12 !== null)){
 validate246.errors = [{instancePath:instancePath+"/result/next_automatic_ms",schemaPath:"#/properties/result/properties/next_automatic_ms/type",keyword:"type",params:{type: schema240.properties.result.properties.next_automatic_ms.type},message:"must be integer,null"}];
 return false;
 }
-if(errors === _errs29){
-if(typeof data10 == "number"){
-if(data10 < 0 || isNaN(data10)){
+if(errors === _errs32){
+if(typeof data12 == "number"){
+if(data12 < 0 || isNaN(data12)){
 validate246.errors = [{instancePath:instancePath+"/result/next_automatic_ms",schemaPath:"#/properties/result/properties/next_automatic_ms/minimum",keyword:"minimum",params:{comparison: ">=", limit: 0},message:"must be >= 0"}];
 return false;
 }
 }
 }
-var valid1 = _errs29 === errors;
+var valid1 = _errs32 === errors;
 }
 else {
 var valid1 = true;
 }
 if(valid1){
 if(data1.release !== undefined){
-let data11 = data1.release;
-const _errs31 = errors;
-const _errs32 = errors;
+let data13 = data1.release;
+const _errs34 = errors;
+const _errs35 = errors;
 let valid5 = false;
 let passing1 = null;
-const _errs33 = errors;
-if(!(validate247(data11, {instancePath:instancePath+"/result/release",parentData:data1,parentDataProperty:"release",rootData,dynamicAnchors}))){
-vErrors = vErrors === null ? validate247.errors : vErrors.concat(validate247.errors);
+const _errs36 = errors;
+if(!(validate249(data13, {instancePath:instancePath+"/result/release",parentData:data1,parentDataProperty:"release",rootData,dynamicAnchors}))){
+vErrors = vErrors === null ? validate249.errors : vErrors.concat(validate249.errors);
 errors = vErrors.length;
 }
-var _valid1 = _errs33 === errors;
+var _valid1 = _errs36 === errors;
 if(_valid1){
 valid5 = true;
 passing1 = 0;
 }
-const _errs34 = errors;
-if(data11 !== null){
+const _errs37 = errors;
+if(data13 !== null){
 const err4 = {instancePath:instancePath+"/result/release",schemaPath:"#/properties/result/properties/release/oneOf/1/type",keyword:"type",params:{type: "null"},message:"must be null"};
 if(vErrors === null){
 vErrors = [err4];
@@ -16801,7 +17287,7 @@ vErrors.push(err4);
 }
 errors++;
 }
-var _valid1 = _errs34 === errors;
+var _valid1 = _errs37 === errors;
 if(_valid1 && valid5){
 valid5 = false;
 passing1 = [passing1, 1];
@@ -16825,80 +17311,163 @@ validate246.errors = vErrors;
 return false;
 }
 else {
-errors = _errs32;
+errors = _errs35;
 if(vErrors !== null){
-if(_errs32){
-vErrors.length = _errs32;
+if(_errs35){
+vErrors.length = _errs35;
 }
 else {
 vErrors = null;
 }
 }
 }
-var valid1 = _errs31 === errors;
+var valid1 = _errs34 === errors;
 }
 else {
 var valid1 = true;
 }
 if(valid1){
 if(data1.status !== undefined){
-let data12 = data1.status;
-const _errs36 = errors;
-if(typeof data12 !== "string"){
+let data14 = data1.status;
+const _errs39 = errors;
+if(typeof data14 !== "string"){
 validate246.errors = [{instancePath:instancePath+"/result/status",schemaPath:"#/$defs/UpdateStatus/type",keyword:"type",params:{type: "string"},message:"must be string"}];
 return false;
 }
-if(!(((((data12 === "never") || (data12 === "checking")) || (data12 === "current")) || (data12 === "available")) || (data12 === "failed"))){
-validate246.errors = [{instancePath:instancePath+"/result/status",schemaPath:"#/$defs/UpdateStatus/enum",keyword:"enum",params:{allowedValues: schema245.enum},message:"must be equal to one of the allowed values"}];
+if(!(((((data14 === "never") || (data14 === "checking")) || (data14 === "current")) || (data14 === "available")) || (data14 === "failed"))){
+validate246.errors = [{instancePath:instancePath+"/result/status",schemaPath:"#/$defs/UpdateStatus/enum",keyword:"enum",params:{allowedValues: schema250.enum},message:"must be equal to one of the allowed values"}];
 return false;
 }
-var valid1 = _errs36 === errors;
+var valid1 = _errs39 === errors;
+}
+else {
+var valid1 = true;
+}
+if(valid1){
+if(data1.target !== undefined){
+let data15 = data1.target;
+const _errs42 = errors;
+const _errs43 = errors;
+let valid7 = false;
+let passing2 = null;
+const _errs44 = errors;
+if(typeof data15 !== "string"){
+const err6 = {instancePath:instancePath+"/result/target",schemaPath:"#/$defs/UpdateTarget/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err6];
+}
+else {
+vErrors.push(err6);
+}
+errors++;
+}
+if(!(((data15 === "windows_x64") || (data15 === "android_aarch64")) || (data15 === "android_x86_64"))){
+const err7 = {instancePath:instancePath+"/result/target",schemaPath:"#/$defs/UpdateTarget/enum",keyword:"enum",params:{allowedValues: schema246.enum},message:"must be equal to one of the allowed values"};
+if(vErrors === null){
+vErrors = [err7];
+}
+else {
+vErrors.push(err7);
+}
+errors++;
+}
+var _valid2 = _errs44 === errors;
+if(_valid2){
+valid7 = true;
+passing2 = 0;
+}
+const _errs47 = errors;
+if(data15 !== null){
+const err8 = {instancePath:instancePath+"/result/target",schemaPath:"#/properties/result/properties/target/oneOf/1/type",keyword:"type",params:{type: "null"},message:"must be null"};
+if(vErrors === null){
+vErrors = [err8];
+}
+else {
+vErrors.push(err8);
+}
+errors++;
+}
+var _valid2 = _errs47 === errors;
+if(_valid2 && valid7){
+valid7 = false;
+passing2 = [passing2, 1];
+}
+else {
+if(_valid2){
+valid7 = true;
+passing2 = 1;
+}
+}
+if(!valid7){
+const err9 = {instancePath:instancePath+"/result/target",schemaPath:"#/properties/result/properties/target/oneOf",keyword:"oneOf",params:{passingSchemas: passing2},message:"must match exactly one schema in oneOf"};
+if(vErrors === null){
+vErrors = [err9];
+}
+else {
+vErrors.push(err9);
+}
+errors++;
+validate246.errors = vErrors;
+return false;
+}
+else {
+errors = _errs43;
+if(vErrors !== null){
+if(_errs43){
+vErrors.length = _errs43;
+}
+else {
+vErrors = null;
+}
+}
+}
+var valid1 = _errs42 === errors;
 }
 else {
 var valid1 = true;
 }
 if(valid1){
 if(data1.version !== undefined){
-let data13 = data1.version;
-const _errs39 = errors;
-const _errs40 = errors;
-if(errors === _errs40){
-if(Array.isArray(data13)){
-if(data13.length > 32){
+let data16 = data1.version;
+const _errs49 = errors;
+const _errs50 = errors;
+if(errors === _errs50){
+if(Array.isArray(data16)){
+if(data16.length > 32){
 validate246.errors = [{instancePath:instancePath+"/result/version",schemaPath:"#/$defs/StateVersion/maxItems",keyword:"maxItems",params:{limit: 32},message:"must NOT have more than 32 items"}];
 return false;
 }
 else {
-if(data13.length < 32){
+if(data16.length < 32){
 validate246.errors = [{instancePath:instancePath+"/result/version",schemaPath:"#/$defs/StateVersion/minItems",keyword:"minItems",params:{limit: 32},message:"must NOT have fewer than 32 items"}];
 return false;
 }
 else {
-var valid8 = true;
-const len0 = data13.length;
+var valid10 = true;
+const len0 = data16.length;
 for(let i0=0; i0<len0; i0++){
-let data14 = data13[i0];
-const _errs42 = errors;
-if(!((typeof data14 == "number") && (!(data14 % 1) && !isNaN(data14)))){
+let data17 = data16[i0];
+const _errs52 = errors;
+if(!((typeof data17 == "number") && (!(data17 % 1) && !isNaN(data17)))){
 validate246.errors = [{instancePath:instancePath+"/result/version/" + i0,schemaPath:"#/$defs/StateVersion/items/type",keyword:"type",params:{type: "integer"},message:"must be integer"}];
 return false;
 }
-if(errors === _errs42){
-if(typeof data14 == "number"){
-if(data14 > 255 || isNaN(data14)){
+if(errors === _errs52){
+if(typeof data17 == "number"){
+if(data17 > 255 || isNaN(data17)){
 validate246.errors = [{instancePath:instancePath+"/result/version/" + i0,schemaPath:"#/$defs/StateVersion/items/maximum",keyword:"maximum",params:{comparison: "<=", limit: 255},message:"must be <= 255"}];
 return false;
 }
 else {
-if(data14 < 0 || isNaN(data14)){
+if(data17 < 0 || isNaN(data17)){
 validate246.errors = [{instancePath:instancePath+"/result/version/" + i0,schemaPath:"#/$defs/StateVersion/items/minimum",keyword:"minimum",params:{comparison: ">=", limit: 0},message:"must be >= 0"}];
 return false;
 }
 }
 }
 }
-var valid8 = _errs42 === errors;
-if(!valid8){
+var valid10 = _errs52 === errors;
+if(!valid10){
 break;
 }
 }
@@ -16910,10 +17479,13 @@ validate246.errors = [{instancePath:instancePath+"/result/version",schemaPath:"#
 return false;
 }
 }
-var valid1 = _errs39 === errors;
+var valid1 = _errs49 === errors;
 }
 else {
 var valid1 = true;
+}
+}
+}
 }
 }
 }
@@ -16941,17 +17513,17 @@ var valid0 = true;
 }
 if(valid0){
 if(data.status !== undefined){
-let data15 = data.status;
-const _errs44 = errors;
-if(typeof data15 !== "string"){
+let data18 = data.status;
+const _errs54 = errors;
+if(typeof data18 !== "string"){
 validate246.errors = [{instancePath:instancePath+"/status",schemaPath:"#/$defs/SuccessStatus/type",keyword:"type",params:{type: "string"},message:"must be string"}];
 return false;
 }
-if(!(data15 === "ok")){
+if(!(data18 === "ok")){
 validate246.errors = [{instancePath:instancePath+"/status",schemaPath:"#/$defs/SuccessStatus/enum",keyword:"enum",params:{allowedValues: schema44.enum},message:"must be equal to one of the allowed values"}];
 return false;
 }
-var valid0 = _errs44 === errors;
+var valid0 = _errs54 === errors;
 }
 else {
 var valid0 = true;

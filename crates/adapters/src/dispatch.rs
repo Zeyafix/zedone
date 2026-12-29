@@ -190,6 +190,7 @@ impl Service {
         secret: [u8; 32],
         request: CommandRequest<UpdateCommand>,
     ) -> Result<Execution<zedone_core::updates::UpdateView>, CommandError> {
+        let is_cancel = matches!(request.parameters, UpdateCommand::CancelDownload { .. });
         let build = self
             .updates
             .as_ref()
@@ -200,7 +201,11 @@ impl Service {
             .await
             .map_err(CommandError::from)?;
         if let Some(worker) = &self.updates {
-            worker.notify();
+            if is_cancel {
+                worker.cancel_download();
+            } else {
+                worker.notify();
+            }
         }
         self.finish_command(None, UpdateCommand::POST_EFFECT).await;
         Ok(result)

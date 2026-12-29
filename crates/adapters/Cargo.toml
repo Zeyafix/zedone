@@ -14,6 +14,7 @@ axum.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "net", "time", "io-util", "io-std", "signal"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["std", "ring"] }
+ring = "=0.17.14"
 rcgen = { version = "=0.14.10", default-features = false, features = ["ring", "zeroize"] }
 sha2.workspace = true
 webpki-roots = "=1.0.12"

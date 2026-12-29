@@ -242,3 +242,133 @@ pub async fn prepare_update(directory: &Path) -> desktop::Result<()> {
 pub fn check_http_port(directory: &Path, package: &Package) -> desktop::Result<()> {
     crate::http_address::configure(directory, package.identity.http_port)
 }
+
+pub fn update_staging_directory(installation_root: &Path) -> desktop::Result<PathBuf> {
+    if !installation_root.is_absolute() {
+        return Err("installation root must be an absolute path".into());
+    }
+    let temp = installation_root.join("Temp");
+    protected_entry(&temp, true)?;
+    fs::create_dir_all(&temp)?;
+    let updates = temp.join("updates");
+    protected_entry(&updates, true)?;
+    fs::create_dir_all(&updates)?;
+    Ok(updates)
+}
+
+pub fn build_windows_installer_args(installation_root: &Path) -> Vec<OsString> {
+    vec![
+        OsString::from("/VERYSILENT"),
+        OsString::from("/SUPPRESSMSGBOXES"),
+        OsString::from("/NORESTART"),
+        OsString::from(format!("/DIR={}", installation_root.display())),
+        OsString::from("/LAUNCH"),
+    ]
+}
+
+#[cfg(windows)]
+pub struct WindowsUpdateInstaller {
+    installation_root: Option<PathBuf>,
+    package_channel: Option<String>,
+    staging_dir: PathBuf,
+    updates: std::sync::OnceLock<std::sync::Weak<zedone_adapters::updates::Updates>>,
+}
+
+#[cfg(windows)]
+impl WindowsUpdateInstaller {
+    pub fn new(
+        installation_root: Option<PathBuf>,
+        package_channel: Option<String>,
+        staging_dir: PathBuf,
+    ) -> Self {
+        Self {
+            installation_root,
+            package_channel,
+            staging_dir,
+            updates: std::sync::OnceLock::new(),
+        }
+    }
+
+    pub fn bind_updates(&self, updates: &std::sync::Arc<zedone_adapters::updates::Updates>) {
+        let _ = self.updates.set(std::sync::Arc::downgrade(updates));
+    }
+
+    pub fn validate_handoff(
+        &self,
+        prepared: &zedone_adapters::updates::PreparedInstall,
+    ) -> Result<PathBuf, zedone_core::updates::UpdateFailure> {
+        use zedone_core::updates::{UpdateFailure, UpdateTarget};
+        if prepared.target != UpdateTarget::WindowsX64 {
+            return Err(UpdateFailure::TargetMismatch);
+        }
+        let Some(root) = self.installation_root.as_ref() else {
+            return Err(UpdateFailure::InstallFailed);
+        };
+        if self.package_channel.as_deref() != Some(prepared.channel.as_str()) {
+            return Err(UpdateFailure::ChannelMismatch);
+        }
+        if prepared.path.parent() != Some(self.staging_dir.as_path())
+            || prepared.path.file_name().and_then(|n| n.to_str()) != Some(prepared.file.as_str())
+        {
+            return Err(UpdateFailure::TargetMismatch);
+        }
+        zedone_adapters::updates::verify::verify_file_sha256_and_size(
+            &prepared.path,
+            prepared.bytes,
+            &prepared.sha256,
+        )?;
+        Ok(root.clone())
+    }
+}
+
+#[cfg(windows)]
+impl zedone_adapters::updates::UpdateInstaller for WindowsUpdateInstaller {
+    fn install(
+        &self,
+        prepared: zedone_adapters::updates::PreparedInstall,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = zedone_adapters::updates::InstallOutcome> + Send + '_>,
+    > {
+        Box::pin(async move {
+            use std::process::{Command, Stdio};
+            use zedone_adapters::updates::InstallOutcome;
+            use zedone_core::updates::UpdateFailure;
+
+            let root = match self.validate_handoff(&prepared) {
+                Ok(root) => root,
+                Err(reason) => return InstallOutcome::Failed(reason),
+            };
+            let args = build_windows_installer_args(&root);
+            let child = Command::new(&prepared.path)
+                .current_dir(&root)
+                .args(&args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+            let mut child = match child {
+                Ok(child) => child,
+                Err(_) => return InstallOutcome::Failed(UpdateFailure::InstallFailed),
+            };
+            if let Some(weak) = self.updates.get().cloned() {
+                let job_id = prepared.job_id;
+                tokio::spawn(async move {
+                    let exited_ok = tokio::task::spawn_blocking(move || {
+                        child.wait().is_ok_and(|status| status.success())
+                    })
+                    .await
+                    .unwrap_or(false);
+                    if !exited_ok && let Some(updates) = weak.upgrade() {
+                        updates
+                            .report_install_outcome(
+                                Some(job_id),
+                                InstallOutcome::Failed(UpdateFailure::InstallFailed),
+                            )
+                            .await;
+                    }
+                });
+            }
+            InstallOutcome::Started
+        })
+    }
+}

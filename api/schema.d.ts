@@ -4452,6 +4452,15 @@ export interface components {
                 expected: components["schemas"]["StateVersion"];
             } | {
                 action: "check";
+            } | {
+                action: "download";
+                expected: components["schemas"]["StateVersion"];
+            } | {
+                action: "cancel_download";
+                expected: components["schemas"]["StateVersion"];
+            } | {
+                action: "install";
+                expected: components["schemas"]["StateVersion"];
             };
         };
         CommandRequest_Value: {
@@ -4943,7 +4952,9 @@ export interface components {
             replayed: boolean;
             result: {
                 automatic: boolean;
+                can_download: boolean;
                 channel: components["schemas"]["UpdateChannel"];
+                download: components["schemas"]["UpdateDownload"];
                 failure?: components["schemas"]["UpdateFailure"] | null;
                 installation_channel: string;
                 installed_version: string;
@@ -4953,6 +4964,7 @@ export interface components {
                 next_automatic_ms?: number | null;
                 release?: components["schemas"]["UpdateRelease"] | null;
                 status: components["schemas"]["UpdateStatus"];
+                target?: components["schemas"]["UpdateTarget"] | null;
                 version: components["schemas"]["StateVersion"];
             };
             status: components["schemas"]["SuccessStatus"];
@@ -5722,17 +5734,45 @@ export interface components {
             expected: components["schemas"]["StateVersion"];
         } | {
             action: "check";
+        } | {
+            action: "download";
+            expected: components["schemas"]["StateVersion"];
+        } | {
+            action: "cancel_download";
+            expected: components["schemas"]["StateVersion"];
+        } | {
+            action: "install";
+            expected: components["schemas"]["StateVersion"];
         };
-        UpdateFailure: "network" | "invalid_feed" | "rate_limited" | "interrupted";
+        UpdateDownload: {
+            channel?: components["schemas"]["UpdateChannel"] | null;
+            downloaded_bytes: number;
+            failure?: components["schemas"]["UpdateFailure"] | null;
+            sha256?: string | null;
+            status: components["schemas"]["UpdateDownloadStatus"];
+            target?: components["schemas"]["UpdateTarget"] | null;
+            total_bytes?: number | null;
+            version?: string | null;
+        };
+        UpdateDownloadStatus: "idle" | "downloading" | "verifying" | "ready" | "permission_required" | "installing" | "failed";
+        UpdateFailure: "network" | "invalid_feed" | "rate_limited" | "interrupted" | "untrusted_signature" | "checksum_mismatch" | "channel_mismatch" | "target_mismatch" | "downgrade_rejected" | "certificate_mismatch" | "verification_unavailable" | "install_permission_denied" | "install_failed" | "cancelled";
         UpdateRelease: {
             channel: components["schemas"]["UpdateChannel"];
+            manifest_url?: string | null;
+            package_bytes?: number | null;
+            package_name?: string | null;
+            package_url?: string | null;
+            signature_url?: string | null;
             url: string;
             version: string;
         };
         UpdateStatus: "never" | "checking" | "current" | "available" | "failed";
+        UpdateTarget: "windows_x64" | "android_aarch64" | "android_x86_64";
         UpdateView: {
             automatic: boolean;
+            can_download: boolean;
             channel: components["schemas"]["UpdateChannel"];
+            download: components["schemas"]["UpdateDownload"];
             failure?: components["schemas"]["UpdateFailure"] | null;
             installation_channel: string;
             installed_version: string;
@@ -5742,6 +5782,7 @@ export interface components {
             next_automatic_ms?: number | null;
             release?: components["schemas"]["UpdateRelease"] | null;
             status: components["schemas"]["UpdateStatus"];
+            target?: components["schemas"]["UpdateTarget"] | null;
             version: components["schemas"]["StateVersion"];
         };
         WriteArchiveUpload: {

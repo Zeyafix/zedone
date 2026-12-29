@@ -459,6 +459,49 @@ fun verifyNativeHost(instrumentation: Instrumentation, folderProbe: String?) {
         clickSemantic(activity, "Назад")
         clickSemantic(activity, "Обновления")
         clickSemantic(activity, "Назад")
+        stage = "android-update-installer-guards"
+        check(AppUpdateInstaller.expectedPackageNameForChannel("stable") == "app.zedone.stable")
+        check(AppUpdateInstaller.expectedPackageNameForChannel("nightly") == "app.zedone.nightly")
+        check(AppUpdateInstaller.expectedPackageNameForChannel("development") == null)
+        val permIntent = AppUpdateInstaller.buildInstallPermissionIntent(activity)
+        check(permIntent.action == android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+        check(permIntent.data?.schemeSpecificPart == activity.packageName)
+        check(
+            AppUpdateInstaller.verifyApkForUpgrade(
+                activity,
+                java.io.File(directory, "missing.apk"),
+                "a".repeat(64),
+                "stable",
+                allowCurrentPackageOverride = true,
+            ) == AppUpdateInstaller.RESULT_FAILED,
+        )
+        check(
+            AppUpdateInstaller.verifyApkForUpgrade(
+                activity,
+                java.io.File(activity.applicationInfo.sourceDir),
+                "not-hex",
+                "stable",
+                allowCurrentPackageOverride = true,
+            ) == AppUpdateInstaller.RESULT_CERT_MISMATCH,
+        )
+        check(
+            AppUpdateInstaller.verifyApkForUpgrade(
+                activity,
+                java.io.File(activity.applicationInfo.sourceDir),
+                "a".repeat(64),
+                "stable",
+                allowCurrentPackageOverride = false,
+            ) == AppUpdateInstaller.RESULT_CHANNEL_MISMATCH,
+        )
+        check(
+            AppUpdateInstaller.verifyApkForUpgrade(
+                activity,
+                java.io.File(activity.applicationInfo.sourceDir),
+                "a".repeat(64),
+                "stable",
+                allowCurrentPackageOverride = true,
+            ) == AppUpdateInstaller.RESULT_DOWNGRADE,
+        )
         clickSemantic(activity, "Обслуживание базы")
         clickSemantic(activity, "Перейти в служебный режим")
         clickSemantic(activity, "Подтвердить")

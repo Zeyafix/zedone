@@ -40,7 +40,7 @@ try {
     Invoke-Checked bun @('scripts/package-notices.mjs')
     $env:CARGO_TARGET_DIR = Join-Path $repository 'target/windows-package'
     $env:CARGO_ENCODED_RUSTFLAGS = '-C' + [char]31 + 'target-feature=+crt-static'
-    Invoke-Checked cargo @('rustc', '--manifest-path', 'ui/src-tauri/Cargo.toml', '--locked', '--offline', '--release', '--target', 'x86_64-pc-windows-msvc', '--bin', 'zedone-desktop', '--', '-C', 'link-arg=/Brepro', '-C', 'link-arg=/INCREMENTAL:NO')
+    Invoke-Checked cargo @('rustc', '--manifest-path', 'shell/Cargo.toml', '--locked', '--offline', '--release', '--target', 'x86_64-pc-windows-msvc', '--bin', 'zedone-desktop', '--', '-C', 'link-arg=/Brepro', '-C', 'link-arg=/INCREMENTAL:NO')
     $payload = Join-Path $buildRoot 'payload'
     New-Item -ItemType Directory -Path $payload | Out-Null
     $binary = Join-Path $payload 'zedone-desktop.exe'

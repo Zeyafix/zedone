@@ -159,8 +159,8 @@ export function collectQuality(root = defaultRoot) {
   }
 
   const nativeUiRust = walkFiles(resolve(root, "crates/ui/src"), rel => rel.endsWith(".rs"));
-  const windowsHostRust = walkFiles(resolve(root, "ui/src-tauri/src/windows_host"), rel => rel.endsWith(".rs"));
-  const androidHostRust = walkFiles(resolve(root, "ui/src-tauri/src/android_host"), rel => rel.endsWith(".rs"));
+  const windowsHostRust = walkFiles(resolve(root, "shell/src/windows_host"), rel => rel.endsWith(".rs"));
+  const androidHostRust = walkFiles(resolve(root, "shell/src/android_host"), rel => rel.endsWith(".rs"));
   const androidKotlin = walkFiles(resolve(root, "android/app/src/main/java"), rel => rel.endsWith(".kt"));
   const clientTs = walkFiles(resolve(root, "client"), rel => rel.endsWith(".ts"));
 

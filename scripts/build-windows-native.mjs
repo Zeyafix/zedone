@@ -57,7 +57,7 @@ async function main() {
   }
 
   const tree = inspectCargoTree({
-    manifestPath: "ui/src-tauri/Cargo.toml",
+    manifestPath: "shell/Cargo.toml",
     target: "x86_64-pc-windows-msvc",
     root,
   });
@@ -75,7 +75,7 @@ async function main() {
     `+${versions.rust}`,
     "build",
     "--manifest-path",
-    "ui/src-tauri/Cargo.toml",
+    "shell/Cargo.toml",
     "--bin",
     "zedone-desktop",
     ...(values.release ? ["--release", "--target", "x86_64-pc-windows-msvc"] : []),

@@ -71,11 +71,11 @@ jobs:
               ;;
             native-arm64)
               cache_key="android-native-arm64-ndk-$(jq -r .android.ndk scripts/environment-versions.json)"
-              workspaces="ui/src-tauri -> ../../target"
+              workspaces="shell -> ../target"
               ;;
             *)
               cache_key="android-native-x86_64-ndk-$(jq -r .android.ndk scripts/environment-versions.json)"
-              workspaces=$'. -> target\nui/src-tauri -> ../../target'
+              workspaces=$'. -> target\nshell -> ../target'
               ;;
           esac
           {
@@ -94,7 +94,7 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/nightly' }}
           cache-dependency-path: |
             scripts/environment-versions.json
-            ui/src-tauri/Cargo.lock
+            shell/Cargo.lock
             android/**/*.gradle*
             android/gradle.properties
             android/gradle/wrapper/gradle-wrapper.properties
@@ -228,9 +228,9 @@ jobs:
           bun install --frozen-lockfile --ignore-scripts
           rust=$(jq -r .rust scripts/environment-versions.json)
           if [[ "$SUITE" == native-arm64 ]]; then
-            cargo "+$rust" fetch --locked --manifest-path ui/src-tauri/Cargo.toml
+            cargo "+$rust" fetch --locked --manifest-path shell/Cargo.toml
           elif [[ "$SUITE" == native-android ]]; then
-            cargo "+$rust" fetch --locked --manifest-path ui/src-tauri/Cargo.toml
+            cargo "+$rust" fetch --locked --manifest-path shell/Cargo.toml
             cargo "+$rust" fetch --locked
           else
             cargo "+$rust" fetch --locked

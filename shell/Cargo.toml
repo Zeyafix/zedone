@@ -12,10 +12,10 @@ name = "zedone_shell"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
-zedone-core = { path = "../../crates/core" }
-zedone-storage = { path = "../../crates/storage" }
-zedone-adapters = { path = "../../crates/adapters" }
-zedone-ui = { path = "../../crates/ui" }
+zedone-core = { path = "../crates/core" }
+zedone-storage = { path = "../crates/storage" }
+zedone-adapters = { path = "../crates/adapters" }
+zedone-ui = { path = "../crates/ui" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 tokio = { version = "=1.54.1", features = ["macros", "rt", "net", "signal"] }

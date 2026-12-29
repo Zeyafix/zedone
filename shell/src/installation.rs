@@ -51,7 +51,7 @@ pub fn parse_package(channel: &str, version: &str) -> desktop::Result<Option<Pac
         return Err("expected a four-component package version".into());
     }
     let mut channels: BTreeMap<String, Channel> =
-        serde_json::from_str(include_str!("../../../packaging/windows/channels.json"))?;
+        serde_json::from_str(include_str!("../../packaging/windows/channels.json"))?;
     let identity = channels.remove(channel).ok_or("unknown package channel")?;
     Ok(Some(Package {
         channel: channel.to_owned(),

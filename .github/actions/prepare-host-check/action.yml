@@ -26,10 +26,10 @@ runs:
         }
         "cache-seed=$seed" >> $env:GITHUB_OUTPUT
         $workspaces = switch ($env:SUITE) {
-          'all' { ". -> target`nui/src-tauri -> ../../target" }
+          'all' { ". -> target`nshell -> ../target" }
           'product' { '. -> target' }
           'product-build' { '. -> target' }
-          'native' { ". -> target`nui/src-tauri -> ../../target" }
+          'native' { ". -> target`nshell -> ../target" }
         }
         "workspaces<<WORKSPACES" >> $env:GITHUB_OUTPUT
         $workspaces >> $env:GITHUB_OUTPUT
@@ -86,10 +86,10 @@ runs:
         RUST_VERSION: ${{ steps.versions.outputs.rust }}
       run: |
         $manifests = switch ($env:SUITE) {
-          'all' { @('Cargo.toml', 'ui/src-tauri/Cargo.toml') }
+          'all' { @('Cargo.toml', 'shell/Cargo.toml') }
           'product' { @('Cargo.toml') }
           'product-build' { @('Cargo.toml') }
-          'native' { @('Cargo.toml', 'ui/src-tauri/Cargo.toml') }
+          'native' { @('Cargo.toml', 'shell/Cargo.toml') }
         }
         $hostLine = rustc "+$env:RUST_VERSION" -vV | Where-Object { $_ -like 'host: *' }
         if ($LASTEXITCODE -ne 0 -or @($hostLine).Count -ne 1) { throw 'Cannot determine Rust host target.' }

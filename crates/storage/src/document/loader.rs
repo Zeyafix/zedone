@@ -321,7 +321,7 @@ pub(crate) fn scan_space_headers(
 pub(super) fn load_full_graph(connection: &Connection, space: &str) -> StorageResult<Automerge> {
     let actor = load_actor(connection, space)?;
     let total_bytes = space_raw_bytes(connection, space)?;
-    let mut graph = Automerge::new().with_actor(actor);
+    let mut graph = super::new_graph_with_actor(actor)?;
     if total_bytes <= STREAM_LOAD_THRESHOLD_BYTES {
         let mut statement =
             connection.prepare("SELECT hash, bytes FROM changes WHERE space = ?1")?;
@@ -756,7 +756,7 @@ fn run_compacted_pipeline(
     std::thread::scope(|scope| -> StorageResult<Automerge> {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<Change>>(4);
         let applier = scope.spawn(move || -> StorageResult<Automerge> {
-            let mut graph = Automerge::new().with_actor(actor);
+            let mut graph = super::new_graph_with_actor(actor)?;
             while let Ok(batch) = rx.recv() {
                 graph
                     .apply_changes(batch)
@@ -800,7 +800,7 @@ pub(super) fn load_space_with_threshold(
         match scan_space_stream(connection, space, Some(slim_threshold), true)? {
             ScannedSpace::Small(raw_rows) => {
                 let changes = decode_raw_rows_small(raw_rows)?;
-                let mut graph = Automerge::new().with_actor(actor);
+                let mut graph = super::new_graph_with_actor(actor)?;
                 graph
                     .apply_changes(changes)
                     .map_err(|_| StorageError::InvalidDatabase)?;

@@ -799,7 +799,7 @@ async fn group_restore_refuses_member_conflict_without_restoring_other_members()
         let card = object(graph, &sid(9))?;
         let mut changes = Vec::new();
         for n in [21, 22] {
-            let mut branch = graph.fork().with_actor(ActorId::from(vec![n]));
+            let mut branch = crate::document::fork_graph_with_actor(graph, ActorId::from(vec![n]))?;
             let mut tx = branch.transaction();
             tx.put(&card, "title", format!("variant {n}"))?;
             tx.commit();
@@ -1032,11 +1032,13 @@ async fn tag_deletion_against_assignment_blocks_both_group_directions_atomically
             let tag = graph.get(ROOT, format!("tag:{}", sid(5)))?.unwrap().1;
             let card = object(graph, &sid(9))?;
             let assignments = map(graph, &card, "tags")?;
-            let mut deletion = graph.fork().with_actor(ActorId::from(vec![21]));
+            let mut deletion =
+                crate::document::fork_graph_with_actor(graph, ActorId::from(vec![21]))?;
             let mut tx = deletion.transaction();
             tx.put(&tag, "deleted", true)?;
             tx.commit();
-            let mut assignment = graph.fork().with_actor(ActorId::from(vec![22]));
+            let mut assignment =
+                crate::document::fork_graph_with_actor(graph, ActorId::from(vec![22]))?;
             for value in [false, true] {
                 let mut tx = assignment.transaction();
                 tx.put(&assignments, sid(5), value)?;

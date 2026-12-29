@@ -231,11 +231,25 @@ impl LiveWindowHandle {
     }
 
     pub fn inspect_uia(&self, invoke_matching_name: Option<&str>) -> UiaTreeSummary {
+        fn take_variant_bstr(mut variant: windows::Win32::System::Variant::VARIANT) -> String {
+            let value = unsafe {
+                (*variant.Anonymous.Anonymous)
+                    .Anonymous
+                    .bstrVal
+                    .display()
+                    .to_string()
+            };
+            unsafe {
+                let _ = windows::Win32::System::Variant::VariantClear(&mut variant);
+            }
+            value
+        }
+
         let provider: IRawElementProviderSimple =
             WindowUiaProvider::new(self.raw_hwnd(), self.shared_frame.clone()).into();
         let root_name = unsafe { provider.GetPropertyValue(UIA_NamePropertyId) }
             .ok()
-            .map(|v| unsafe { (*v.Anonymous.Anonymous).Anonymous.bstrVal.to_string() })
+            .map(take_variant_bstr)
             .unwrap_or_default();
         let frag: IRawElementProviderFragment =
             WindowUiaProvider::new(self.raw_hwnd(), self.shared_frame.clone()).into();
@@ -249,12 +263,18 @@ impl LiveWindowHandle {
                 if let Ok(simple) = cur.cast::<IRawElementProviderSimple>() {
                     let name = unsafe { simple.GetPropertyValue(UIA_NamePropertyId) }
                         .ok()
-                        .map(|v| unsafe { (*v.Anonymous.Anonymous).Anonymous.bstrVal.to_string() })
+                        .map(take_variant_bstr)
                         .unwrap_or_default();
                     let control_type =
                         unsafe { simple.GetPropertyValue(UIA_ControlTypePropertyId) }
                             .ok()
-                            .map(|v| unsafe { (*v.Anonymous.Anonymous).Anonymous.lVal })
+                            .map(|mut v| {
+                                let value = unsafe { (*v.Anonymous.Anonymous).Anonymous.lVal };
+                                unsafe {
+                                    let _ = windows::Win32::System::Variant::VariantClear(&mut v);
+                                }
+                                value
+                            })
                             .unwrap_or(0);
                     let invokable = unsafe { simple.GetPatternProvider(UIA_InvokePatternId) }
                         .ok()

@@ -726,11 +726,10 @@ async fn a_snapshot_that_outgrows_the_budget_during_reencoding_is_not_published(
     let (_dir, storage, _admin, _) = fixture().await;
     storage
         .transact(|ctx| {
-            let mut peer = ctx
-                .read()
-                .document(&sid(1))?
-                .fork()
-                .with_actor(ActorId::from(vec![1]));
+            let mut peer = crate::document::fork_graph_with_actor(
+                ctx.read().document(&sid(1))?,
+                ActorId::from(vec![1]),
+            )?;
             let mut tx = peer.transaction();
             tx.put(ROOT, "name", "short actor")?;
             let (hash, _) = tx.commit();

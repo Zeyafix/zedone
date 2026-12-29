@@ -39,7 +39,7 @@ pub(crate) fn active(
                 .ok_or(StorageError::InvalidDatabase)?;
             if current_hash != hash
                 && graph
-                    .get_all_at(object, marker, &[current_hash])?
+                    .get_all_at(object, marker, [current_hash])?
                     .iter()
                     .any(|(_, seen)| *seen == operation)
             {

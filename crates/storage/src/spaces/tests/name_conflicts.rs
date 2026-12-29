@@ -23,8 +23,8 @@ async fn seed(storage: &Storage, admin: &PendingAccess) {
                 &sid(4),
             )?;
             let graph = tx.read().document(&sid(1))?;
-            let mut a = graph.fork().with_actor(ActorId::from(vec![21]));
-            let mut b = graph.fork().with_actor(ActorId::from(vec![22]));
+            let mut a = crate::document::fork_graph_with_actor(graph, ActorId::from(vec![21]))?;
+            let mut b = crate::document::fork_graph_with_actor(graph, ActorId::from(vec![22]))?;
             for (graph, name) in [(&mut a, "First"), (&mut b, "Second")] {
                 let column = crate::columns::object(graph, &sid(2))?;
                 let mut t = graph.transaction();

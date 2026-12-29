@@ -41,6 +41,11 @@ pub struct Identity {
     certificate: Vec<u8>,
     key: Secret,
 }
+#[expect(deprecated)]
+pub(crate) fn crypto_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 impl Identity {
     pub fn ephemeral() -> Result<Self, ChannelError> {
         Self::generate()
@@ -84,16 +89,15 @@ impl Identity {
         Ok(identity)
     }
     pub fn acceptor(&self) -> Result<TlsAcceptor, ChannelError> {
-        let mut config =
-            ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_protocol_versions(&[&rustls::version::TLS13])
-                .map_err(|_| ChannelError::InvalidIdentity)?
-                .with_no_client_auth()
-                .with_single_cert(
-                    vec![CertificateDer::from(self.certificate.clone())],
-                    PrivatePkcs8KeyDer::from(self.key.to_vec()).into(),
-                )
-                .map_err(|_| ChannelError::InvalidIdentity)?;
+        let mut config = ServerConfig::builder_with_provider(Arc::new(crypto_provider()))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .map_err(|_| ChannelError::InvalidIdentity)?
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![CertificateDer::from(self.certificate.clone())],
+                PrivatePkcs8KeyDer::from(self.key.to_vec()).into(),
+            )
+            .map_err(|_| ChannelError::InvalidIdentity)?;
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
         config.send_tls13_tickets = 0;
         config.max_early_data_size = 0;
@@ -140,13 +144,10 @@ impl ServerCertVerifier for PinnedServer {
         }
         let mut roots = RootCertStore::empty();
         roots.add(certificate.clone().into_owned())?;
-        WebPkiServerVerifier::builder_with_provider(
-            Arc::new(roots),
-            Arc::new(rustls::crypto::ring::default_provider()),
-        )
-        .build()
-        .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?
-        .verify_server_cert(certificate, intermediates, name, ocsp, now)
+        WebPkiServerVerifier::builder_with_provider(Arc::new(roots), Arc::new(crypto_provider()))
+            .build()
+            .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?
+            .verify_server_cert(certificate, intermediates, name, ocsp, now)
     }
     fn verify_tls12_signature(
         &self,
@@ -158,7 +159,7 @@ impl ServerCertVerifier for PinnedServer {
             message,
             certificate,
             signature,
-            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+            &crypto_provider().signature_verification_algorithms,
         )
     }
     fn verify_tls13_signature(
@@ -171,11 +172,11 @@ impl ServerCertVerifier for PinnedServer {
             message,
             certificate,
             signature,
-            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+            &crypto_provider().signature_verification_algorithms,
         )
     }
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        rustls::crypto::ring::default_provider()
+        crypto_provider()
             .signature_verification_algorithms
             .supported_schemes()
     }
@@ -185,13 +186,12 @@ pub async fn connect<S: AsyncRead + AsyncWrite + Unpin>(
     stream: S,
     trusted: Fingerprint,
 ) -> Result<tokio_rustls::client::TlsStream<S>, ChannelError> {
-    let mut config =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .map_err(|_| ChannelError::Unavailable)?
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(PinnedServer(trusted)))
-            .with_no_client_auth();
+    let mut config = ClientConfig::builder_with_provider(Arc::new(crypto_provider()))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|_| ChannelError::Unavailable)?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(PinnedServer(trusted)))
+        .with_no_client_auth();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     config.enable_early_data = false;
     config.resumption = rustls::client::Resumption::disabled();

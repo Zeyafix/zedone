@@ -256,7 +256,7 @@ impl rustls::server::ResolvesServerCert for WrongKey {
 async fn copying_the_pinned_certificate_without_its_private_key_is_rejected() {
     let original = Identity::generate().unwrap();
     let attacker = Identity::generate().unwrap();
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crypto_provider());
     let key = provider
         .key_provider
         .load_private_key(PrivatePkcs8KeyDer::from(attacker.key.to_vec()).into())

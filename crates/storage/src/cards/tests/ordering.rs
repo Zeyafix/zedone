@@ -330,7 +330,8 @@ async fn independent_whole_moves_keep_paired_variants_and_block_normal_edits() {
         let object = object(graph, &sid(9))?;
         let mut changes = Vec::new();
         for (actor, column) in [(41, 2), (42, 3)] {
-            let mut branch = graph.clone().with_actor(ActorId::from(vec![actor]));
+            let mut branch =
+                crate::document::fork_graph_with_actor(graph, ActorId::from(vec![actor]))?;
             let place = order::CardPlacement {
                 column: sid(column),
                 rank: Rank::Legacy(u64::from(actor)),

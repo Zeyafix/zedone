@@ -36,10 +36,25 @@ pub(crate) fn set_test_document_actor(actor: Option<[u8; 16]>) {
     TEST_DOCUMENT_ACTOR.with(|slot| slot.set(actor));
 }
 
+pub(crate) fn new_graph_with_actor(actor: automerge::ActorId) -> StorageResult<Automerge> {
+    Automerge::new()
+        .fork_with_options(automerge::ForkOptions::default().actor(actor))
+        .map_err(|_| StorageError::InvalidDatabase)
+}
+
+pub(crate) fn fork_graph_with_actor(
+    graph: &Automerge,
+    actor: automerge::ActorId,
+) -> StorageResult<Automerge> {
+    graph
+        .fork_with_options(automerge::ForkOptions::default().actor(actor))
+        .map_err(|_| StorageError::InvalidDatabase)
+}
+
 #[cfg(test)]
 fn new_document_graph() -> Automerge {
     match TEST_DOCUMENT_ACTOR.with(std::cell::Cell::get) {
-        Some(bytes) => Automerge::new().with_actor(automerge::ActorId::from(bytes.as_slice())),
+        Some(bytes) => new_graph_with_actor(automerge::ActorId::from(bytes.as_slice())).unwrap(),
         None => Automerge::new(),
     }
 }

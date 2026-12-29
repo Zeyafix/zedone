@@ -91,13 +91,20 @@ fn make_runtime_id(node_id: u32) -> Result<*mut SAFEARRAY> {
     IRawElementProviderFragmentRoot
 )]
 pub struct WindowUiaProvider {
-    hwnd: HWND,
+    hwnd: isize,
     frame: Arc<RwLock<Option<Frame>>>,
 }
 
 impl WindowUiaProvider {
     pub fn new(hwnd: HWND, frame: Arc<RwLock<Option<Frame>>>) -> Self {
-        Self { hwnd, frame }
+        Self {
+            hwnd: hwnd.0 as isize,
+            frame,
+        }
+    }
+
+    fn raw_hwnd(&self) -> HWND {
+        HWND(self.hwnd as *mut std::ffi::c_void)
     }
 
     fn root_children(&self) -> Vec<u32> {
@@ -159,7 +166,7 @@ impl IRawElementProviderSimple_Impl for WindowUiaProvider_Impl {
     }
 
     fn HostRawElementProvider(&self) -> Result<IRawElementProviderSimple> {
-        unsafe { UiaHostProviderFromHwnd(self.hwnd) }
+        unsafe { UiaHostProviderFromHwnd(self.raw_hwnd()) }
     }
 }
 
@@ -188,7 +195,7 @@ impl IRawElementProviderFragment_Impl for WindowUiaProvider_Impl {
             && let Some(frame) = guard.as_ref()
             && let Some(root) = frame.semantics.first()
         {
-            return Ok(screen_rect_for(self.hwnd, root));
+            return Ok(screen_rect_for(self.raw_hwnd(), root));
         }
         Ok(UiaRect::default())
     }
@@ -202,7 +209,7 @@ impl IRawElementProviderFragment_Impl for WindowUiaProvider_Impl {
     }
 
     fn FragmentRoot(&self) -> Result<IRawElementProviderFragmentRoot> {
-        Ok(WindowUiaProvider::new(self.hwnd, self.frame.clone()).into())
+        Ok(WindowUiaProvider::new(self.raw_hwnd(), self.frame.clone()).into())
     }
 }
 
@@ -218,7 +225,7 @@ impl IRawElementProviderFragmentRoot_Impl for WindowUiaProvider_Impl {
             if node.id == 1 {
                 continue;
             }
-            let r = screen_rect_for(self.hwnd, node);
+            let r = screen_rect_for(self.raw_hwnd(), node);
             if x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height {
                 return Ok(self.make_child(node.id));
             }
@@ -246,12 +253,16 @@ impl IRawElementProviderFragmentRoot_Impl for WindowUiaProvider_Impl {
     IInvokeProvider
 )]
 struct NodeUiaProvider {
-    hwnd: HWND,
+    hwnd: isize,
     node_id: u32,
     frame: Arc<RwLock<Option<Frame>>>,
 }
 
 impl NodeUiaProvider {
+    fn raw_hwnd(&self) -> HWND {
+        HWND(self.hwnd as *mut std::ffi::c_void)
+    }
+
     fn node(&self) -> Option<SemanticNode> {
         self.frame
             .read()
@@ -335,7 +346,7 @@ impl IRawElementProviderFragment_Impl for NodeUiaProvider_Impl {
         if direction == NavigateDirection_Parent {
             if current.parent_id <= 1 {
                 let root: IRawElementProviderFragment =
-                    WindowUiaProvider::new(self.hwnd, self.frame.clone()).into();
+                    WindowUiaProvider::new(self.raw_hwnd(), self.frame.clone()).into();
                 return Ok(root);
             }
             return Ok(self.make_child(current.parent_id));
@@ -387,7 +398,7 @@ impl IRawElementProviderFragment_Impl for NodeUiaProvider_Impl {
         let Some(node) = self.node() else {
             return Ok(UiaRect::default());
         };
-        Ok(screen_rect_for(self.hwnd, &node))
+        Ok(screen_rect_for(self.raw_hwnd(), &node))
     }
 
     fn GetEmbeddedFragmentRoots(&self) -> Result<*mut SAFEARRAY> {
@@ -399,7 +410,7 @@ impl IRawElementProviderFragment_Impl for NodeUiaProvider_Impl {
     }
 
     fn FragmentRoot(&self) -> Result<IRawElementProviderFragmentRoot> {
-        Ok(WindowUiaProvider::new(self.hwnd, self.frame.clone()).into())
+        Ok(WindowUiaProvider::new(self.raw_hwnd(), self.frame.clone()).into())
     }
 }
 
@@ -407,7 +418,7 @@ impl IInvokeProvider_Impl for NodeUiaProvider_Impl {
     fn Invoke(&self) -> Result<()> {
         unsafe {
             let _ = PostMessageW(
-                Some(self.hwnd),
+                Some(self.raw_hwnd()),
                 WM_ZEDONE_UIA_INVOKE,
                 WPARAM(self.node_id as usize),
                 LPARAM(0),

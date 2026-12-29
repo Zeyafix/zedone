@@ -159,7 +159,7 @@ pub fn local_day() -> StorageResult<i32> {
     calendar_day(jiff::Timestamp::now(), zone)
 }
 fn calendar_day(time: jiff::Timestamp, zone: jiff::tz::TimeZone) -> StorageResult<i32> {
-    let date = time.to_zoned(zone).date();
+    let date = time.to_zoned_datetime(zone).date();
     let days = date
         .since(jiff::civil::date(1970, 1, 1))
         .map_err(|_| unavailable())?

@@ -567,8 +567,8 @@ async fn conflicts_preserve_all_names_positions_and_lifecycle_variants() {
             .transact(move |ctx| {
                 let graph = ctx.read().document(&sid(1))?;
                 let object = object(graph, &sid(1))?;
-                let mut a = graph.fork().with_actor(ActorId::from(vec![21]));
-                let mut b = graph.fork().with_actor(ActorId::from(vec![22]));
+                let mut a = crate::document::fork_graph_with_actor(graph, ActorId::from(vec![21]))?;
+                let mut b = crate::document::fork_graph_with_actor(graph, ActorId::from(vec![22]))?;
                 for (graph, n) in [(&mut a, 1u64), (&mut b, 2u64)] {
                     let mut tx = graph.transaction();
                     if field == "position" {

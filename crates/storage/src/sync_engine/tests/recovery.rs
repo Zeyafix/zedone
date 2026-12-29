@@ -29,11 +29,10 @@ async fn prepared(path: &std::path::Path) -> (Storage, SyncPage) {
                 owner.subject(),
                 CARD,
             )?;
-            let remote = tx
-                .read()
-                .document(SPACE)?
-                .clone()
-                .with_actor(automerge::ActorId::from(vec![99]));
+            let remote = crate::document::fork_graph_with_actor(
+                tx.read().document(SPACE)?,
+                automerge::ActorId::from(vec![99]),
+            )?;
             let c = tx.read().sync_selection(SPACE, PEER)?;
             tx.set_sync_selected(SPACE, PEER, true, c.version)?;
             let base = heads(&remote);
@@ -213,10 +212,10 @@ async fn sql_failure_and_unsupported_document_leave_local_history_and_progress_i
     sql.execute_batch("DROP TRIGGER reject_progress;").unwrap();
     let mut remote = db
         .read(|tx| {
-            Ok(tx
-                .document(SPACE)?
-                .clone()
-                .with_actor(automerge::ActorId::from(vec![98])))
+            crate::document::fork_graph_with_actor(
+                tx.document(SPACE)?,
+                automerge::ActorId::from(vec![98]),
+            )
         })
         .await
         .unwrap();

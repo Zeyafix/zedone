@@ -854,8 +854,8 @@ async fn streaming_import_preserves_long_descriptions_and_rejects_conflicting_lo
             let card_obj = crate::cards::object(doc, card_id)?;
             let history_obj = doc.get(&card_obj, "history")?.unwrap().1;
             let version_key = doc.keys(&history_obj).next().unwrap();
-            let mut fork_a = doc.fork().with_actor(ActorId::from(vec![31]));
-            let mut fork_b = doc.fork().with_actor(ActorId::from(vec![32]));
+            let mut fork_a = crate::document::fork_graph_with_actor(doc, ActorId::from(vec![31]))?;
+            let mut fork_b = crate::document::fork_graph_with_actor(doc, ActorId::from(vec![32]))?;
             for (fork, text) in [(&mut fork_a, d_c.as_str()), (&mut fork_b, d_b.as_str())] {
                 let card_obj = crate::cards::object(fork, card_id)?;
                 let history_obj = fork.get(&card_obj, "history")?.unwrap().1;
@@ -1161,8 +1161,10 @@ async fn concurrent_equal_history_descriptions_accepted_and_concurrent_card_map_
             let card_obj = crate::cards::object(&base_doc, card_id)?;
             let history_obj = base_doc.get(&card_obj, "history")?.unwrap().1;
             let version_key = base_doc.keys(&history_obj).next().unwrap();
-            let mut fork_a = base_doc.fork().with_actor(ActorId::from(vec![41]));
-            let mut fork_b = base_doc.fork().with_actor(ActorId::from(vec![42]));
+            let mut fork_a =
+                crate::document::fork_graph_with_actor(&base_doc, ActorId::from(vec![41]))?;
+            let mut fork_b =
+                crate::document::fork_graph_with_actor(&base_doc, ActorId::from(vec![42]))?;
             for fork in [&mut fork_a, &mut fork_b] {
                 let card_obj = crate::cards::object(fork, card_id)?;
                 let history_obj = fork.get(&card_obj, "history")?.unwrap().1;
@@ -1186,8 +1188,10 @@ async fn concurrent_equal_history_descriptions_accepted_and_concurrent_card_map_
             .encode(LIMITS)
             .unwrap();
 
-            let mut dup_a = base_doc.fork().with_actor(ActorId::from(vec![43]));
-            let mut dup_b = base_doc.fork().with_actor(ActorId::from(vec![44]));
+            let mut dup_a =
+                crate::document::fork_graph_with_actor(&base_doc, ActorId::from(vec![43]))?;
+            let mut dup_b =
+                crate::document::fork_graph_with_actor(&base_doc, ActorId::from(vec![44]))?;
             let card_key = format!("card:{dup_card_id}");
             for fork in [&mut dup_a, &mut dup_b] {
                 let mut tx = fork.transaction();

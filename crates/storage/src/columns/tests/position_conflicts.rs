@@ -223,7 +223,8 @@ async fn position_resolution_rolls_back_and_preserves_name_conflicts() {
         let obj = object(graph, &sid(9))?;
         let mut changes = Vec::new();
         for (actor, name) in [(61, "One"), (62, "Two")] {
-            let mut branch = graph.clone().with_actor(ActorId::from(vec![actor]));
+            let mut branch =
+                crate::document::fork_graph_with_actor(graph, ActorId::from(vec![actor]))?;
             let mut transaction = branch.transaction();
             transaction.put(&obj, "name", name)?;
             transaction.commit();
@@ -327,9 +328,10 @@ async fn position_resolution_never_restores_deleted_containers_or_clears_lifecyc
             };
             let mut changes = Vec::new();
             for (actor, value) in values.into_iter().enumerate() {
-                let mut branch = graph
-                    .clone()
-                    .with_actor(ActorId::from(vec![70 + actor as u8]));
+                let mut branch = crate::document::fork_graph_with_actor(
+                    graph,
+                    ActorId::from(vec![70 + actor as u8]),
+                )?;
                 let mut transaction = branch.transaction();
                 transaction.delete(&obj, "lifecycle")?;
                 transaction.put(&obj, "lifecycle", value)?;
@@ -361,7 +363,8 @@ async fn position_labels_skip_disputed_neighbors_and_neighbor_moves_do_not_rewri
         let named = object(graph, &sid(10))?;
         let mut changes = Vec::new();
         for (actor, name) in [(80, "One"), (81, "Two")] {
-            let mut branch = graph.clone().with_actor(ActorId::from(vec![actor]));
+            let mut branch =
+                crate::document::fork_graph_with_actor(graph, ActorId::from(vec![actor]))?;
             let mut transaction = branch.transaction();
             transaction.put(&disputed, "position", u64::from(actor))?;
             transaction.put(&named, "name", name)?;

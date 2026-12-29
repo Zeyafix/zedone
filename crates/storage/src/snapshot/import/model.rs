@@ -851,7 +851,7 @@ fn validate_tag_obj(graph: &Automerge, tag_obj: &ObjId, check_birth: bool) -> St
     if check_birth {
         let hash = graph.hash_for_opid(tag_obj).ok_or_else(invalid)?;
         let initial = graph
-            .get_all_at(tag_obj, "name", &[hash])
+            .get_all_at(tag_obj, "name", [hash])
             .map_err(|_| invalid())?;
         if initial.len() != 1 || initial[0].0.as_str().is_none() {
             return Err(invalid());

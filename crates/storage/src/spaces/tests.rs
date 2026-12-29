@@ -639,8 +639,8 @@ async fn conflicts_are_visible_once_sorted_first_and_cannot_be_overwritten_by_re
     storage
         .transact(|ctx| {
             let graph = ctx.read().document(&sid(1))?;
-            let mut a = graph.fork().with_actor(ActorId::from(vec![21]));
-            let mut b = graph.fork().with_actor(ActorId::from(vec![22]));
+            let mut a = crate::document::fork_graph_with_actor(graph, ActorId::from(vec![21]))?;
+            let mut b = crate::document::fork_graph_with_actor(graph, ActorId::from(vec![22]))?;
             for (graph, name) in [(&mut a, "Zulu"), (&mut b, "Beta")] {
                 let mut tx = graph.transaction();
                 tx.put(ROOT, "name", name)?;

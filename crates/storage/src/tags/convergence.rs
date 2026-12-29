@@ -162,7 +162,7 @@ pub(super) fn groups(graph: &Automerge, index: &SpaceIndex) -> StorageResult<Vec
                 continue;
             }
             let hash = graph.hash_for_opid(&object).ok_or_else(invalid)?;
-            let initial = graph.get_all_at(&object, "name", &[hash])?;
+            let initial = graph.get_all_at(&object, "name", [hash])?;
             if initial.len() != 1 {
                 return Err(invalid());
             }

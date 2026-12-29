@@ -1,5 +1,5 @@
-#if VER != EncodeVer(6, 7, 4)
-  #error Inno Setup 6.7.4 is required
+#if VER != EncodeVer(7, 1, 1)
+  #error Inno Setup 7.1.1 is required
 #endif
 
 [Setup]

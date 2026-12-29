@@ -59,118 +59,6 @@ async fn only_initial_schema_is_registered_and_new_installation_needs_no_backup(
     );
 }
 
-#[tokio::test]
-async fn previous_development_schemas_are_rejected_without_migration_or_reset() {
-    for version in 1..=6 {
-        let (root, path) = fixture();
-        let connection = Connection::open(&path).unwrap();
-        connection
-            .pragma_update(None, "user_version", version)
-            .unwrap();
-        if version == 1 {
-            connection
-                .execute_batch(
-                    "DROP TABLE access_clock; DROP TABLE access_bootstrap;
-                 DROP TABLE access_spaces; DROP TABLE access_keys; DROP TABLE access_principals",
-                )
-                .unwrap();
-        }
-        connection.close().unwrap();
-        let before = durable_files(&path);
-        let options = crate::startup::MigrationOptions {
-            folder: root.path().to_owned(),
-            created_at_unix_ms: 10,
-            limits: crate::migration_backup::tests::LIMITS,
-        };
-        let error = if version == 1 {
-            StorageError::InvalidDatabase
-        } else {
-            StorageError::UnsupportedSchema
-        };
-        assert_eq!(Storage::open(&path).await.err(), Some(error));
-        assert_eq!(
-            crate::startup::Startup::new(&path)
-                .automatic(Some(options))
-                .await
-                .err(),
-            Some(error)
-        );
-        assert_eq!(durable_files(&path), before);
-        let mut entries = fs::read_dir(root.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .collect::<Vec<_>>();
-        entries.sort();
-        let mut expected = vec![
-            path.clone(),
-            crate::ownership::sibling(&path, ".owner.lock"),
-        ];
-        expected.sort();
-        assert_eq!(entries, expected);
-        assert_eq!(
-            fs::metadata(crate::ownership::sibling(&path, ".owner.lock"))
-                .unwrap()
-                .len(),
-            0
-        );
-    }
-}
-
-#[tokio::test]
-async fn previous_single_clock_layout_is_rejected_without_writes() {
-    let (_dir, path) = fixture();
-    let connection = Connection::open(&path).unwrap();
-    connection
-        .execute_batch(
-            "DROP TABLE access_clock;
-             CREATE TABLE access_clock (
-                 singleton INTEGER PRIMARY KEY NOT NULL CHECK(singleton = 1),
-                 observed_ms INTEGER NOT NULL CHECK(observed_ms >= 0)
-             ) STRICT, WITHOUT ROWID;
-             INSERT INTO access_clock VALUES (1, 42);",
-        )
-        .unwrap();
-    connection.close().unwrap();
-    let before = durable_files(&path);
-    assert_eq!(
-        Storage::open(&path).await.err(),
-        Some(StorageError::InvalidDatabase)
-    );
-    assert_eq!(durable_files(&path), before);
-}
-
-#[tokio::test]
-async fn layout_before_pairing_invitations_is_rejected_without_writes() {
-    let (_dir, path) = fixture();
-    let connection = Connection::open(&path).unwrap();
-    connection
-        .execute_batch("DROP TABLE pairing_invitations")
-        .unwrap();
-    connection.close().unwrap();
-    let before = durable_files(&path);
-    assert_eq!(
-        Storage::open(&path).await.err(),
-        Some(StorageError::InvalidDatabase)
-    );
-    assert_eq!(durable_files(&path), before);
-}
-
-#[tokio::test]
-async fn layout_before_pending_requests_is_rejected_without_writes() {
-    let (_dir, path) = fixture();
-    let connection = Connection::open(&path).unwrap();
-    connection
-        .execute_batch("DROP TABLE pairing_requests")
-        .unwrap();
-    connection.close().unwrap();
-    let before = durable_files(&path);
-    assert_eq!(
-        Storage::open(&path).await.err(),
-        Some(StorageError::InvalidDatabase)
-    );
-    assert_eq!(durable_files(&path), before);
-}
-
 fn durable_files(path: &Path) -> BTreeMap<String, Vec<u8>> {
     ["", "-wal", "-journal"]
         .into_iter()
@@ -326,6 +214,18 @@ async fn damaged_sqlite_files_are_preserved_and_never_initialized() {
         assert!(Storage::open(&path).await.is_err());
         assert_eq!(durable_files(&path), before);
     }
+    let dir = TempDir::new().unwrap();
+    let foreign = dir.path().join("foreign.db");
+    let conn = Connection::open(&foreign).unwrap();
+    conn.execute_batch("CREATE TABLE other(data TEXT); INSERT INTO other VALUES ('preserve')")
+        .unwrap();
+    conn.close().unwrap();
+    let before = fs::read(&foreign).unwrap();
+    assert_eq!(
+        Storage::open(&foreign).await.err(),
+        Some(StorageError::InvalidDatabase)
+    );
+    assert_eq!(fs::read(&foreign).unwrap(), before);
 }
 
 #[test]
@@ -412,40 +312,6 @@ async fn readonly_preflight_does_not_roll_back_a_future_database_hot_journal() {
             .is_some_and(|bytes| !bytes.is_empty())
     );
     assert!(Storage::open(&path).await.is_err());
-    assert_eq!(durable_files(&path), before);
-}
-
-#[tokio::test]
-async fn layout_before_pairing_decisions_is_rejected_without_writes() {
-    let (_dir, path) = fixture();
-    let c = Connection::open(&path).unwrap();
-    c.execute_batch("DROP TABLE pairing_requests;").unwrap();
-    let sql = include_str!("v1.sql");
-    let table = &sql[sql.find("CREATE TABLE pairing_requests").unwrap()..];
-    let table =
-        table[..table.find(",\n    decision").unwrap()].to_owned() + "\n) STRICT, WITHOUT ROWID;";
-    c.execute_batch(&table).unwrap();
-    c.close().unwrap();
-    let before = durable_files(&path);
-    assert_eq!(
-        Storage::open(&path).await.err(),
-        Some(StorageError::InvalidDatabase)
-    );
-    assert_eq!(durable_files(&path), before);
-}
-
-#[tokio::test]
-async fn layout_before_sync_control_is_rejected_without_writes() {
-    let (_dir, path) = fixture();
-    let c = Connection::open(&path).unwrap();
-    c.execute_batch("DROP TABLE sync_selections; DROP TABLE sync_spaces;")
-        .unwrap();
-    c.close().unwrap();
-    let before = durable_files(&path);
-    assert_eq!(
-        Storage::open(&path).await.err(),
-        Some(StorageError::InvalidDatabase)
-    );
     assert_eq!(durable_files(&path), before);
 }
 

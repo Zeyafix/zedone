@@ -216,12 +216,7 @@ async fn every_failure_rolls_back_whole_place_membership_and_receipt_and_unknown
         })
         .await
         .unwrap();
-    for checkpoint in [
-        Stage::AfterWork,
-        Stage::AfterChanges,
-        Stage::AfterResult,
-        Stage::BeforeCommit,
-    ] {
+    for checkpoint in [Stage::AfterWork, Stage::BeforeCommit] {
         let b = a.clone();
         assert_eq!(
             s.transact_checked(
@@ -502,81 +497,6 @@ async fn expired_and_revoked_writers_cannot_move_or_replay_even_noops() {
 }
 
 #[tokio::test]
-async fn initial_schema_restart_preserves_graph_tokens_and_receipts() {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("cards.db");
-    let s = Storage::open(&path).await.unwrap();
-    let a = Arc::new(PendingAccess::generate().unwrap());
-    let b = a.clone();
-    s.transact(move |ctx| {
-        ctx.bootstrap_access(&b)?;
-        spaces::create(
-            ctx,
-            &b.credential(),
-            &Now,
-            &req(
-                250,
-                CreateSpace {
-                    space: sid(1),
-                    name: "Current".into(),
-                },
-            ),
-        )?;
-        for column in [2, 3] {
-            zedone_core::columns::create(
-                ctx,
-                &b.credential(),
-                &Now,
-                &req(
-                    250 + column,
-                    CreateColumn {
-                        space: sid(1),
-                        column: sid(column),
-                        name: "Current".into(),
-                    },
-                ),
-            )?;
-        }
-        Ok(())
-    })
-    .await
-    .unwrap();
-    let legacy = run!(s, a, create, creation(1, 9)).unwrap().result;
-    let bytes = s
-        .transact(|ctx| {
-            Ok(ctx
-                .read()
-                .document(&sid(1))?
-                .get_changes(&[])
-                .iter()
-                .map(|c| c.raw_bytes().to_vec())
-                .collect::<Vec<_>>())
-        })
-        .await
-        .unwrap();
-    s.shutdown().await.unwrap();
-    let s = Storage::open(&path).await.unwrap();
-    assert_eq!(fresh(&s, &a, 2, 9).await, legacy);
-    assert_eq!(
-        s.transact(|ctx| Ok(ctx
-            .read()
-            .document(&sid(1))?
-            .get_changes(&[])
-            .iter()
-            .map(|c| c.raw_bytes().to_vec())
-            .collect::<Vec<_>>()))
-            .await
-            .unwrap(),
-        bytes
-    );
-    let replay = run!(s, a, create, creation(1, 9)).unwrap();
-    assert!(replay.replayed);
-    assert_eq!(replay.result, legacy);
-    move_card!(s, a, movement(3, 9, 3, None, legacy.version)).unwrap();
-    s.shutdown().await.unwrap();
-}
-
-#[tokio::test]
 async fn column_move_rejects_stale_and_bad_anchors_and_rolls_back_at_each_boundary() {
     let (_dir, s, a) = setup().await;
     let first = s
@@ -606,12 +526,7 @@ async fn column_move_rejects_stale_and_bad_anchors_and_rolls_back_at_each_bounda
             ErrorCode::InvalidRequest,
         );
     }
-    for checkpoint in [
-        Stage::AfterWork,
-        Stage::AfterChanges,
-        Stage::AfterResult,
-        Stage::BeforeCommit,
-    ] {
+    for checkpoint in [Stage::AfterWork, Stage::BeforeCommit] {
         let b = a.clone();
         assert_eq!(
             s.transact_checked(

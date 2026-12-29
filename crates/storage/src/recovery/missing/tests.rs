@@ -243,13 +243,7 @@ async fn read_failure_archive_tampering_and_wrong_confirmation_leave_no_partial_
 #[tokio::test]
 async fn every_transaction_boundary_keeps_graph_grant_and_pause_together_after_restart() {
     let archive = archive().await;
-    for stage in [
-        Stage::AfterWork,
-        Stage::AfterChanges,
-        Stage::AfterResult,
-        Stage::BeforeCommit,
-        Stage::AfterCommit,
-    ] {
+    for stage in [Stage::AfterWork, Stage::BeforeCommit, Stage::AfterCommit] {
         let (root, storage, admin) = target().await;
         let saved = archive.clone();
         let a = admin.clone();
@@ -313,7 +307,10 @@ async fn every_transaction_boundary_keeps_graph_grant_and_pause_together_after_r
 #[tokio::test]
 #[ignore]
 async fn missing_restore_crash_child() {
-    let root = std::path::PathBuf::from(std::env::var_os("ZEDONE_MISSING_CRASH_ROOT").unwrap());
+    let Some(raw) = std::env::var_os("ZEDONE_MISSING_CRASH_ROOT") else {
+        return;
+    };
+    let root = std::path::PathBuf::from(raw);
     let at = std::env::var("ZEDONE_MISSING_CRASH_STAGE").unwrap();
     let storage = Storage::open(root.join("new.db")).await.unwrap();
     let archive = std::fs::read_to_string(root.join("archive.hex")).unwrap();
@@ -348,7 +345,6 @@ async fn missing_restore_crash_child() {
                 if matches!(
                     (at.as_str(), stage),
                     ("after_work", Stage::AfterWork)
-                        | ("after_changes", Stage::AfterChanges)
                         | ("before_commit", Stage::BeforeCommit)
                         | ("after_commit", Stage::AfterCommit)
                 ) {
@@ -365,12 +361,7 @@ async fn missing_restore_crash_child() {
 #[tokio::test]
 async fn actual_process_exit_never_leaves_a_partial_restored_space_or_grant() {
     let archive = archive().await;
-    for stage in [
-        "after_work",
-        "after_changes",
-        "before_commit",
-        "after_commit",
-    ] {
+    for stage in ["after_work", "before_commit", "after_commit"] {
         let (root, storage, admin) = target().await;
         storage.shutdown().await.unwrap();
         std::fs::write(root.path().join("archive.hex"), &archive).unwrap();

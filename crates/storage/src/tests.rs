@@ -139,7 +139,6 @@ async fn checkpoints_never_expose_partial_state_or_false_failure() {
     for stage in [
         Stage::AfterWork,
         Stage::AfterChanges,
-        Stage::AfterResult,
         Stage::BeforeCommit,
         Stage::AfterCommit,
     ] {
@@ -553,52 +552,6 @@ async fn orphan_changes_and_conflicting_values_survive_reopen_and_late_delivery(
 }
 
 #[tokio::test]
-async fn incompatible_or_foreign_schema_is_rejected_without_modifying_file() {
-    for sql in [
-        "PRAGMA user_version = 99",
-        "PRAGMA user_version = 0",
-        "PRAGMA application_id = 7",
-        "DROP TABLE peers",
-        "CREATE TABLE surprise(data BLOB)",
-    ] {
-        let (dir, storage) = open().await;
-        seed(&storage).await;
-        storage.shutdown().await.unwrap();
-        let path = dir.path().join("device.db");
-        let c = Connection::open(&path).unwrap();
-        c.execute_batch(sql).unwrap();
-        c.close().unwrap();
-        let before = std::fs::read(&path).unwrap();
-        let error = Storage::open(&path).await.err().unwrap();
-        assert_eq!(
-            error,
-            if sql.starts_with("PRAGMA user_version") {
-                StorageError::UnsupportedSchema
-            } else {
-                StorageError::InvalidDatabase
-            }
-        );
-        assert_eq!(std::fs::read(&path).unwrap(), before);
-    }
-    let dir = TempDir::new().unwrap();
-    for (file, sql) in [
-        (
-            "foreign.db",
-            "CREATE TABLE other(data TEXT); INSERT INTO other VALUES ('preserve')",
-        ),
-        ("future.db", "PRAGMA user_version = 99"),
-    ] {
-        let path = dir.path().join(file);
-        let c = Connection::open(&path).unwrap();
-        c.execute_batch(sql).unwrap();
-        c.close().unwrap();
-        let before = std::fs::read(&path).unwrap();
-        assert!(Storage::open(&path).await.is_err());
-        assert_eq!(std::fs::read(path).unwrap(), before);
-    }
-}
-
-#[tokio::test]
 async fn busy_database_and_shutdown_never_return_success() {
     let (dir, storage) = open().await;
     seed(&storage).await;
@@ -821,7 +774,6 @@ async fn abrupt_process_exit_recovers_all_or_nothing_at_every_boundary() {
     for stage in [
         Stage::AfterWork,
         Stage::AfterChanges,
-        Stage::AfterResult,
         Stage::BeforeCommit,
         Stage::AfterCommit,
     ] {

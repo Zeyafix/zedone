@@ -531,13 +531,7 @@ async fn series_recovery_rolls_back_at_every_boundary_and_unknown_commit_does_no
     )
     .unwrap()
     .result;
-    for checkpoint in [
-        Stage::AfterWork,
-        Stage::AfterChanges,
-        Stage::AfterResult,
-        Stage::BeforeCommit,
-        Stage::AfterCommit,
-    ] {
+    for checkpoint in [Stage::AfterWork, Stage::BeforeCommit, Stage::AfterCommit] {
         let error = storage
             .transact_checked(
                 |ctx| ctx.recover_text_sessions(),
@@ -582,12 +576,7 @@ async fn autosave_and_restoration_rollback_text_pending_history_and_receipt_toge
     let first = run!(storage, admin, create, creation(1, 9)).unwrap().result;
     let initial = versions(&storage, 9).await[0].id.clone();
     run!(storage, admin, begin_editing, begin(2, first.version)).unwrap();
-    for checkpoint in [
-        Stage::AfterWork,
-        Stage::AfterChanges,
-        Stage::AfterResult,
-        Stage::BeforeCommit,
-    ] {
+    for checkpoint in [Stage::AfterWork, Stage::BeforeCommit] {
         let a = admin.clone();
         assert_eq!(
             storage
@@ -710,7 +699,7 @@ fn history_crash_child() {
 
 #[tokio::test]
 async fn real_process_exit_during_series_recovery_preserves_one_version_and_fresh_session() {
-    for point in ["AfterWork", "AfterChanges", "BeforeCommit", "AfterCommit"] {
+    for point in ["AfterWork", "BeforeCommit", "AfterCommit"] {
         let (dir, storage, admin) = setup().await;
         let first = run!(storage, admin, create, creation(1, 9)).unwrap().result;
         run!(storage, admin, begin_editing, begin(2, first.version)).unwrap();

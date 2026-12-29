@@ -280,9 +280,39 @@ async fn only_one_worker_claims_and_cached_success_survives_restart() {
 
 #[tokio::test]
 async fn space_only_expired_and_revoked_admin_cannot_read_change_or_replay() {
-    use std::{collections::BTreeMap, time::Duration};
+    use std::{
+        collections::BTreeMap,
+        sync::atomic::{AtomicU64, Ordering},
+        time::{Duration, UNIX_EPOCH},
+    };
     use zedone_core::access::{GrantScope, SpacePermission};
+    fn clock_source(
+        clock: Arc<AtomicU64>,
+    ) -> impl Fn() -> zedone_core::command::CommandResult<std::time::SystemTime> + Send + 'static
+    {
+        move || Ok(UNIX_EPOCH + Duration::from_millis(clock.load(Ordering::SeqCst)))
+    }
+    async fn run(
+        s: &Storage,
+        clock: &Arc<AtomicU64>,
+        a: &PendingAccess,
+        id: u8,
+        parameters: UpdateCommand,
+    ) -> StorageResult<Execution<UpdateView>> {
+        s.update_command_with_source(
+            clock_source(clock.clone()),
+            a.credential().0.to_vec(),
+            CommandRequest {
+                id: [id; 16],
+                operation: "updates.execute".into(),
+                parameters,
+            },
+            UpdateBuild::default(),
+        )
+        .await
+    }
     let (_dir, s, admin) = fixture().await;
+    let clock_ms = Arc::new(AtomicU64::new(2_000_000_000_000));
     let member = Arc::new(PendingAccess::generate().unwrap());
     let agent = Arc::new(PendingAccess::generate().unwrap());
     let expired = Arc::new(PendingAccess::generate().unwrap());
@@ -292,7 +322,8 @@ async fn space_only_expired_and_revoked_admin_cannot_read_change_or_replay() {
         agent.clone(),
         expired.clone(),
     );
-    s.timed_transact(move |ctx, clock| {
+    let expires_at = UNIX_EPOCH + Duration::from_millis(clock_ms.load(Ordering::SeqCst) + 1000);
+    s.timed_with_source(clock_source(clock_ms.clone()), move |ctx, clock| {
         ctx.create_document("a")?;
         ctx.issue_access(
             &a.credential(),
@@ -313,27 +344,17 @@ async fn space_only_expired_and_revoked_admin_cannot_read_change_or_replay() {
             clock,
             &e,
             &GrantScope::Administration,
-            Some(
-                std::time::UNIX_EPOCH
-                    + Duration::from_millis(
-                        clock
-                            .now()?
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap()
-                            .as_millis() as u64
-                            + 1000,
-                    ),
-            ),
+            Some(expires_at),
         )
     })
     .await
     .unwrap();
     assert!(
-        command(&s, &member, 1, UpdateCommand::Inspect {})
+        run(&s, &clock_ms, &member, 1, UpdateCommand::Inspect {})
             .await
             .is_err()
     );
-    let initial = command(&s, &agent, 2, UpdateCommand::Inspect {})
+    let initial = run(&s, &clock_ms, &agent, 2, UpdateCommand::Inspect {})
         .await
         .unwrap()
         .result;
@@ -342,23 +363,27 @@ async fn space_only_expired_and_revoked_admin_cannot_read_change_or_replay() {
         channel: UpdateChannel::Nightly,
         expected: initial.version,
     };
-    command(&s, &agent, 3, config.clone()).await.unwrap();
-    assert!(command(&s, &member, 4, config.clone()).await.is_err());
-    let (a, g) = (admin.clone(), agent.clone());
-    s.timed_transact(move |ctx, clock| ctx.revoke_access(&a.credential(), clock, g.subject()))
-        .await
-        .unwrap();
-    assert!(command(&s, &agent, 3, config).await.is_err());
+    run(&s, &clock_ms, &agent, 3, config.clone()).await.unwrap();
     assert!(
-        command(&s, &agent, 5, UpdateCommand::Check {})
+        run(&s, &clock_ms, &member, 4, config.clone())
             .await
             .is_err()
     );
-    tokio::task::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_millis(1100)))
-        .await
-        .unwrap();
+    let (a, g) = (admin.clone(), agent.clone());
+    s.timed_with_source(clock_source(clock_ms.clone()), move |ctx, clock| {
+        ctx.revoke_access(&a.credential(), clock, g.subject())
+    })
+    .await
+    .unwrap();
+    assert!(run(&s, &clock_ms, &agent, 3, config).await.is_err());
     assert!(
-        command(&s, &expired, 6, UpdateCommand::Inspect {})
+        run(&s, &clock_ms, &agent, 5, UpdateCommand::Check {})
+            .await
+            .is_err()
+    );
+    clock_ms.fetch_add(1100, Ordering::SeqCst);
+    assert!(
+        run(&s, &clock_ms, &expired, 6, UpdateCommand::Inspect {})
             .await
             .is_err()
     );

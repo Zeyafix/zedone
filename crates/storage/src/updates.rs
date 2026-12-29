@@ -139,6 +139,58 @@ fn admit(s: &mut State, time: u64, manual: bool) -> bool {
     true
 }
 
+fn execute_update_command(
+    ctx: &mut WriteContext<'_>,
+    clock: &impl Clock,
+    secret: &[u8],
+    request: CommandRequest<UpdateCommand>,
+    build: &UpdateBuild,
+) -> StorageResult<Execution<UpdateView>> {
+    if matches!(request.parameters, UpdateCommand::Inspect {}) {
+        return Ok(with_authorized(
+            ctx,
+            &Credential(secret),
+            &[RequiredAccess::ManageAccess],
+            clock,
+            |ctx, _| {
+                Ok(Execution {
+                    result: view(&load(ctx)?, build),
+                    replayed: false,
+                })
+            },
+        )?);
+    }
+    Ok(replay::execute(
+        ctx,
+        &Credential(secret),
+        clock,
+        &[RequiredAccess::ManageAccess],
+        request.id,
+        &request.parameters,
+        |ctx| {
+            let mut s = load(ctx)?;
+            match request.parameters {
+                UpdateCommand::Configure {
+                    automatic,
+                    channel,
+                    expected,
+                } => {
+                    require_current(expected, version(&s))?;
+                    s.revision = s.revision.checked_add(1).ok_or_else(unavailable)?;
+                    s.disabled = !automatic;
+                    s.channel = channel;
+                }
+                UpdateCommand::Check {} => {
+                    admit(&mut s, now(clock)?, true);
+                }
+                UpdateCommand::Inspect {} => unreachable!(),
+            }
+            save(ctx, &s)?;
+            Ok(view(&s, build))
+        },
+    )?)
+}
+
 impl Storage {
     pub async fn update_in_progress(&self) -> StorageResult<bool> {
         self.transact(|ctx| Ok(load(ctx)?.running.is_some())).await
@@ -150,49 +202,21 @@ impl Storage {
         build: UpdateBuild,
     ) -> StorageResult<Execution<UpdateView>> {
         self.timed_transact(move |ctx, clock| {
-            if matches!(request.parameters, UpdateCommand::Inspect {}) {
-                return Ok(with_authorized(
-                    ctx,
-                    &Credential(&secret),
-                    &[RequiredAccess::ManageAccess],
-                    clock,
-                    |ctx, _| {
-                        Ok(Execution {
-                            result: view(&load(ctx)?, &build),
-                            replayed: false,
-                        })
-                    },
-                )?);
-            }
-            Ok(replay::execute(
-                ctx,
-                &Credential(&secret),
-                clock,
-                &[RequiredAccess::ManageAccess],
-                request.id,
-                &request.parameters,
-                |ctx| {
-                    let mut s = load(ctx)?;
-                    match request.parameters {
-                        UpdateCommand::Configure {
-                            automatic,
-                            channel,
-                            expected,
-                        } => {
-                            require_current(expected, version(&s))?;
-                            s.revision = s.revision.checked_add(1).ok_or_else(unavailable)?;
-                            s.disabled = !automatic;
-                            s.channel = channel;
-                        }
-                        UpdateCommand::Check {} => {
-                            admit(&mut s, now(clock)?, true);
-                        }
-                        UpdateCommand::Inspect {} => unreachable!(),
-                    }
-                    save(ctx, &s)?;
-                    Ok(view(&s, &build))
-                },
-            )?)
+            execute_update_command(ctx, clock, &secret, request, &build)
+        })
+        .await
+    }
+
+    #[cfg(test)]
+    async fn update_command_with_source(
+        &self,
+        source: impl Fn() -> zedone_core::command::CommandResult<std::time::SystemTime> + Send + 'static,
+        secret: Vec<u8>,
+        request: CommandRequest<UpdateCommand>,
+        build: UpdateBuild,
+    ) -> StorageResult<Execution<UpdateView>> {
+        self.timed_with_source(source, move |ctx, clock| {
+            execute_update_command(ctx, clock, &secret, request, &build)
         })
         .await
     }

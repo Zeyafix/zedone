@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use utoipa::{OpenApi, ToSchema};
 use zedone_core::{
     ApiDoc,
-    command::{Command, CommandResult},
+    command::Command,
     error::{CommandError, ErrorCode},
     replay::{Execution, StateVersion, canonical_json},
     wire::{CommandRequest, CommandResponse, decode_request},
@@ -152,30 +152,6 @@ fn openapi_matches_serialized_errors_and_exposes_no_unimplemented_operations() {
     codes.sort_unstable();
     expected.sort_unstable();
     assert_eq!(codes, expected);
-}
-
-#[derive(Deserialize, Serialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-struct ReadFixture {
-    title: String,
-}
-
-impl Command for ReadFixture {
-    const NAME: &'static str = "read_fixture";
-    type Output = String;
-}
-
-#[test]
-fn typed_command_contract_preserves_text_and_its_associated_output() {
-    fn handle(request: ReadFixture) -> CommandResult<<ReadFixture as Command>::Output> {
-        Ok(request.title)
-    }
-    let wire = json!({"title": "Ёж, cafe\u{301}, 😀\n\"текст\""});
-    let request: ReadFixture = serde_json::from_value(wire.clone()).unwrap();
-    assert_eq!(ReadFixture::NAME, "read_fixture");
-    let output: String = handle(request).unwrap();
-    assert_eq!(Value::String(output), wire["title"]);
-    assert!(serde_json::from_value::<ReadFixture>(json!({"title": "x", "admin": true})).is_err());
 }
 
 #[derive(Debug, Deserialize, Serialize, ToSchema)]

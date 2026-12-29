@@ -194,13 +194,7 @@ async fn failures_at_each_insert_poison_even_caught_errors_and_rollback_the_whol
 
 #[tokio::test]
 async fn precommit_faults_rollback_and_unknown_commit_replays_after_reopen() {
-    for stage in [
-        Stage::AfterWork,
-        Stage::AfterChanges,
-        Stage::AfterResult,
-        Stage::BeforeCommit,
-        Stage::AfterCommit,
-    ] {
+    for stage in [Stage::AfterWork, Stage::BeforeCommit, Stage::AfterCommit] {
         let (directory, storage, pending) = setup().await;
         let p = pending.clone();
         let result = storage

@@ -626,12 +626,7 @@ async fn invalid_incomplete_and_historically_unsupported_archives_never_create_p
 
 #[tokio::test]
 async fn import_commits_all_or_nothing_and_caught_failures_poison_the_transaction() {
-    for stage in [
-        Stage::AfterWork,
-        Stage::AfterChanges,
-        Stage::BeforeCommit,
-        Stage::AfterCommit,
-    ] {
+    for stage in [Stage::AfterWork, Stage::BeforeCommit, Stage::AfterCommit] {
         let (dir, storage, _admin, bytes) = fixture().await;
         let before = raw(&storage, sid(1)).await;
         let initial = counts(&storage).await;

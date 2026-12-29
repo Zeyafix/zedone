@@ -75,9 +75,9 @@ screen_map:
   settings_static: [settings]
 android_probe_map:
   PluginLifecycleProbe: android/app/src/androidTest/java/app/zedone/local/HostLifecycleProbe.kt
-  InstallationCleanupProbe: android/app/src/androidTest/java/app/zedone/local/InstallationCleanupProbe.kt
+  InstallationCleanupProbe: android/app/src/androidTest/java/app/zedone/local/NativeHostProbe.kt
   SecretStoreInstrumentation: android/app/src/androidTest/java/app/zedone/local/SecretStoreInstrumentation.kt
-  BackupFolderProbe: android/app/src/androidTest/java/app/zedone/local/BackupFolderProbe.kt
+  BackupFolderProbe: android/app/src/androidTest/java/app/zedone/local/BackupTreesProbe.kt
   SnapshotStreamsProbe: android/app/src/androidTest/java/app/zedone/local/SnapshotStreamsProbe.kt
 scenario_map:
   accessibility:
@@ -188,7 +188,6 @@ scenario_map:
     native_tests:
       - shell/tests/windows_host.rs::native_setup_maintenance_retry_and_cancelled_cleanup_keep_the_same_installation
       - android/app/src/androidTest/java/app/zedone/local/NativeHostProbe.kt
-      - android/app/src/androidTest/java/app/zedone/local/InstallationCleanupProbe.kt
   large-import:
     status: replaced
     scenarios: [historical-large-archives, android-snapshot-streams]

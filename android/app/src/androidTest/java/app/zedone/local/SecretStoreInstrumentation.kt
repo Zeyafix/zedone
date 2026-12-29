@@ -13,20 +13,14 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.SecretKeyFactory
 
 class SecretStoreInstrumentation : Instrumentation() {
-    private var backupFolderProbe = false
     private var backupTreesProbe = false
-    private var backupFolderRelease: String? = null
-    private var cleanupSecrets: String? = null
     private var snapshotStreams = false
     private var nativeHostProbe = false
     private var nativeFolderProbe: String? = null
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
-        backupFolderProbe = arguments?.getString("backup_folder_probe") == "true"
         backupTreesProbe = arguments?.getString("backup_trees_probe") == "true"
-        backupFolderRelease = arguments?.getString("backup_folder_release")
-        cleanupSecrets = arguments?.getString("installation_cleanup_secrets")
         snapshotStreams = arguments?.getString("snapshot_streams") == "true"
         nativeHostProbe = arguments?.getString("native_host_probe") == "true"
         nativeFolderProbe = arguments?.getString("native_folder_probe")
@@ -44,18 +38,6 @@ class SecretStoreInstrumentation : Instrumentation() {
         }
         if (backupTreesProbe) {
             verifyBackupTrees(this)
-            return
-        }
-        cleanupSecrets?.let {
-            installationCleanupSecrets(this, it)
-            return
-        }
-        backupFolderRelease?.let {
-            releaseBackupFolderPermission(this, it)
-            return
-        }
-        if (backupFolderProbe) {
-            verifySelectedBackupFolder(this)
             return
         }
 

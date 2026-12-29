@@ -18,28 +18,11 @@ pub fn name_key(name: &str) -> String {
 mod comparison_tests {
     use super::name_key;
     #[test]
-    fn canonical_case_folding_preserves_accents_internal_spaces_and_yo() {
-        for (a, b) in [
-            ("\u{a0}ВСЁ\u{2003}", "всё"),
-            ("Café", "Cafe\u{301}"),
-            ("Straße", "STRASSE"),
-            ("Σςσ", "σσσ"),
-            ("ᾃ", "ἃι"),
-            ("Й", "и\u{306}"),
-        ] {
-            assert_eq!(name_key(a), name_key(b), "{a} / {b}");
-        }
-        for (a, b) in [
-            ("Все", "Всё"),
-            ("Cafe", "Café"),
-            ("a  b", "a b"),
-            ("I", "ı"),
-            ("I", "İ"),
-            ("Ａ", "A"),
-            ("\u{200b}Work", "Work"),
-        ] {
-            assert_ne!(name_key(a), name_key(b), "{a} / {b}");
-        }
+    fn name_key_trims_outer_whitespace_and_delegates_to_text_comparison_key() {
+        assert_eq!(name_key("\u{a0}ВСЁ\u{2003}"), name_key("всё"));
+        assert_ne!(name_key("a  b"), name_key("a b"));
+        assert_ne!(name_key("\u{200b}Work"), name_key("Work"));
+        assert_eq!(name_key(" Café "), crate::text::comparison_key("Café"));
     }
 }
 

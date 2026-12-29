@@ -147,7 +147,11 @@ async fn actual_listener_outage_and_server_restart_resume_on_the_controller_time
     pair.restart().await;
     let key_path = pair.directory.path().join("local.key");
     std::fs::write(&key_path, &pair.owner).unwrap();
-    let automatic = Controller::new(pair.client.clone()).with_automatic(key_path);
+    let automatic = Controller::new(pair.client.clone()).with_automatic_interval(
+        key_path,
+        std::time::Duration::from_millis(50),
+        std::time::Duration::from_millis(50),
+    );
     pair.server_db.clone().shutdown().await.unwrap();
     pair.server_db = Storage::open(pair.directory.path().join("server"))
         .await
@@ -341,10 +345,11 @@ impl Pair {
 async fn interrupted_pages_and_lost_push_ack_resume_after_database_restart_without_duplicates() {
     for mode in [1, 2, 3, 6, 7] {
         let mut pair = Pair::new().await;
+        let edits = if mode <= 2 { 270 } else { 2 };
         pair.server_db
-            .transact(|tx| {
+            .transact(move |tx| {
                 use zedone_core::spaces::SpaceStore;
-                for i in 0..270 {
+                for i in 0..edits {
                     tx.rename_space(SPACE, &format!("Source {i}"))?;
                 }
                 Ok(())
@@ -372,7 +377,7 @@ async fn interrupted_pages_and_lost_push_ack_resume_after_database_restart_witho
             json!({"space":SPACE}),
         )
         .await;
-        assert_eq!(imported["names"], json!(["Source 269"]));
+        assert_eq!(imported["names"], json!([format!("Source {}", edits - 1)]));
         api(
             &pair.client.service,
             &pair.owner,

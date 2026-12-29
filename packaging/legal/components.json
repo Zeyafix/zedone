@@ -3,14 +3,14 @@
   "inputs": {
     "bun.lock": "fb44a58c36da2b2c2b3a3110860145512e66a5f6d3c646ac044183246350979a",
     "Cargo.lock": "0ed0862ebffefb5d276fd71df3b503c8dbda252dd02d8c819ef113a0abefc44f",
-    "Cargo.toml": "efc6dd7836a894061fcc2826ef29d178bff3638e327d6ae97efb0fdaffcea7c9",
+    "Cargo.toml": "976eddcee61ea901c11e43846d466366b586a2410c3f9b099dada0bdcfd42b54",
     "crates/core/Cargo.toml": "49907dc78a514a4bcc6e47e7ec9685a91e2e5f12d89c6575edac6a56a9e70674",
     "crates/storage/Cargo.toml": "40d747dd74b99f5c00c71f6d8529fbcb941d057440aa13a43bb7545e415ee0e2",
     "crates/adapters/Cargo.toml": "c15c1964ff0e5e13bba7e3f8892fcfac2c5b8549874f26f9243f0b2af672d4cb",
     "crates/ui/Cargo.toml": "5c38c1a6f400dfd8a09fea0409f1f0be44dde3a5d22fe8b8448963dc556b3f4e",
     "shell/Cargo.lock": "27eb44d0c8005a5b5a2f2691ea3bd07ea6f582ef761f889f47427b9c4d164db8",
     "package.json": "541a3e9931915327c4876be7ea399ffe3f28ed52a47bdea6853ccbb3456bfd1e",
-    "shell/Cargo.toml": "527729dcb677f46ab7ebb3fb220876036baa3ba45228c246eab9857b3520ba7b",
+    "shell/Cargo.toml": "cb3813fcdc0e0271fa1547af9ddcdd5d2630381c8cc86e6c7106ab273b3b8f9b",
     "android/app/build.gradle.kts": "7ac5e6e94586836fc11868d1f36bac6a47ea88f84f83232ac350ae33bb18be8e",
     "android/build.gradle.kts": "f9ed15e10bde8e0271a1dc40d260668ec258e61ed53e161c6cd68ceb649d240d"
   },

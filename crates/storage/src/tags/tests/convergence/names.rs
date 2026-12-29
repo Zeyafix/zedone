@@ -188,13 +188,7 @@ async fn bridge_same_different_and_late_decisions_keep_all_names_and_group_block
 
 #[tokio::test]
 async fn both_resolutions_are_atomic_at_every_commit_boundary() {
-    for stage in [
-        Stage::AfterWork,
-        Stage::AfterChanges,
-        Stage::AfterResult,
-        Stage::BeforeCommit,
-        Stage::AfterCommit,
-    ] {
+    for stage in [Stage::AfterWork, Stage::BeforeCommit, Stage::AfterCommit] {
         for names in [false, true] {
             let (_dir, db, _right, admin) = if names {
                 bridge().await

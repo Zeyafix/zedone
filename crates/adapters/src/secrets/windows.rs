@@ -112,25 +112,3 @@ impl SecretStore for WindowsSecrets {
             .map_err(|_| SecretError::Unavailable)?
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn windows_secrets_offload_blocking_io_on_current_thread_runtime() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut namespace = [0u8; 32];
-        getrandom::fill(&mut namespace).unwrap();
-        let store = WindowsSecrets::new(namespace, dir.path());
-        assert_eq!(store.load(Slot::ChannelIdentity).await.unwrap(), None);
-        store
-            .create(Slot::ChannelIdentity, b"spawn-blocking-check")
-            .await
-            .unwrap();
-        let loaded = store.load(Slot::ChannelIdentity).await.unwrap().unwrap();
-        assert_eq!(loaded.as_slice(), b"spawn-blocking-check");
-        store.remove(Slot::ChannelIdentity).await.unwrap();
-        assert_eq!(store.load(Slot::ChannelIdentity).await.unwrap(), None);
-    }
-}

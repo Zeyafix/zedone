@@ -30,5 +30,17 @@ unsafe_code = "forbid"
 [profile.dev.package.automerge]
 opt-level = 2
 
+[profile.dev.package.flate2]
+opt-level = 2
+
+[profile.dev.package.libsqlite3-sys]
+opt-level = 2
+
 [profile.dev.package.miniz_oxide]
+opt-level = 2
+
+[profile.dev.package.ring]
+opt-level = 2
+
+[profile.dev.package.sha2]
 opt-level = 2

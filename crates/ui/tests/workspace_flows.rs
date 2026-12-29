@@ -1176,6 +1176,9 @@ fn narrow_layout_font_scaling_focus_scroll_and_k1_virtualization() {
             }
         }
     }
+    assert_eq!(engine.idle_skips(), 12);
+    assert!(engine.move_focus(true));
+    assert!(engine.render_if_dirty().is_some());
 
     engine.set_viewport(411.0, 860.0);
     engine.set_font_scale(1.1);

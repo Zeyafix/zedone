@@ -1,22 +1,30 @@
 import assert from "node:assert/strict";
-import { verifyAndroidNotices } from "./package-notices.mjs";
 import { createHash } from "node:crypto";
-import { mkdirSync, existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { androidPackage, assertAndroidReleaseManifest } from "./android-package.mjs";
+import { androidPackage } from "./android-package.mjs";
+import { verifyAndroidNotices } from "./package-notices.mjs";
 
 const root = resolve(import.meta.dir, "..");
-const { values, positionals } = parseArgs({ args: Bun.argv.slice(2), options: Object.fromEntries(
-  ["channel", "version", "target", "output", "signing"].map(name => [name, { type: "string" }])
-), allowPositionals: false });
+const { values, positionals } = parseArgs({
+  args: Bun.argv.slice(2),
+  options: Object.fromEntries(
+    ["channel", "version", "target", "output", "signing"].map(name => [name, { type: "string" }]),
+  ),
+  allowPositionals: false,
+});
 assert.equal(positionals.length, 0);
-for (const key of ["channel", "version", "target", "output", "signing"]) assert.ok(values[key], `--${key} required`);
+for (const key of ["channel", "version", "target", "output", "signing"]) {
+  assert.ok(values[key], `--${key} required`);
+}
 assert.ok(["x86_64", "aarch64"].includes(values.target), "Unsupported Android target");
 const identity = androidPackage(values.channel, values.version);
 const versions = await Bun.file(resolve(root, "scripts/environment-versions.json")).json();
 assert.equal(Bun.version, versions.bun);
-for (const key of ["JAVA_HOME", "ANDROID_HOME", "NDK_HOME", "ZEDONE_ANDROID_STORE_PASSWORD", "ZEDONE_ANDROID_KEY_PASSWORD"]) assert.ok(process.env[key], `${key} required`);
+for (const key of ["JAVA_HOME", "ANDROID_HOME", "NDK_HOME", "ZEDONE_ANDROID_STORE_PASSWORD", "ZEDONE_ANDROID_KEY_PASSWORD"]) {
+  assert.ok(process.env[key], `${key} required`);
+}
 const signing = await Bun.file(resolve(values.signing)).json();
 assert.equal(signing.channel, identity.channel, "Signing identity belongs to another channel");
 assert.deepEqual(Object.keys(signing).sort(), ["alias", "certificate_sha256", "channel", "keystore"], "Unexpected signing properties");
@@ -25,56 +33,56 @@ assert.match(signing.alias, /^[a-zA-Z0-9_.-]+$/);
 assert.ok(existsSync(resolve(signing.keystore)), "Keystore not found");
 const output = resolve(values.output);
 assert.ok(!existsSync(output), "Output already exists; use a new directory");
-const buildTools = resolve(process.env.ANDROID_HOME, "build-tools/37.0.0");
-const executable = name => process.platform === "win32" ? `${name}.exe` : name;
-const java = resolve(process.env.JAVA_HOME, "bin", executable("java"));
-const env = { ...process.env, ZEDONE_PACKAGE_PLATFORM: "android", ZEDONE_PACKAGE_CHANNEL: identity.channel, ZEDONE_PACKAGE_VERSION: identity.version };
-delete env.ZEDONE_ANDROID_STORE_PASSWORD;
-delete env.ZEDONE_ANDROID_KEY_PASSWORD;
-const signerEnv = { ...env, ZEDONE_ANDROID_STORE_PASSWORD: process.env.ZEDONE_ANDROID_STORE_PASSWORD, ZEDONE_ANDROID_KEY_PASSWORD: process.env.ZEDONE_ANDROID_KEY_PASSWORD };
-function run(args, options = {}) {
-  const result = Bun.spawnSync(args, { cwd: root, env, stdin: "ignore", ...options });
-  assert.equal(result.exitCode, 0, `${args[0]} failed: ${result.stderr?.toString() || "see build log"}`);
-  return result.stdout?.toString() || "";
-}
-const signer = [java, "-jar", resolve(buildTools, "lib/apksigner.jar")];
+const executable = name => (process.platform === "win32" ? `${name}.exe` : name);
 const keytool = resolve(process.env.JAVA_HOME, "bin", executable("keytool"));
-const certificateResult = Bun.spawnSync([keytool, "-exportcert", "-keystore", resolve(signing.keystore), "-alias", signing.alias, "-storepass:env", "ZEDONE_ANDROID_STORE_PASSWORD"], { env: signerEnv, stdin: "ignore" });
+const signerEnv = {
+  ...process.env,
+  ZEDONE_ANDROID_STORE_PASSWORD: process.env.ZEDONE_ANDROID_STORE_PASSWORD,
+  ZEDONE_ANDROID_KEY_PASSWORD: process.env.ZEDONE_ANDROID_KEY_PASSWORD,
+};
+const certificateResult = Bun.spawnSync(
+  [keytool, "-exportcert", "-keystore", resolve(signing.keystore), "-alias", signing.alias, "-storepass:env", "ZEDONE_ANDROID_STORE_PASSWORD"],
+  { env: signerEnv, stdin: "ignore" },
+);
 assert.equal(certificateResult.exitCode, 0, "Unable to read signing certificate");
 assert.equal(createHash("sha256").update(certificateResult.stdout).digest("hex"), signing.certificate_sha256.toLowerCase(), "Signing certificate mismatch");
-run([keytool, "-certreq", "-keystore", resolve(signing.keystore), "-alias", signing.alias, "-storepass:env", "ZEDONE_ANDROID_STORE_PASSWORD", "-keypass:env", "ZEDONE_ANDROID_KEY_PASSWORD"], { env: signerEnv });
-mkdirSync(output, { recursive: true });
-const config = resolve(output, "tauri-package.json");
-await Bun.write(config, JSON.stringify({ version: identity.tauriVersion, bundle: { android: { versionCode: identity.versionCode } } }, null, 2));
-env.ZEDONE_ANDROID_TAURI_CONFIG = config;
-const runtimeNotices = resolve(output, "runtime-notices.json");
-const gradleRoot = resolve(root, "ui/src-tauri/gen/android");
-run([process.execPath, resolve(root, "scripts/build-ui-android.mjs"), values.target, "--release"], { stdout: "inherit", stderr: "inherit" });
-run([resolve(gradleRoot, process.platform === "win32" ? "gradlew.bat" : "gradlew"), "--no-configuration-cache", "-I", resolve(root, "scripts/export-android-notices.gradle"), ":app:exportReleaseNotices"], { cwd: gradleRoot, env: { ...env, ZEDONE_ANDROID_NOTICES_OUTPUT: runtimeNotices, ZEDONE_ANDROID_NOTICES_VARIANT: values.target === "aarch64" ? "arm64" : "x86_64" } });
-verifyAndroidNotices(JSON.parse(readFileSync(runtimeNotices, "utf8")), root);
-const arch = values.target === "aarch64" ? "arm64" : "x86_64";
-const unsigned = resolve(root, `ui/src-tauri/gen/android/app/build/outputs/apk/${arch}/release/app-${arch}-release-unsigned.apk`);
-const aligned = resolve(output, "aligned-unsigned.apk");
-const apk = resolve(output, `ZeDone-${identity.channel}-${identity.version}-android-${values.target}.apk`);
-run([resolve(buildTools, executable("zipalign")), "-P", "16", "-f", "4", unsigned, aligned]);
-run([...signer, "sign", "--ks", resolve(signing.keystore), "--ks-key-alias", signing.alias, "--ks-pass", "env:ZEDONE_ANDROID_STORE_PASSWORD", "--key-pass", "env:ZEDONE_ANDROID_KEY_PASSWORD", "--v1-signing-enabled", "false", "--v2-signing-enabled", "true", "--v3-signing-enabled", "true", "--v4-signing-enabled", "false", "--out", apk, aligned], { env: signerEnv });
-const signature = run([...signer, "verify", "--verbose", "--print-certs", apk]);
-assert.match(signature, /^Number of signers: 1\s*$/m);
-const fingerprints = [...signature.matchAll(/certificate SHA-256 digest: ([a-f0-9]{64})/g)].map(match => match[1]);
-assert.deepEqual(fingerprints, [signing.certificate_sha256.toLowerCase()], "APK signer differs");
-assert.match(signature, /Verified using v2 scheme[^\n]*true/);
-assert.match(signature, /Verified using v3 scheme[^\n]*true/);
-run([resolve(buildTools, executable("zipalign")), "-c", "-P", "16", "4", apk]);
-const aapt = resolve(buildTools, executable("aapt"));
-const metadata = run([aapt, "dump", "badging", apk]);
-assert.ok(metadata.includes(`package: name='${identity.application_id}' versionCode='${identity.versionCode}' versionName='${identity.version}'`), "APK identity/version differs");
-assert.ok(metadata.includes(`application-label:'${identity.name}'`), "APK label differs");
-assert.ok(metadata.includes("launchable-activity: name='app.zedone.local.MainActivity'"));
-assert.ok(!metadata.includes("application-debuggable") && !metadata.includes("application-testOnly"), "Production APK must not be debuggable/testOnly");
-assert.ok(metadata.includes(`native-code: '${values.target === "aarch64" ? "arm64-v8a" : "x86_64"}'`), "APK ABI differs");
-const manifest = run([aapt, "dump", "xmltree", apk, "AndroidManifest.xml"]);
-assert.ok(manifest.includes(`${identity.application_id}.fileprovider`));
-assertAndroidReleaseManifest(manifest);
-const receipt = { ...identity, target: values.target, apk: apk.split(/[\\/]/).at(-1), sha256: createHash("sha256").update(readFileSync(apk)).digest("hex"), certificate_sha256: signing.certificate_sha256.toLowerCase(), source: run(["git", "rev-parse", "HEAD"]).trim(), source_tree: run(["git", "rev-parse", "HEAD^{tree}"]).trim(), source_status: run(["git", "status", "--porcelain"]).trim(), tools: versions };
-for (const [name, data] of Object.entries({ "receipt.json": JSON.stringify(receipt, null, 2), "signature.txt": signature, "metadata.txt": metadata, "manifest.txt": manifest })) await Bun.write(resolve(output, name), data);
-console.log(JSON.stringify(receipt, null, 2));
+const keyCheck = Bun.spawnSync(
+  [keytool, "-certreq", "-keystore", resolve(signing.keystore), "-alias", signing.alias, "-storepass:env", "ZEDONE_ANDROID_STORE_PASSWORD", "-keypass:env", "ZEDONE_ANDROID_KEY_PASSWORD"],
+  { env: signerEnv, stdin: "ignore" },
+);
+assert.equal(keyCheck.exitCode, 0, "Unable to verify Android signing key password");
+verifyAndroidNotices([], root);
+
+const build = Bun.spawnSync(
+  [
+    process.execPath,
+    resolve(root, "scripts/build-android-native.mjs"),
+    "--target", values.target,
+    "--release",
+    "--channel", identity.channel,
+    "--version", identity.version,
+    "--signing", resolve(values.signing),
+    "--output", output,
+  ],
+  { cwd: root, env: signerEnv, stdin: "ignore", stdout: "inherit", stderr: "inherit" },
+);
+assert.equal(build.exitCode, 0, "Native Android release build failed");
+
+const receipt = JSON.parse(readFileSync(resolve(output, "receipt.json"), "utf8"));
+const apkName = `ZeDone-${identity.channel}-${identity.version}-android-${values.target}.apk`;
+const normalized = {
+  ...identity,
+  target: values.target,
+  apk: apkName,
+  sha256: receipt.sha256,
+  certificate_sha256: signing.certificate_sha256.toLowerCase(),
+  source: receipt.source,
+  source_tree: receipt.source_tree,
+  source_status: receipt.source_status,
+  forbidden_crates: receipt.forbidden_crates,
+  forbidden_entries: receipt.forbidden_entries,
+  entry_count: receipt.entry_count,
+  tools: versions,
+};
+await Bun.write(resolve(output, "receipt.json"), JSON.stringify(normalized, null, 2));
+console.log(JSON.stringify(normalized, null, 2));

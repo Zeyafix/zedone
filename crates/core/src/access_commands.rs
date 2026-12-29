@@ -204,17 +204,12 @@ pub trait AccessStore: ReplayTransaction {
 }
 
 fn valid_id(subject: &str) -> bool {
-    subject.len() == 32
-        && subject
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    crate::command::valid_hex_id(subject)
 }
 
 fn validate<C: Command>(subject: &str, request: &CommandRequest<C>) -> CommandResult<()> {
     if request.operation != C::NAME || !valid_id(subject) {
-        return Err(CommandError {
-            code: ErrorCode::InvalidRequest,
-        });
+        return Err(CommandError::invalid());
     }
     Ok(())
 }

@@ -26,6 +26,18 @@ pub struct CommandError {
     pub code: ErrorCode,
 }
 
+impl CommandError {
+    pub const fn new(code: ErrorCode) -> Self {
+        Self { code }
+    }
+
+    pub const fn invalid() -> Self {
+        Self {
+            code: ErrorCode::InvalidRequest,
+        }
+    }
+}
+
 impl fmt::Display for CommandError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{:?}", self.code)

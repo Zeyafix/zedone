@@ -111,6 +111,7 @@ fn multiple_captures_are_independent_and_never_replace_each_other() {
 }
 
 #[test]
+#[ignore]
 fn sqlite_crash_child() {
     let Some(path) = std::env::var_os("ZEDONE_PROBLEM_CRASH_PATH") else {
         return;
@@ -139,6 +140,7 @@ async fn real_crash_wal_and_hot_journal_are_copied_without_sqlite_recovery() {
         drop(connection);
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
+                "--ignored",
                 "--exact",
                 "problem_state::tests::sqlite_crash_child",
                 "--nocapture",

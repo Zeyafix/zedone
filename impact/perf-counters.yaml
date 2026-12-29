@@ -1,0 +1,104 @@
+schema_version: 1
+scenario:
+  spaces: 1
+  columns: 3
+  cards: 20
+  tags: 3
+  edits: 1
+  moves: 1
+operations:
+  space_create:
+    sqlite_row_writes: 6
+    changes_added: 1
+    changes_bytes_added: 113
+    receipt_rows_added: 1
+    receipt_bytes_added: 342
+    response_json_bytes: 335
+  column_create:
+    sqlite_row_writes: 3
+    changes_added: 1
+    changes_bytes_added: 207
+    receipt_rows_added: 1
+    receipt_bytes_added: 379
+    response_json_bytes: 355
+  card_create:
+    sqlite_row_writes: 3
+    changes_added: 1
+    changes_bytes_added: 557
+    receipt_rows_added: 1
+    receipt_bytes_added: 512
+    response_json_bytes: 507
+  tag_create:
+    sqlite_row_writes: 3
+    changes_added: 1
+    changes_bytes_added: 181
+    receipt_rows_added: 1
+    receipt_bytes_added: 314
+    response_json_bytes: 284
+  card_set_tag:
+    sqlite_row_writes: 3
+    changes_added: 1
+    changes_bytes_added: 126
+    receipt_rows_added: 1
+    receipt_bytes_added: 670
+    response_json_bytes: 539
+  card_edit:
+    sqlite_row_writes: 3
+    changes_added: 1
+    changes_bytes_added: 406
+    receipt_rows_added: 1
+    receipt_bytes_added: 629
+    response_json_bytes: 541
+  card_move:
+    sqlite_row_writes: 3
+    changes_added: 1
+    changes_bytes_added: 213
+    receipt_rows_added: 1
+    receipt_bytes_added: 621
+    response_json_bytes: 710
+  card_list:
+    sqlite_row_writes: 0
+    changes_added: 0
+    receipt_rows_added: 0
+    items: 20
+    response_json_bytes: 9165
+  card_search:
+    sqlite_row_writes: 0
+    changes_added: 0
+    receipt_rows_added: 0
+    items: 20
+    response_json_bytes: 10154
+  card_trash:
+    sqlite_row_writes: 3
+    changes_added: 1
+    changes_bytes_added: 186
+    receipt_rows_added: 1
+    receipt_bytes_added: 546
+    response_json_bytes: 559
+  card_restore:
+    sqlite_row_writes: 3
+    changes_added: 1
+    changes_bytes_added: 120
+    receipt_rows_added: 1
+    receipt_bytes_added: 535
+    response_json_bytes: 485
+  space_export:
+    sqlite_row_writes: 0
+    changes_added: 0
+    receipt_rows_added: 0
+    archive_bytes: 13265
+    response_json_bytes: 26586
+  sync_pull_initial:
+    changes_in_page: 32
+    complete: true
+    sync_page_json_bytes: 26051
+totals_after_workload:
+  changes_rows: 32
+  changes_raw_bytes: 12870
+  command_results_rows: 32
+  command_results_stored_bytes: 15620
+  export_archive_bytes: 13265
+  sync_page_json_bytes: 26051
+  sqlite_page_size: 4096
+  sqlite_pages: 32
+  sqlite_bytes: 131072

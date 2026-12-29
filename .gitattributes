@@ -1,12 +1,7 @@
 *.md text eol=lf
 *.sh text eol=lf
-/ui/src-tauri/gen/android/gradlew text eol=lf
+/android/gradlew text eol=lf
 # Keep the generated artifact byte-identical across Windows and Linux checkouts.
-/prototypes/openapi.json text eol=lf
-/prototypes/client/api.d.ts text eol=lf
-/prototypes/client/ipc-command.ts text eol=lf
-/prototypes/bun.lock text eol=lf
-/prototypes/patches/*.patch text eol=lf
 /api/openapi.json text eol=lf
 /api/schema.d.ts text eol=lf
 /api/validate-response.js text eol=lf
@@ -21,3 +16,4 @@
 # SQLite stores the SQL text; checkout line endings must not change its layout.
 /crates/storage/src/schema/*.sql text eol=lf
 /crates/storage/tests/fixtures/*.sqlite binary
+/impact/*.yaml text eol=lf

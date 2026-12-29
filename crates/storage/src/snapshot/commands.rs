@@ -1,9 +1,6 @@
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, OpenFlags};
 use sha2::{Digest, Sha256};
-use std::{
-    fs::File,
-    time::{Duration, Instant, SystemTime},
-};
+use std::{fs::File, time::Duration};
 use zedone_core::{
     access::{Credential, RequiredAccess, SpacePermission, with_authorized},
     command::{Command, CommandResult},
@@ -112,55 +109,11 @@ impl Storage {
         if self.registry.check_version(&connection).is_err() {
             return PreflightResult::UseDirectPath;
         }
-        let Ok(Some((subject, expires_ms))) = connection
-            .query_row(
-                "SELECT p.subject, p.expires_ms FROM access_keys k JOIN access_principals p ON p.subject = k.subject
-                 WHERE k.verifier = ?1 AND k.active = 1 AND p.revoked = 0",
-                [crate::access::verifier(credential).as_slice()],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?)),
-            )
-            .optional()
+        let Some(subject) =
+            crate::clock::preflight_active_command(&connection, &self.clock_anchor, credential, id)
         else {
             return PreflightResult::UseDirectPath;
         };
-        let Ok((calendar_ms, effective_ms)) = connection.query_row(
-            "SELECT calendar_ms, effective_ms FROM access_clock WHERE singleton = 1",
-            [],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
-        ) else {
-            return PreflightResult::UseDirectPath;
-        };
-        let Ok(wall_ms) = crate::clock::millis(SystemTime::now()) else {
-            return PreflightResult::UseDirectPath;
-        };
-        if wall_ms < calendar_ms {
-            return PreflightResult::UseDirectPath;
-        }
-        let projected = match self.clock_anchor.lock().ok().and_then(|g| *g) {
-            Some((start, anchor)) => Instant::now()
-                .checked_duration_since(start)
-                .and_then(|d| i64::try_from(d.as_millis()).ok())
-                .and_then(|e| anchor.checked_add(e))
-                .unwrap_or(i64::MAX),
-            None => wall_ms,
-        };
-        let now_ms = wall_ms.max(projected).max(effective_ms);
-        if expires_ms.is_some_and(|exp| now_ms >= exp) {
-            return PreflightResult::UseDirectPath;
-        }
-        let Ok(key) = replay::canonical_json(&("zedone.command.v1", subject.as_str(), id)) else {
-            return PreflightResult::UseDirectPath;
-        };
-        let Ok(recorded) = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM command_results WHERE key = ?1)",
-            [key.as_slice()],
-            |r| r.get::<_, bool>(0),
-        ) else {
-            return PreflightResult::UseDirectPath;
-        };
-        if recorded {
-            return PreflightResult::UseDirectPath;
-        }
         if let Some(upload) = staged {
             let Ok(opened) = archive_stage::open_for_import(&connection, upload, &subject) else {
                 return PreflightResult::UseDirectPath;

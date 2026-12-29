@@ -72,7 +72,7 @@ impl TreeBackend for Tree {
             }
             "close_stream" => {
                 let token = request.stream.unwrap();
-                let sync = request.limit == 1;
+                let sync = request.sync.ok_or(StorageError::InvalidDatabase)?;
                 let removed = state.streams.remove(&token);
                 if sync {
                     let Some(MockStream::Writer { path, buf }) = removed else {
@@ -100,7 +100,8 @@ impl TreeBackend for Tree {
                     "measure" => {
                         state.measure_calls += 1;
                         let bytes = state.files.get(&key).ok_or(StorageError::Unavailable)?;
-                        if bytes.len() as u64 > request.offset {
+                        let max_bytes = request.max_bytes.ok_or(StorageError::InvalidDatabase)?;
+                        if bytes.len() as u64 > max_bytes {
                             return Err(StorageError::InvalidDatabase);
                         }
                         let mut out = Vec::with_capacity(40);
@@ -134,20 +135,20 @@ impl TreeBackend for Tree {
                         })
                     }
                     "open_write" => {
-                        let buf = match request.limit {
-                            1 => {
+                        let buf = match request.write_mode.as_deref() {
+                            Some("create") => {
                                 if state.files.contains_key(&key) || request.offset != 0 {
                                     return Err(StorageError::InvalidDatabase);
                                 }
                                 Vec::new()
                             }
-                            2 => {
+                            Some("truncate") => {
                                 if request.offset != 0 {
                                     return Err(StorageError::InvalidDatabase);
                                 }
                                 Vec::new()
                             }
-                            3 => {
+                            Some("append") => {
                                 let existing =
                                     state.files.get(&key).ok_or(StorageError::InvalidDatabase)?;
                                 if existing.len() as u64 != request.offset {

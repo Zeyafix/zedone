@@ -1,0 +1,30 @@
+name: Feature / Improvement
+description: Propose a new capability, behavior change, or structural improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal & Outcome
+      description: What becomes possible for users, agents, or developers?
+    validations:
+      required: true
+  - type: textarea
+    id: invariants
+    attributes:
+      label: Product Invariants & Architecture
+      description: Cover reversibility, shared human/agent API, Windows/Android parity, single source of truth, and any boundary or compatibility constraints.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Expected Project Impact
+      description: Expected changes in API surface, performance/memory, visual artifacts, or code quality snapshots (YAML fixtures).
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: Concrete verifiable outcomes and tests required to close this issue.
+    validations:
+      required: true

@@ -1,5 +1,7 @@
-use crate::{StorageError, WriteContext, cards::deletion::PURGE_BOUNDARY};
-use automerge::{ROOT, ReadDoc, transaction::Transactable};
+use crate::{
+    StorageError, WriteContext, cards::deletion::PURGE_BOUNDARY, document::put_fresh_scalar,
+};
+use automerge::{ROOT, transaction::Transactable};
 use serde::Serialize;
 use zedone_core::{
     cleanup::{CleanupStore, HistoryEntry, TrashPreview},
@@ -36,21 +38,13 @@ impl CleanupStore for WriteContext<'_> {
                     .chain(&columns)
                     .chain(preview.includes_space.then_some(&ROOT))
                 {
-                    if doc
-                        .get_all(object, "lifecycle")?
-                        .iter()
-                        .any(|(value, _)| value.as_str() == Some("purged"))
-                    {
-                        doc.delete(object, "lifecycle")?;
-                    }
-                    doc.put(object, "lifecycle", "purged")?;
+                    put_fresh_scalar(doc, object, "lifecycle", "purged")?;
                 }
                 for container in columns
                     .iter()
                     .chain(preview.includes_space.then_some(&ROOT))
                 {
-                    doc.delete(container, PURGE_BOUNDARY)?;
-                    doc.put(container, PURGE_BOUNDARY, true)?;
+                    put_fresh_scalar(doc, container, PURGE_BOUNDARY, true)?;
                 }
                 Ok(())
             })

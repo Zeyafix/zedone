@@ -106,29 +106,10 @@ impl PairingHost {
         body: Result<Bytes, axum::extract::rejection::BytesRejection>,
     ) -> CommandResponse<PairingSnapshot> {
         let result = async {
-            if headers.contains_key("origin")
-                || headers.get_all("authorization").iter().count() != 1
-            {
-                return Err(CommandError {
-                    code: ErrorCode::AccessDenied,
-                });
-            }
-            let key = headers
-                .get("authorization")
-                .and_then(|h| h.to_str().ok())
-                .and_then(|h| h.strip_prefix("Pending "))
-                .and_then(|h| unhex(h).ok())
-                .ok_or(CommandError {
-                    code: ErrorCode::AccessDenied,
-                })?;
-            if headers.get_all("content-type").iter().count() != 1
-                || headers.get("content-type").and_then(|h| h.to_str().ok())
-                    != Some("application/json")
-            {
-                return Err(CommandError {
-                    code: ErrorCode::InvalidRequest,
-                });
-            }
+            crate::http::validate_origin(&headers, None)?;
+            let raw_key = crate::http::extract_authorization(&headers, "Pending ")?;
+            let key = unhex(raw_key).map_err(|_| CommandError::new(ErrorCode::AccessDenied))?;
+            crate::http::require_json_content_type(&headers, false)?;
             let body = body.map_err(|_| CommandError {
                 code: ErrorCode::InvalidRequest,
             })?;
@@ -195,13 +176,7 @@ type Reply = (
     Json<CommandResponse<PairingSnapshot>>,
 );
 fn reply(response: CommandResponse<PairingSnapshot>) -> Reply {
-    (
-        [
-            ("cache-control", "no-store"),
-            ("x-content-type-options", "nosniff"),
-        ],
-        Json(response),
-    )
+    (crate::http::SECURITY_HEADERS, Json(response))
 }
 async fn submit(State(host): State<PairingHost>, h: HeaderMap, b: Body) -> Reply {
     reply(host.dispatch("request", h, b).await)

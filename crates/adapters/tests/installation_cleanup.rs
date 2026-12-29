@@ -430,12 +430,7 @@ async fn working_cleanup_erases_all_four_real_os_secret_slots_only_in_its_instal
         &f.root.path().join("own-locks"),
     ));
     let other = WindowsSecrets::new(other_namespace, &f.root.path().join("other-locks"));
-    let slots = [
-        Slot::PendingPairing,
-        Slot::ConnectedPairing,
-        Slot::OutgoingInvitation,
-        Slot::ChannelIdentity,
-    ];
+    let slots = Slot::ALL;
     for slot in slots {
         store.create(slot, b"scoped cleanup probe").await.unwrap();
         other

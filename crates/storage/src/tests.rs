@@ -369,7 +369,7 @@ async fn concurrent_writes_are_serial_and_collision_does_not_run_work() {
     let (_dir, storage) = open().await;
     seed(&storage).await;
     let mut tasks = Vec::new();
-    for i in 0..48_u32 {
+    for i in 1..=48_u32 {
         let writer = storage.clone();
         tasks.push(tokio::spawn(async move {
             writer
@@ -404,7 +404,7 @@ async fn concurrent_writes_are_serial_and_collision_does_not_run_work() {
         assert_eq!(
             storage
                 .write(
-                    0_u32.to_le_bytes().to_vec(),
+                    1_u32.to_le_bytes().to_vec(),
                     request,
                     |_| -> StorageResult<()> {
                         panic!("collision must not execute");
@@ -834,7 +834,7 @@ async fn abrupt_process_exit_recovers_all_or_nothing_at_every_boundary() {
         storage.shutdown().await.unwrap();
         let path = dir.path().join("device.db");
         let status = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "tests::crash_child", "--nocapture"])
+            .args(["--ignored", "--exact", "tests::crash_child", "--nocapture"])
             .env("ZEDONE_STORAGE_CRASH_DB", &path)
             .env("ZEDONE_STORAGE_CRASH_STAGE", format!("{stage:?}"))
             .status()
@@ -857,6 +857,7 @@ async fn abrupt_process_exit_recovers_all_or_nothing_at_every_boundary() {
 }
 
 #[tokio::test]
+#[ignore]
 async fn crash_child() {
     let Some(path) = std::env::var_os("ZEDONE_STORAGE_CRASH_DB") else {
         return;

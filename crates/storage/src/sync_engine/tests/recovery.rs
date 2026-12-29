@@ -98,6 +98,7 @@ async fn process_exit_keeps_graph_history_and_progress_atomic_and_repeated_deliv
             std::fs::write(&page_path, serde_json::to_vec(&p).unwrap()).unwrap();
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
+                    "--ignored",
                     "--exact",
                     "sync_engine::tests::recovery::crash_child",
                     "--nocapture",
@@ -155,6 +156,7 @@ async fn process_exit_keeps_graph_history_and_progress_atomic_and_repeated_deliv
 }
 
 #[tokio::test]
+#[ignore]
 async fn crash_child() {
     let Some(path) = std::env::var_os("ZEDONE_EXCHANGE_CRASH_DB") else {
         return;

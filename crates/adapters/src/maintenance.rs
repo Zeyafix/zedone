@@ -10,7 +10,7 @@ use zedone_core::{
     error::{CommandError, ErrorCode},
     maintenance::{MaintenanceCommand, MaintenanceView},
     replay::Execution,
-    wire::{CommandResponse, decode_request},
+    wire::{CommandRequest, CommandResponse},
 };
 use zedone_storage::{
     Storage,
@@ -33,6 +33,7 @@ pub struct Maintenance {
     cleanup_gate: AtomicBool,
     cleanup_secrets: Mutex<Option<Arc<dyn CleanupSecrets>>>,
     cleanup_background: bool,
+    reopen_updates: bool,
     backup_default: Option<PathBuf>,
 }
 impl Maintenance {
@@ -69,6 +70,28 @@ impl Maintenance {
             .close();
         Ok(())
     }
+    pub(super) async fn reopen_service(&self) -> Result<(), zedone_storage::StorageError> {
+        let db = Storage::open_with_backup_default(self.path.clone(), self.backup_default.clone())
+            .await?;
+        if let Err(error) = db.recover_editing_sessions().await {
+            let _ = db.shutdown().await;
+            return Err(error);
+        }
+        let mut reopened = Service::new(db);
+        if self.cleanup_background {
+            reopened = reopened.with_daily_backups();
+        }
+        if self.reopen_updates {
+            reopened = reopened.with_github_updates();
+        }
+        *self
+            .service
+            .lock()
+            .map_err(|_| zedone_storage::StorageError::Unavailable)? = Some(reopened);
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        Ok(())
+    }
+
     pub async fn owner_access(&self, key: &str) -> Result<(), CommandError> {
         let engine = self.engine.clone();
         let key = key.to_owned();
@@ -124,6 +147,7 @@ impl Maintenance {
         backup_default: Option<PathBuf>,
     ) -> Result<Arc<Self>, CommandError> {
         let cleanup_background = service.as_ref().is_some_and(Service::background_enabled);
+        let reopen_updates = service.as_ref().is_some_and(Service::updates_enabled);
         let source = path.clone();
         let engine = tokio::task::spawn_blocking(move || {
             let mut value = Emergency::open(source)?;
@@ -152,6 +176,7 @@ impl Maintenance {
             cleanup_gate: AtomicBool::new(cleanup_gate),
             cleanup_secrets: Mutex::new(None),
             cleanup_background,
+            reopen_updates,
             backup_default,
         }))
     }
@@ -179,6 +204,18 @@ impl Maintenance {
             .setup_delivery_pending()
             .map_err(CommandError::from)
     }
+    pub fn database_path(&self) -> &std::path::Path {
+        &self.path
+    }
+    pub fn installation_identity(&self) -> Result<String, CommandError> {
+        self.engine
+            .lock()
+            .map_err(|_| CommandError {
+                code: ErrorCode::Unavailable,
+            })?
+            .installation_identity()
+            .map_err(CommandError::from)
+    }
     pub fn local_session(&self) -> Result<LocalSession, CommandError> {
         self.engine
             .lock()
@@ -199,40 +236,32 @@ impl Maintenance {
         body: &[u8],
         key: &str,
     ) -> CommandResponse<serde_json::Value> {
-        if operation == "installation.setup" {
-            return self.dispatch_setup(body, key).await;
-        }
-        if operation == "installation.cleanup" {
-            return self.dispatch_cleanup(body, key).await;
-        }
-        if operation != "maintenance.execute" || body.len() > crate::MAX_REQUEST_BYTES {
-            return Err(CommandError {
-                code: ErrorCode::InvalidRequest,
-            })
-            .into();
-        }
-        let request = match decode_request::<MaintenanceCommand>(body) {
-            Ok(r) => r,
-            Err(e) => return Err(e).into(),
-        };
+        self.dispatch_as::<crate::ToValue>(operation, body, key)
+            .await
+    }
+
+    pub async fn dispatch_json(
+        self: &Arc<Self>,
+        operation: &str,
+        body: &[u8],
+        key: &str,
+    ) -> String {
+        self.dispatch_as::<crate::ToJson>(operation, body, key)
+            .await
+    }
+
+    pub(crate) async fn execute_maintenance(
+        self: &Arc<Self>,
+        request: CommandRequest<MaintenanceCommand>,
+        key: &str,
+    ) -> Result<Execution<MaintenanceView>, CommandError> {
         let value = self.clone();
         let key = key.to_owned();
-        let result =
-            tokio::spawn(async move { value.run(key, request.id, request.parameters).await })
-                .await
-                .unwrap_or(Err(CommandError {
-                    code: ErrorCode::OutcomeUnknown,
-                }));
-        result
-            .and_then(|e| {
-                Ok(Execution {
-                    result: serde_json::to_value(e.result).map_err(|_| CommandError {
-                        code: ErrorCode::Unavailable,
-                    })?,
-                    replayed: e.replayed,
-                })
-            })
-            .into()
+        tokio::spawn(async move { value.run(key, request.id, request.parameters).await })
+            .await
+            .unwrap_or(Err(CommandError {
+                code: ErrorCode::OutcomeUnknown,
+            }))
     }
     async fn run(
         &self,
@@ -303,40 +332,17 @@ impl Maintenance {
                 code: ErrorCode::OutcomeUnknown,
             })?
             .map_err(CommandError::from)?;
-            match Storage::open_with_backup_default(self.path.clone(), self.backup_default.clone())
-                .await
-            {
-                Ok(db) => {
-                    if let Err(error) = db.recover_editing_sessions().await {
-                        let _ = db.shutdown().await;
-                        let engine = self.engine.clone();
-                        let reason = format!("{error}");
-                        let _ = tokio::task::spawn_blocking(move || {
-                            engine
-                                .lock()
-                                .map_err(|_| zedone_storage::StorageError::Unavailable)?
-                                .activate_failed(reason)
-                        })
-                        .await;
-                        return Err(error.into());
-                    }
-                    *self.service.lock().map_err(|_| CommandError {
-                        code: ErrorCode::Unavailable,
-                    })? = Some(Service::new(db).with_daily_backups());
-                    self.generation.fetch_add(1, Ordering::AcqRel);
-                }
-                Err(error) => {
-                    let engine = self.engine.clone();
-                    let reason = format!("{error}");
-                    let _ = tokio::task::spawn_blocking(move || {
-                        engine
-                            .lock()
-                            .map_err(|_| zedone_storage::StorageError::Unavailable)?
-                            .activate_failed(reason)
-                    })
-                    .await;
-                    return Err(error.into());
-                }
+            if let Err(error) = self.reopen_service().await {
+                let engine = self.engine.clone();
+                let reason = format!("{error}");
+                let _ = tokio::task::spawn_blocking(move || {
+                    engine
+                        .lock()
+                        .map_err(|_| zedone_storage::StorageError::Unavailable)?
+                        .activate_failed(reason)
+                })
+                .await;
+                return Err(error.into());
             }
         }
         let ready = self.service().is_some();

@@ -279,8 +279,8 @@ pub(crate) fn remove_expected(
         let _parents = native_parents(&path)?;
         let file = fs::OpenOptions::new()
             .read(true)
-            .share_mode(5)
-            .custom_flags(0x00200000)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&path)
             .map_err(|_| StorageError::Unavailable)?;
         if !metadata(&path)?.is_file() {
@@ -386,6 +386,21 @@ fn native_parent(path: &Path) -> StorageResult<fs::File> {
 }
 
 #[cfg(windows)]
+const FILE_SHARE_READ: u32 = 0x0000_0001;
+#[cfg(windows)]
+const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+#[cfg(windows)]
+const FILE_SHARE_DELETE: u32 = 0x0000_0004;
+#[cfg(windows)]
+const FILE_READ_ATTRIBUTES: u32 = 0x0000_0080;
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+#[cfg(windows)]
+const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+
+#[cfg(windows)]
 fn native_parents(path: &Path) -> StorageResult<Vec<fs::File>> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     let mut prefix = PathBuf::new();
@@ -400,13 +415,13 @@ fn native_parents(path: &Path) -> StorageResult<Vec<fs::File>> {
             continue;
         }
         let file = fs::OpenOptions::new()
-            .access_mode(0x80)
-            .share_mode(3)
-            .custom_flags(0x02200000)
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&prefix)
             .map_err(|_| StorageError::Unavailable)?;
         let meta = file.metadata().map_err(|_| StorageError::Unavailable)?;
-        if !meta.is_dir() || meta.file_attributes() & 0x400 != 0 {
+        if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(StorageError::InvalidDatabase);
         }
         guards.push(file);
@@ -466,7 +481,7 @@ fn metadata(path: &Path) -> StorageResult<fs::Metadata> {
         #[cfg(windows)]
         {
             use std::os::windows::fs::MetadataExt;
-            if info.file_attributes() & 0x400 != 0 {
+            if info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
                 return Err(StorageError::InvalidDatabase);
             }
         }

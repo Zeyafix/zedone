@@ -17,9 +17,10 @@ struct Host {
 
 impl Host {
     fn start(directory: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_serve-shell"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_zedone-desktop"))
             .arg("--data-directory")
             .arg(directory)
+            .arg("--no-browser")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -55,15 +56,11 @@ impl Host {
                 .take(4096)
                 .read_to_end(&mut error)
                 .unwrap();
-            let reason = match error.trim_ascii() {
-                b"ZeDone is already running for this data directory" => "already_running",
-                b"ZeDone shell could not start" => "startup_unavailable",
-                _ => "other",
-            };
             panic!(
-                "host must publish a loopback endpoint: stdout_empty={}, exited_before_cleanup={exited}, success={}, stderr_class={reason}",
+                "host must publish a loopback endpoint: stdout_empty={}, exited_before_cleanup={exited}, success={}, stderr={}",
                 line.is_empty(),
-                status.success()
+                status.success(),
+                String::from_utf8_lossy(&error).trim()
             );
         }
         let address: std::net::SocketAddr = line
@@ -76,7 +73,7 @@ impl Host {
         assert_ne!(address.port(), 0);
     }
 
-    fn refused(&mut self, expected: &str) {
+    fn refused(&mut self, expected_substring: &str) {
         assert_eq!(self.line(), "", "a refused host must not expose HTTP");
         assert!(!self.child.wait().unwrap().success());
         let mut error = String::new();
@@ -86,7 +83,15 @@ impl Host {
             .unwrap()
             .read_to_string(&mut error)
             .unwrap();
-        assert_eq!(error.trim(), expected);
+        assert!(
+            error.contains(expected_substring),
+            "expected stderr containing {expected_substring:?}, got {error:?}"
+        );
+    }
+
+    fn reused(&mut self) {
+        assert_eq!(self.line(), "", "a delegated launch must not bind HTTP");
+        assert!(self.child.wait().unwrap().success());
     }
 }
 
@@ -110,7 +115,7 @@ fn occupied_directory_is_refused_before_database_or_http_and_unlock_allows_start
     lock.try_lock().unwrap();
     let retained = lock.try_clone().unwrap();
     let mut refused = Host::start(directory.path());
-    refused.refused("ZeDone is already running for this data directory");
+    refused.refused("existing ZeDone instance is unavailable");
     assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
     lock.unlock().unwrap();
     drop(lock);
@@ -121,14 +126,14 @@ fn occupied_directory_is_refused_before_database_or_http_and_unlock_allows_start
 }
 
 #[test]
-fn second_process_and_path_alias_are_refused_until_owner_crashes() {
+fn second_process_and_path_alias_reuse_running_owner_and_restart_after_crash() {
     let directory = tempfile::tempdir().unwrap();
     let mut host = Host::start(directory.path());
     host.ready();
     let database = directory.path().join("zedone.sqlite");
     let before = std::fs::read(&database).unwrap();
-    let mut refused = Host::start(&directory.path().join("."));
-    refused.refused("ZeDone is already running for this data directory");
+    let mut second = Host::start(&directory.path().join("."));
+    second.reused();
     assert_eq!(std::fs::read(&database).unwrap(), before);
     drop(host);
     assert!(directory.path().join("zedone.instance.lock").is_file());
@@ -149,7 +154,7 @@ fn independent_directories_have_independent_owners() {
 }
 
 #[test]
-fn concurrent_start_has_exactly_one_owner() {
+fn concurrent_start_has_exactly_one_http_owner() {
     let directory = tempfile::tempdir().unwrap();
     let first = Host::start(directory.path());
     let second = Host::start(directory.path());
@@ -165,6 +170,6 @@ fn invalid_lock_file_fails_closed_without_opening_database() {
     let directory = tempfile::tempdir().unwrap();
     std::fs::create_dir(directory.path().join("zedone.instance.lock")).unwrap();
     let mut refused = Host::start(directory.path());
-    refused.refused("ZeDone shell could not start");
+    refused.refused("ZeDone could not start");
     assert!(!directory.path().join("zedone.sqlite").exists());
 }

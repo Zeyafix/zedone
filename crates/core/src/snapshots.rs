@@ -143,12 +143,6 @@ pub trait SnapshotStore: ReplayTransaction {
     ) -> CommandResult<AbortedArchiveUpload>;
 }
 
-fn invalid() -> CommandError {
-    CommandError {
-        code: ErrorCode::InvalidRequest,
-    }
-}
-
 const LOWER_HEX: [u8; 256] = {
     let mut table = [1u8; 256];
     let digits = b"0123456789abcdef";
@@ -192,7 +186,7 @@ pub fn export(
 ) -> CommandResult<Execution<SpaceArchive>> {
     if request.operation != ExportSpace::NAME || !crate::spaces::valid_id(&request.parameters.space)
     {
-        return Err(invalid());
+        return Err(CommandError::invalid());
     }
     replay::execute_read::<ExportSpace, _>(
         tx,
@@ -226,7 +220,7 @@ pub fn import(
     request: &CommandRequest<ImportSpace>,
 ) -> CommandResult<Execution<ImportedSpace>> {
     if request.operation != ImportSpace::NAME {
-        return Err(invalid());
+        return Err(CommandError::invalid());
     }
     match (&request.parameters.archive, &request.parameters.upload) {
         (Some(archive), None) => {
@@ -235,7 +229,7 @@ pub fn import(
                 || !archive.len().is_multiple_of(2)
                 || !is_lower_hex(archive)
             {
-                return Err(invalid());
+                return Err(CommandError::invalid());
             }
         }
         (None, Some(staged)) => {
@@ -244,10 +238,10 @@ pub fn import(
                 || staged.bytes > MAX_ARCHIVE_BYTES as u64
                 || !valid_sha256(&staged.sha256)
             {
-                return Err(invalid());
+                return Err(CommandError::invalid());
             }
         }
-        _ => return Err(invalid()),
+        _ => return Err(CommandError::invalid()),
     }
     let execution = if let Some(archive) = &request.parameters.archive {
         let fingerprint = (
@@ -274,7 +268,7 @@ pub fn import(
             |tx, subject| tx.import_staged_space(staged, subject),
         )?
     } else {
-        return Err(invalid());
+        return Err(CommandError::invalid());
     };
     with_authorized(
         tx,
@@ -308,7 +302,7 @@ pub fn write_upload(
             .checked_add(chunk_bytes)
             .is_none_or(|end| end > MAX_ARCHIVE_BYTES as u64)
     {
-        return Err(invalid());
+        return Err(CommandError::invalid());
     }
     replay::execute_read_as::<WriteArchiveUpload, _>(
         tx,
@@ -330,7 +324,7 @@ pub fn abort_upload(
     if request.operation != AbortArchiveUpload::NAME
         || !crate::spaces::valid_id(&request.parameters.upload)
     {
-        return Err(invalid());
+        return Err(CommandError::invalid());
     }
     replay::execute_read_as::<AbortArchiveUpload, _>(
         tx,
@@ -340,4 +334,154 @@ pub fn abort_upload(
         request.id,
         |tx, subject| tx.abort_archive_upload(&request.parameters.upload, subject),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::BTreeMap,
+        time::{Duration, SystemTime, UNIX_EPOCH},
+    };
+
+    use super::*;
+    use crate::{
+        access::{AccessTransaction, Grant, GrantScope, ResolvedAccess},
+        replay::RecordedCommand,
+    };
+
+    struct FixedClock;
+    impl Clock for FixedClock {
+        fn now(&self) -> CommandResult<SystemTime> {
+            Ok(UNIX_EPOCH + Duration::from_secs(100))
+        }
+    }
+
+    struct MockSnapshotTx {
+        subject: String,
+        space: String,
+        grant_spaces: BTreeMap<String, SpacePermission>,
+        recorded: BTreeMap<Vec<u8>, RecordedCommand>,
+        import_calls: usize,
+    }
+
+    impl AccessTransaction for MockSnapshotTx {
+        fn resolve_access(&mut self, _: &Credential<'_>) -> CommandResult<Option<ResolvedAccess>> {
+            Ok(Some(ResolvedAccess {
+                subject: self.subject.clone(),
+                grant: Grant {
+                    subject: self.subject.clone(),
+                    scope: GrantScope::Spaces(self.grant_spaces.clone()),
+                    expires_at: None,
+                    revoked: false,
+                },
+            }))
+        }
+    }
+
+    impl ReplayTransaction for MockSnapshotTx {
+        fn recorded(&mut self, key: &[u8]) -> CommandResult<Option<RecordedCommand>> {
+            Ok(self.recorded.get(key).map(|item| RecordedCommand {
+                request: item.request.clone(),
+                result: item.result.clone(),
+            }))
+        }
+
+        fn record(&mut self, key: &[u8], command: &RecordedCommand) -> CommandResult<()> {
+            self.recorded.insert(
+                key.to_vec(),
+                RecordedCommand {
+                    request: command.request.clone(),
+                    result: command.result.clone(),
+                },
+            );
+            Ok(())
+        }
+
+        fn digest_bytes(&self, bytes: &[u8]) -> [u8; 32] {
+            let mut out = [0u8; 32];
+            for (index, byte) in bytes.iter().enumerate() {
+                out[index % 32] ^= *byte;
+            }
+            out
+        }
+    }
+
+    impl SnapshotStore for MockSnapshotTx {
+        fn export_space(&mut self, _: &str, _: u64) -> CommandResult<SpaceArchive> {
+            unreachable!()
+        }
+
+        fn import_space(&mut self, _: &str, _: &str) -> CommandResult<ImportedSpace> {
+            self.import_calls += 1;
+            self.grant_spaces
+                .insert(self.space.clone(), SpacePermission::ReadWrite);
+            Ok(ImportedSpace {
+                space: self.space.clone(),
+            })
+        }
+
+        fn import_staged_space(
+            &mut self,
+            _: &StagedArchive,
+            _: &str,
+        ) -> CommandResult<ImportedSpace> {
+            unreachable!()
+        }
+
+        fn write_archive_upload(
+            &mut self,
+            _: &WriteArchiveUpload,
+            _: &str,
+        ) -> CommandResult<ArchiveUploadStatus> {
+            unreachable!()
+        }
+
+        fn abort_archive_upload(
+            &mut self,
+            _: &str,
+            _: &str,
+        ) -> CommandResult<AbortedArchiveUpload> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn import_replay_enforces_post_replay_space_read_access() {
+        let space = format!("{:032x}", 1);
+        let other = format!("{:032x}", 2);
+        let mut tx = MockSnapshotTx {
+            subject: format!("{:032x}", 9),
+            space: space.clone(),
+            grant_spaces: BTreeMap::from([(other, SpacePermission::Read)]),
+            recorded: BTreeMap::new(),
+            import_calls: 0,
+        };
+        let cred = Credential(&[5; 32]);
+        let request = CommandRequest {
+            id: [7; 16],
+            operation: ImportSpace::NAME.into(),
+            parameters: ImportSpace {
+                archive: Some("deadbeef".into()),
+                upload: None,
+            },
+        };
+
+        let first = import(&mut tx, &cred, &FixedClock, &request).unwrap();
+        assert!(!first.replayed);
+        assert_eq!(first.result.space, space);
+        assert_eq!(tx.import_calls, 1);
+
+        let replayed = import(&mut tx, &cred, &FixedClock, &request).unwrap();
+        assert!(replayed.replayed);
+        assert_eq!(tx.import_calls, 1);
+
+        tx.grant_spaces.remove(&space);
+        assert_eq!(
+            import(&mut tx, &cred, &FixedClock, &request)
+                .unwrap_err()
+                .code,
+            ErrorCode::AccessDenied
+        );
+        assert_eq!(tx.import_calls, 1);
+    }
 }

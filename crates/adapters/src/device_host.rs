@@ -248,19 +248,13 @@ async fn dispatch<S: SecretStore + 'static>(
     Json<CommandResponse<serde_json::Value>>,
 ) {
     let response = async {
-        if headers.contains_key("origin") || headers.get_all("authorization").iter().count() != 1 {
+        if crate::http::validate_origin(&headers, None).is_err() {
             return failure(ErrorCode::AccessDenied);
         }
-        let Some(key) = headers
-            .get("authorization")
-            .and_then(|h| h.to_str().ok())
-            .and_then(|h| h.strip_prefix("Bearer "))
-        else {
+        let Ok(key) = crate::http::extract_authorization(&headers, "Bearer ") else {
             return failure(ErrorCode::AccessDenied);
         };
-        if headers.get_all("content-type").iter().count() != 1
-            || headers.get("content-type").and_then(|h| h.to_str().ok()) != Some("application/json")
-        {
+        if crate::http::require_json_content_type(&headers, false).is_err() {
             return failure(ErrorCode::InvalidRequest);
         }
         let Ok(body) = body else {
@@ -269,13 +263,7 @@ async fn dispatch<S: SecretStore + 'static>(
         host.dispatch(&operation, &body, key).await
     }
     .await;
-    (
-        [
-            ("cache-control", "no-store"),
-            ("x-content-type-options", "nosniff"),
-        ],
-        Json(response),
-    )
+    (crate::http::SECURITY_HEADERS, Json(response))
 }
 
 pub fn namespace(directory: &FilePath) -> Result<[u8; 32], ErrorCode> {

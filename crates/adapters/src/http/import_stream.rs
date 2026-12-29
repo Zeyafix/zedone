@@ -502,3 +502,151 @@ pub(super) async fn read_import_body(
     }
     parser.finish()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zedone_core::command::Command;
+
+    fn envelope_with_archive(id: u8, archive_literal: &str) -> Vec<u8> {
+        let id_list = vec![id.to_string(); 16].join(",");
+        format!(
+            r#"{{"id":[{id_list}],"operation":"{}","parameters":{{"archive":"{archive_literal}"}}}}"#,
+            ImportSpace::NAME
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn streams_multi_chunk_hex_across_odd_nibble_boundary_with_exact_digest() {
+        let hex = "0123456789abcdefdeadbeef";
+        let payload = envelope_with_archive(7, hex);
+        let mut parser = StreamParser::new(crate::request_limit(ImportSpace::NAME));
+        for chunk in payload.chunks(3) {
+            parser.feed(chunk).unwrap();
+        }
+        let StreamedImportBody::Extracted {
+            id,
+            raw,
+            hex_digest,
+        } = parser.finish().unwrap()
+        else {
+            panic!("expected streamed extraction");
+        };
+        assert_eq!(id, [7; 16]);
+        assert_eq!(
+            raw,
+            vec![
+                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0xde, 0xad, 0xbe, 0xef
+            ]
+        );
+        assert_eq!(hex_digest, Sha256::digest(hex.as_bytes()).as_slice());
+    }
+
+    #[test]
+    fn mid_archive_unicode_escape_reencodes_raw_and_pending_hi_for_fallback() {
+        let payload = envelope_with_archive(9, r"deadbe\u0065\u0066");
+        let split_at = payload
+            .windows(2)
+            .position(|window| window == br"\u")
+            .unwrap();
+        let mut parser = StreamParser::new(crate::request_limit(ImportSpace::NAME));
+        parser.feed(&payload[..split_at - 1]).unwrap();
+        assert_eq!(parser.raw, vec![0xde, 0xad]);
+        assert_eq!(parser.pending_hi, Some(0x0b));
+        parser.feed(&payload[split_at - 1..split_at]).unwrap();
+        assert_eq!(parser.raw, vec![0xde, 0xad, 0xbe]);
+        assert_eq!(parser.pending_hi, None);
+        parser.feed(&payload[split_at..]).unwrap();
+        let StreamedImportBody::RawBody(body) = parser.finish().unwrap() else {
+            panic!("expected fallback raw body");
+        };
+        assert_eq!(body.as_ref(), payload.as_slice());
+        let decoded = decode_request::<ImportSpace>(&body).unwrap();
+        assert_eq!(decoded.id, [9; 16]);
+        assert_eq!(decoded.parameters.archive.as_deref(), Some("deadbeef"));
+
+        let odd_payload = envelope_with_archive(11, r"deadb\u0065ef");
+        let odd_split = odd_payload
+            .windows(2)
+            .position(|window| window == br"\u")
+            .unwrap();
+        let mut odd_parser = StreamParser::new(crate::request_limit(ImportSpace::NAME));
+        odd_parser.feed(&odd_payload[..odd_split]).unwrap();
+        assert_eq!(odd_parser.raw, vec![0xde, 0xad]);
+        assert_eq!(odd_parser.pending_hi, Some(0x0b));
+        odd_parser.feed(&odd_payload[odd_split..]).unwrap();
+        let StreamedImportBody::RawBody(odd_body) = odd_parser.finish().unwrap() else {
+            panic!("expected odd-nibble fallback raw body");
+        };
+        assert_eq!(odd_body.as_ref(), odd_payload.as_slice());
+        let decoded = decode_request::<ImportSpace>(&odd_body).unwrap();
+        assert_eq!(decoded.id, [11; 16]);
+        assert_eq!(decoded.parameters.archive.as_deref(), Some("deadbeef"));
+    }
+
+    #[test]
+    fn enforces_max_envelope_bytes_before_and_after_archive_extraction() {
+        let padding = " ".repeat(MAX_ENVELOPE_BYTES + 16);
+        let before = format!(
+            r#"{{"id":[{}],"operation":"{}","parameters":{{{padding}"archive":"deadbeef"}}}}"#,
+            vec!["1"; 16].join(","),
+            ImportSpace::NAME
+        );
+        let mut parser = StreamParser::new(crate::request_limit(ImportSpace::NAME));
+        parser.feed(before.as_bytes()).unwrap();
+        let StreamedImportBody::RawBody(raw) = parser.finish().unwrap() else {
+            panic!("oversized prefix envelope should fall back to raw body");
+        };
+        assert_eq!(raw.as_ref(), before.as_bytes());
+
+        let after = format!(
+            r#"{{"id":[{}],"operation":"{}","parameters":{{"archive":"deadbeef"{padding}}}}}"#,
+            vec!["2"; 16].join(","),
+            ImportSpace::NAME
+        );
+        let mut after_parser = StreamParser::new(crate::request_limit(ImportSpace::NAME));
+        after_parser.feed(after.as_bytes()).unwrap();
+        assert!(matches!(
+            after_parser.finish().unwrap(),
+            StreamedImportBody::InvalidPayload
+        ));
+    }
+
+    #[test]
+    fn enforces_max_archive_bytes_boundary_and_total_body_limit() {
+        let mut exact = StreamParser::new(crate::request_limit(ImportSpace::NAME));
+        exact.feed(br#"{"id":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"operation":"space.import","parameters":{"archive":""#).unwrap();
+        exact.archive_hex_len = MAX_ARCHIVE_BYTES * 2 - 2;
+        exact.feed(br#"ab"}}"#).unwrap();
+        let StreamedImportBody::Extracted { raw, .. } = exact.finish().unwrap() else {
+            panic!("exact MAX_ARCHIVE_BYTES * 2 boundary should extract");
+        };
+        assert_eq!(raw, vec![0xab]);
+
+        let mut overflow_pair = StreamParser::new(crate::request_limit(ImportSpace::NAME));
+        overflow_pair.feed(br#"{"id":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"operation":"space.import","parameters":{"archive":""#).unwrap();
+        overflow_pair.archive_hex_len = MAX_ARCHIVE_BYTES * 2 - 2;
+        overflow_pair.feed(br#"abcd"}}"#).unwrap();
+        assert!(matches!(
+            overflow_pair.finish().unwrap(),
+            StreamedImportBody::InvalidPayload
+        ));
+
+        let mut overflow_pending = StreamParser::new(crate::request_limit(ImportSpace::NAME));
+        overflow_pending.feed(br#"{"id":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"operation":"space.import","parameters":{"archive":"a"#).unwrap();
+        assert_eq!(overflow_pending.pending_hi, Some(0x0a));
+        overflow_pending.archive_hex_len = MAX_ARCHIVE_BYTES * 2;
+        overflow_pending.feed(br#"b"}}"#).unwrap();
+        assert!(matches!(
+            overflow_pending.finish().unwrap(),
+            StreamedImportBody::InvalidPayload
+        ));
+
+        let mut bounded = StreamParser::new(16);
+        assert_eq!(
+            bounded.feed(&[b' '; 17]).unwrap_err(),
+            ErrorCode::InvalidRequest
+        );
+    }
+}

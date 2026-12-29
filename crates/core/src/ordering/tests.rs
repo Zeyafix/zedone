@@ -68,3 +68,63 @@ fn long_append_sequences_reuse_spare_digits_instead_of_growing_per_object() {
         left = next;
     }
 }
+
+#[test]
+fn rank_valid_distinguishes_legacy_intermediate_empty_and_strict_terminal_ids() {
+    assert!(Rank::Legacy(0).valid());
+    assert!(Rank::Legacy(u64::MAX).valid());
+    assert!(!Rank::Path(Vec::new()).valid());
+    assert!(
+        Rank::Path(vec![
+            RankPart {
+                digit: 0,
+                id: String::new(),
+            },
+            RankPart {
+                digit: 42,
+                id: id(1),
+            },
+        ])
+        .valid()
+    );
+    assert!(
+        !Rank::Path(vec![RankPart {
+            digit: 0,
+            id: String::new(),
+        }])
+        .valid()
+    );
+    assert!(
+        !Rank::Path(vec![
+            RankPart {
+                digit: 1,
+                id: id(1),
+            },
+            RankPart {
+                digit: 2,
+                id: String::new(),
+            },
+        ])
+        .valid()
+    );
+    assert!(
+        !Rank::Path(vec![RankPart {
+            digit: 1,
+            id: "0".repeat(32),
+        }])
+        .valid()
+    );
+    assert!(
+        !Rank::Path(vec![
+            RankPart {
+                digit: 1,
+                id: "A".repeat(32),
+            },
+            RankPart {
+                digit: 2,
+                id: id(2),
+            },
+        ])
+        .valid()
+    );
+}

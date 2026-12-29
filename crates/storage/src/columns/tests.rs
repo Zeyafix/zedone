@@ -1,5 +1,9 @@
 use super::*;
-use crate::{Stage, Storage, access::PendingAccess};
+use crate::{
+    Stage, Storage,
+    access::PendingAccess,
+    test_support::{Now, req, sid},
+};
 use automerge::{ActorId, sync::State};
 use std::{
     collections::BTreeMap,
@@ -11,27 +15,9 @@ use zedone_core::ordering::Rank::Legacy;
 use zedone_core::{
     access::{Clock, Credential, GrantScope, SpacePermission},
     columns::{self as core, *},
-    command::Command,
     spaces::{self, CreateSpace},
     wire::CommandRequest,
 };
-
-struct Now;
-impl Clock for Now {
-    fn now(&self) -> CommandResult<SystemTime> {
-        Ok(UNIX_EPOCH + Duration::from_millis(100))
-    }
-}
-fn sid(id: u8) -> String {
-    format!("{id:032x}")
-}
-fn req<C: Command>(id: u8, parameters: C) -> CommandRequest<C> {
-    CommandRequest {
-        id: [id; 16],
-        operation: C::NAME.into(),
-        parameters,
-    }
-}
 fn creation(id: u8, column: u8) -> CommandRequest<CreateColumn> {
     req(
         id,

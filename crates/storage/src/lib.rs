@@ -1,11 +1,13 @@
 pub mod access;
 pub mod access_session;
 pub(crate) mod archive_stage;
+mod automerge_wire;
 pub mod backup_catalog;
 pub mod backup_io;
 mod card_history;
 mod cards;
 mod cleanup;
+pub mod client_state;
 mod clock;
 mod columns;
 pub mod daily_backup;
@@ -13,12 +15,14 @@ mod document;
 pub mod emergency;
 mod initial_access;
 pub mod installation_cleanup;
+mod internal_state;
 mod invitations;
 pub mod migration_backup;
 mod ordering;
 mod ownership;
 mod pairing;
 pub mod problem_state;
+mod recorded_blob;
 mod recovery;
 mod recovery_flags;
 pub mod restore_backup;
@@ -36,9 +40,11 @@ mod version;
 #[cfg(test)]
 mod cache_tests;
 #[cfg(test)]
-mod profile_tests;
+mod impact_counters;
 #[cfg(test)]
 mod replay_tests;
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests;
 
@@ -484,47 +490,29 @@ impl Storage {
         let registry = self.registry;
         let sender = self.sender.clone();
         self.run_cached(move |connection, cache| {
-            if key.is_empty() {
+            if key.is_empty() || internal_state::is_reserved_key(&key) {
                 return Err(StorageError::Unavailable);
             }
-            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            registry.check_version(&tx)?;
-            let gen_before = cache.begin_tx(&tx)?;
-            let mut context = WriteContext::new(&tx, Some(cache));
-            if context.read().recorded(&key)?.is_some() {
-                return Err(StorageError::AlreadyRecorded);
-            }
-            let result = work(&mut context)?;
-            checkpoint(Stage::AfterWork)?;
-            let flushed = context.flush()?;
-            checkpoint(Stage::AfterChanges)?;
-            let bytes = serde_json::to_vec(&result).map_err(|_| StorageError::Unavailable)?;
-            let encoded_request = document::encode_recorded_blob(&request)?;
-            let encoded_result = document::encode_recorded_blob(&bytes)?;
-            tx.execute(
-                "INSERT INTO command_results(key, request, result) VALUES (?1, ?2, ?3)",
-                (&key, &encoded_request, &encoded_result),
-            )?;
-            checkpoint(Stage::AfterResult)?;
-            checkpoint(Stage::BeforeCommit)?;
-            let gen_after = document::doc_gen(&tx)?;
-            let defer_checkpoint = flushed.defer_wal_checkpoint;
-            let cleanup_uploads = flushed.cleanup_uploads;
-            let restore_ckpt = begin_deferred_checkpoint(&tx, defer_checkpoint);
-            let committed = tx.commit();
-            if committed.is_err() {
-                finish_deferred_checkpoint(connection, restore_ckpt);
-                cache.clear();
-                return Err(StorageError::OutcomeUnknown);
-            }
-            cache.commit_flushed(connection, flushed, gen_before, gen_after);
-            if cleanup_uploads {
-                let _ = archive_stage::cleanup_consumed(connection);
-            }
-            finish_deferred_checkpoint(connection, restore_ckpt);
-            if defer_checkpoint {
-                sender.try_send_background(Message::Checkpoint);
-            }
+            let result = commit_write_tx(connection, cache, registry, &sender, |tx, cache| {
+                let mut context = WriteContext::new(tx, Some(cache));
+                if context.read().recorded(&key)?.is_some() {
+                    return Err(StorageError::AlreadyRecorded);
+                }
+                let result = work(&mut context)?;
+                checkpoint(Stage::AfterWork)?;
+                let flushed = context.flush()?;
+                checkpoint(Stage::AfterChanges)?;
+                let bytes = serde_json::to_vec(&result).map_err(|_| StorageError::Unavailable)?;
+                let encoded_request = recorded_blob::encode_recorded_blob(&request)?;
+                let encoded_result = recorded_blob::encode_recorded_blob(&bytes)?;
+                tx.execute(
+                    "INSERT INTO command_results(key, request, result) VALUES (?1, ?2, ?3)",
+                    (&key, &encoded_request, &encoded_result),
+                )?;
+                checkpoint(Stage::AfterResult)?;
+                checkpoint(Stage::BeforeCommit)?;
+                Ok((result, flushed))
+            })?;
             checkpoint(Stage::AfterCommit).map_err(|_| StorageError::OutcomeUnknown)?;
             Ok(result)
         })
@@ -566,34 +554,16 @@ impl Storage {
         let registry = self.registry;
         let sender = self.sender.clone();
         self.run_cached_priority(background, move |connection, cache| {
-            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            registry.check_version(&tx)?;
-            let gen_before = cache.begin_tx(&tx)?;
-            let mut context = WriteContext::new(&tx, Some(cache));
-            let result = work(&mut context)?;
-            checkpoint(Stage::AfterWork)?;
-            let flushed = context.flush()?;
-            checkpoint(Stage::AfterChanges)?;
-            checkpoint(Stage::AfterResult)?;
-            checkpoint(Stage::BeforeCommit)?;
-            let gen_after = document::doc_gen(&tx)?;
-            let defer_checkpoint = flushed.defer_wal_checkpoint;
-            let cleanup_uploads = flushed.cleanup_uploads;
-            let restore_ckpt = begin_deferred_checkpoint(&tx, defer_checkpoint);
-            let committed = tx.commit();
-            if committed.is_err() {
-                finish_deferred_checkpoint(connection, restore_ckpt);
-                cache.clear();
-                return Err(StorageError::OutcomeUnknown);
-            }
-            cache.commit_flushed(connection, flushed, gen_before, gen_after);
-            if cleanup_uploads {
-                let _ = archive_stage::cleanup_consumed(connection);
-            }
-            finish_deferred_checkpoint(connection, restore_ckpt);
-            if defer_checkpoint {
-                sender.try_send_background(Message::Checkpoint);
-            }
+            let result = commit_write_tx(connection, cache, registry, &sender, |tx, cache| {
+                let mut context = WriteContext::new(tx, Some(cache));
+                let result = work(&mut context)?;
+                checkpoint(Stage::AfterWork)?;
+                let flushed = context.flush()?;
+                checkpoint(Stage::AfterChanges)?;
+                checkpoint(Stage::AfterResult)?;
+                checkpoint(Stage::BeforeCommit)?;
+                Ok((result, flushed))
+            })?;
             checkpoint(Stage::AfterCommit).map_err(|_| StorageError::OutcomeUnknown)?;
             Ok(result)
         })
@@ -626,10 +596,48 @@ enum Stage {
     AfterCommit,
 }
 
-pub(crate) fn begin_deferred_checkpoint(
-    tx: &rusqlite::Transaction<'_>,
-    defer: bool,
-) -> Option<i64> {
+pub(crate) fn commit_write_tx<R>(
+    connection: &mut Connection,
+    cache: &mut document::DocumentCache,
+    registry: schema::Registry,
+    sender: &WorkerSender,
+    work: impl FnOnce(
+        &rusqlite::Transaction<'_>,
+        &mut document::DocumentCache,
+    ) -> StorageResult<(R, document::FlushedDocuments)>,
+) -> StorageResult<R> {
+    let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    registry.check_version(&tx)?;
+    let gen_before = cache.begin_tx(&tx)?;
+    let (result, flushed) = match work(&tx, cache) {
+        Ok(output) => output,
+        Err(error) => {
+            let _ = tx.rollback();
+            return Err(error);
+        }
+    };
+    let gen_after = document::doc_gen(&tx)?;
+    let defer_checkpoint = flushed.defer_wal_checkpoint;
+    let cleanup_uploads = flushed.cleanup_uploads;
+    let restore_ckpt = begin_deferred_checkpoint(&tx, defer_checkpoint);
+    let committed = tx.commit();
+    if committed.is_err() {
+        finish_deferred_checkpoint(connection, restore_ckpt);
+        cache.clear();
+        return Err(StorageError::OutcomeUnknown);
+    }
+    cache.commit_flushed(connection, flushed, gen_before, gen_after);
+    if cleanup_uploads {
+        let _ = archive_stage::cleanup_consumed(connection);
+    }
+    finish_deferred_checkpoint(connection, restore_ckpt);
+    if defer_checkpoint {
+        sender.try_send_background(Message::Checkpoint);
+    }
+    Ok(result)
+}
+
+fn begin_deferred_checkpoint(tx: &rusqlite::Transaction<'_>, defer: bool) -> Option<i64> {
     if !defer {
         return None;
     }
@@ -643,7 +651,7 @@ pub(crate) fn begin_deferred_checkpoint(
     }
 }
 
-pub(crate) fn finish_deferred_checkpoint(connection: &Connection, restore: Option<i64>) {
+fn finish_deferred_checkpoint(connection: &Connection, restore: Option<i64>) {
     if let Some(original) = restore {
         let _ = connection.pragma_update(None, "wal_autocheckpoint", original);
     }

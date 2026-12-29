@@ -1,9 +1,9 @@
-use rusqlite::{OptionalExtension, Transaction};
+use rusqlite::Transaction;
 use tempfile::NamedTempFile;
 
 use super::*;
+use crate::internal_state::{self, MIGRATION_BACKUP as KEY};
 
-const KEY: &[u8] = b"\0zedone/internal/migration-backup/v1";
 const REQUEST: &[u8] = b"migration-backup-commit-v1";
 const INDEX: &str = "migration-current.json";
 const RECORD_LIMIT: u64 = 4096;
@@ -166,8 +166,7 @@ pub(crate) fn cleanup_ownership(c: &Connection) -> StorageResult<Vec<String>> {
 }
 
 pub(crate) fn forget_for_cleanup(c: &Connection) -> StorageResult<()> {
-    c.execute("DELETE FROM command_results WHERE key=?1", [KEY])?;
-    Ok(())
+    internal_state::delete(c, KEY)
 }
 
 pub(crate) fn cleanup_owns_index(c: &Connection, folder: &Path) -> StorageResult<bool> {
@@ -181,32 +180,23 @@ pub(crate) fn cleanup_owns_index(c: &Connection, folder: &Path) -> StorageResult
 }
 
 fn committed(connection: &Connection) -> StorageResult<Option<CommitRecord>> {
-    let row: Option<(Vec<u8>, Vec<u8>)> = connection
-        .query_row(
-            "SELECT substr(request, 1, ?2), substr(result, 1, ?2)
-             FROM command_results WHERE key = ?1",
-            rusqlite::params![KEY, (RECORD_LIMIT + 1) as i64],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    row.map(|(request, bytes)| {
-        if request != REQUEST || bytes.len() as u64 > RECORD_LIMIT {
-            return Err(StorageError::InvalidDatabase);
-        }
-        let record: CommitRecord = decode(&bytes)?;
-        checked(&record.current)?;
-        if let Some(previous) = &record.previous {
-            checked(previous)?;
-            if previous.name == record.current.name {
+    let record: Option<CommitRecord> =
+        internal_state::load_json(connection, KEY, REQUEST, RECORD_LIMIT as usize)?;
+    record
+        .map(|record| {
+            checked(&record.current)?;
+            if let Some(previous) = &record.previous {
+                checked(previous)?;
+                if previous.name == record.current.name {
+                    return Err(StorageError::InvalidDatabase);
+                }
+            }
+            if record.version != 1 {
                 return Err(StorageError::InvalidDatabase);
             }
-        }
-        if record.version != 1 {
-            return Err(StorageError::InvalidDatabase);
-        }
-        Ok(record)
-    })
-    .transpose()
+            Ok(record)
+        })
+        .transpose()
 }
 
 fn index(folder: &Path) -> StorageResult<Option<BackupRef>> {
@@ -437,11 +427,7 @@ pub(crate) fn execute_with(
         current,
         previous,
     };
-    tx.execute(
-        "INSERT INTO command_results(key, request, result) VALUES (?1, ?2, ?3)
-         ON CONFLICT(key) DO UPDATE SET request = excluded.request, result = excluded.result",
-        rusqlite::params![KEY, REQUEST, encode(&record)?],
-    )?;
+    internal_state::save_json(&tx, KEY, REQUEST, &record, RECORD_LIMIT as usize)?;
     validate(&tx)?;
     verify_reference(folder, &record.current, limits, registry)?;
     checkpoint(Point::BeforeCommit)?;

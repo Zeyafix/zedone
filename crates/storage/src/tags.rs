@@ -1,6 +1,7 @@
 use crate::{
     StorageError, StorageResult, WriteContext,
     columns::{strings, valid_id},
+    document::put_fresh_scalar,
     space_index::SpaceIndex,
     state_version,
 };
@@ -221,8 +222,7 @@ impl TagStore for WriteContext<'_> {
             .collect::<StorageResult<Vec<_>>>()?;
         Ok(self.edit(space, |doc| {
             for object in objects {
-                doc.delete(&object, "deleted")?;
-                doc.put(&object, "deleted", !keep)?;
+                put_fresh_scalar(doc, &object, "deleted", !keep)?;
             }
             Ok(())
         })?)
@@ -265,8 +265,7 @@ impl TagStore for WriteContext<'_> {
         Ok(self.edit(space, |doc| {
             for (choice, aliases) in names.iter().zip(objects) {
                 for object in aliases {
-                    doc.delete(&object, "name")?;
-                    doc.put(&object, "name", choice.name.as_str())?;
+                    put_fresh_scalar(doc, &object, "name", choice.name.as_str())?;
                 }
             }
             Ok(())
@@ -406,8 +405,7 @@ impl TagStore for WriteContext<'_> {
         let aliases = convergence::aliases(graph, index, &p.tag)?;
         Ok(self.edit(&p.space, |doc| {
             for alias in aliases {
-                doc.delete(&map, alias.as_str())?;
-                doc.put(&map, alias, p.present)?;
+                put_fresh_scalar(doc, &map, &alias, p.present)?;
             }
             Ok(())
         })?)

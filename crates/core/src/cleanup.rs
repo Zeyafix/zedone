@@ -1,6 +1,7 @@
 use crate::{
     access::{Clock, Credential, RequiredAccess, SpacePermission},
-    cards::{CardSnapshot, CardStore, CardTextVersion},
+    card_history::CardTextVersion,
+    cards::{CardSnapshot, CardStore},
     columns::ColumnSnapshot,
     command::{Command, CommandResult},
     error::{CommandError, ErrorCode},

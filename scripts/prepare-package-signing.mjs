@@ -10,4 +10,4 @@ assert.match(certificate || "", /^[a-fA-F0-9]{64}$/);
 const keystore = resolve(temporary, "zedone-package.jks");
 assert.ok(!existsSync(keystore), "Signing path already exists");
 writeFileSync(keystore, Buffer.from(value, "base64"), { mode: 0o600, flag: "wx" });
-writeFileSync("docs/reports/package-signing.json", JSON.stringify({ channel, keystore, alias, certificate_sha256: certificate.toLowerCase() }), { mode: 0o600, flag: "wx" });
+writeFileSync(".reports/package-signing.json", JSON.stringify({ channel, keystore, alias, certificate_sha256: certificate.toLowerCase() }), { mode: 0o600, flag: "wx" });

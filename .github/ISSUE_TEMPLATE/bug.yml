@@ -1,0 +1,35 @@
+name: Bug Report
+description: Report broken behavior, a regression, or a violated invariant
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Observed vs Expected Behavior
+      description: Describe what happened and what should happen instead.
+    validations:
+      required: true
+  - type: checkboxes
+    id: platforms
+    attributes:
+      label: Affected Surfaces
+      options:
+        - label: Windows desktop / browser UI
+        - label: Android APK
+        - label: HTTP / CLI / IPC shared API
+        - label: Sync / Pairing
+        - label: Backups / Recovery / Migrations
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction Steps & Environment
+      description: Version/commit, OS/device, and exact steps or failing command.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: Regression test(s), negative/reversibility checks, and verification scope needed to close this bug.
+    validations:
+      required: true

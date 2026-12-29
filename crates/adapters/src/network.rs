@@ -55,10 +55,7 @@ pub async fn local_command_for(
     key: &str,
     body: &[u8],
 ) -> Result<CommandResponse<serde_json::Value>, ErrorCode> {
-    if !matches!(
-        operation,
-        "maintenance.execute" | "installation.cleanup" | "installation.setup"
-    ) {
+    if !crate::is_maintenance_command(operation) {
         return Err(ErrorCode::InvalidRequest);
     }
     let address: SocketAddr = endpoint
@@ -68,8 +65,7 @@ pub async fn local_command_for(
         .map_err(|_| ErrorCode::InvalidRequest)?;
     if !address.ip().is_loopback()
         || body.len() > crate::MAX_REQUEST_BYTES
-        || key.len() != 64
-        || !key.bytes().all(|b| b.is_ascii_hexdigit())
+        || crate::decode_key(key).is_err()
     {
         return Err(ErrorCode::InvalidRequest);
     }

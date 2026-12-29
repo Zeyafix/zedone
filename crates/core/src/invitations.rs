@@ -142,18 +142,12 @@ pub trait InvitationStore: ReplayTransaction {
 }
 
 pub fn valid_id(id: &str) -> bool {
-    id.len() == 32
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    crate::command::valid_hex_id(id)
 }
 
-fn error(code: ErrorCode) -> CommandError {
-    CommandError { code }
-}
 fn validate<C: Command>(id: &str, request: &CommandRequest<C>) -> CommandResult<()> {
     if request.operation != C::NAME || !valid_id(id) {
-        return Err(error(ErrorCode::InvalidRequest));
+        return Err(CommandError::invalid());
     }
     Ok(())
 }
@@ -161,16 +155,17 @@ pub(crate) fn now_ms(clock: &impl Clock) -> CommandResult<i64> {
     let ms = clock
         .now()?
         .duration_since(UNIX_EPOCH)
-        .map_err(|_| error(ErrorCode::Unavailable))?
+        .map_err(|_| CommandError::new(ErrorCode::Unavailable))?
         .as_millis();
-    let ms = i64::try_from(ms).map_err(|_| error(ErrorCode::Unavailable))?;
+    let ms = i64::try_from(ms).map_err(|_| CommandError::new(ErrorCode::Unavailable))?;
     if ms > MAX_EXPIRY_UNIX_MS {
-        return Err(error(ErrorCode::Unavailable));
+        return Err(CommandError::new(ErrorCode::Unavailable));
     }
     Ok(ms)
 }
 fn load(tx: &mut impl InvitationStore, id: &str) -> CommandResult<InvitationRecord> {
-    tx.invitation(id)?.ok_or(error(ErrorCode::NotFound))
+    tx.invitation(id)?
+        .ok_or(CommandError::new(ErrorCode::NotFound))
 }
 
 #[utoipa::path(post, path = "/v1/commands/invitation.create", operation_id = "invitation_create", request_body = CommandRequest<CreateInvitation>, responses((status = 200, body = CommandResponse<InvitationSnapshot>)), security(("access_key" = [])))]
@@ -183,7 +178,7 @@ pub fn create(
     let p = &request.parameters;
     validate(&p.invitation, request)?;
     if p.verifier.0 == [0; 32] {
-        return Err(error(ErrorCode::InvalidRequest));
+        return Err(CommandError::invalid());
     }
     replay::execute(
         tx,
@@ -197,7 +192,7 @@ pub fn create(
             let end = now
                 .checked_add(INVITATION_LIFETIME_MS)
                 .filter(|end| *end <= MAX_EXPIRY_UNIX_MS)
-                .ok_or(error(ErrorCode::Unavailable))?;
+                .ok_or(CommandError::new(ErrorCode::Unavailable))?;
             tx.insert_invitation(&p.invitation, p.verifier, now, end)?;
             Ok(load(tx, &p.invitation)?.snapshot(now))
         },
@@ -259,7 +254,7 @@ pub fn list(
     if request.operation != ListInvitations::NAME
         || p.after.as_deref().is_some_and(|id| !valid_id(id))
     {
-        return Err(error(ErrorCode::InvalidRequest));
+        return Err(CommandError::invalid());
     }
     replay::execute_read::<ListInvitations, _>(
         tx,

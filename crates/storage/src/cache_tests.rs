@@ -1,16 +1,14 @@
-use crate::{Stage, Storage, StorageError, access::PendingAccess, spaces::snapshot_indexed};
-use rusqlite::Connection;
-use std::{
-    sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+use crate::{
+    Stage, Storage, StorageError, access::PendingAccess, spaces::snapshot_indexed,
+    test_support::EpochClock as FixedClock,
 };
+use rusqlite::Connection;
+use std::sync::Arc;
 use tempfile::TempDir;
 use zedone_core::{
-    access::{Clock, Credential},
-    cards::{
-        self as core_cards, CardStore, CreateCard, EditCard, ListCards, ReadCard, ReadCardHistory,
-        TrashCard,
-    },
+    access::Credential,
+    card_history::{self as core_card_history, ReadCardHistory},
+    cards::{self as core_cards, CardStore, CreateCard, EditCard, ListCards, ReadCard, TrashCard},
     cleanup::{self as core_cleanup, InspectTrash, PurgeTrash, TrashSelection},
     columns::{self as core_columns, CreateColumn, ListColumns},
     command::Command,
@@ -21,13 +19,6 @@ use zedone_core::{
     tags::{self as core_tags, CreateTag, ListTags, SetCardTag},
     wire::CommandRequest,
 };
-
-struct FixedClock;
-impl Clock for FixedClock {
-    fn now(&self) -> zedone_core::command::CommandResult<SystemTime> {
-        Ok(UNIX_EPOCH + Duration::from_millis(1_700_000_000_000))
-    }
-}
 
 fn hex(v: u64) -> String {
     format!("{v:032x}")
@@ -707,7 +698,7 @@ async fn column_append_state_stays_exact_across_moves_reorders_and_purges() {
                 ),
             )?
             .result;
-            let hist = core_cards::history(
+            let hist = core_card_history::history(
                 ctx,
                 &Credential(&secret),
                 &FixedClock,
@@ -804,7 +795,7 @@ fn parse_change_deps_prefix_matches_automerge_deps_across_fanin_sizes() {
     let (root_hash, _) = tx.commit();
     let root_change = base.get_change_by_hash(&root_hash.unwrap()).unwrap();
     assert_eq!(
-        crate::document::parse_change_deps_prefix(root_change.raw_bytes()),
+        crate::automerge_wire::parse_change_deps_prefix(root_change.raw_bytes()),
         Some(root_change.deps().to_vec())
     );
 
@@ -817,7 +808,7 @@ fn parse_change_deps_prefix_matches_automerge_deps_across_fanin_sizes() {
         let change = fork.get_change_by_hash(&h.unwrap()).unwrap();
         let prefix_len = change.raw_bytes().len().min(512);
         assert_eq!(
-            crate::document::parse_change_deps_prefix(&change.raw_bytes()[..prefix_len]),
+            crate::automerge_wire::parse_change_deps_prefix(&change.raw_bytes()[..prefix_len]),
             Some(change.deps().to_vec())
         );
         branches.push(fork);
@@ -830,9 +821,11 @@ fn parse_change_deps_prefix_matches_automerge_deps_across_fanin_sizes() {
     let (merge_hash, _) = tx.commit();
     let merge_change = base.get_change_by_hash(&merge_hash.unwrap()).unwrap();
     assert_eq!(merge_change.deps().len(), 21);
-    assert!(crate::document::parse_change_deps_prefix(&merge_change.raw_bytes()[..512]).is_none());
+    assert!(
+        crate::automerge_wire::parse_change_deps_prefix(&merge_change.raw_bytes()[..512]).is_none()
+    );
     assert_eq!(
-        crate::document::parse_change_deps_prefix(merge_change.raw_bytes()),
+        crate::automerge_wire::parse_change_deps_prefix(merge_change.raw_bytes()),
         Some(merge_change.deps().to_vec())
     );
 }
@@ -953,7 +946,7 @@ async fn slim_cache_mode_matches_full_mode_across_conflicts_history_search_and_m
         .transact({
             let secret = admin.credential().0.to_vec();
             move |ctx| {
-                Ok(core_cards::history(
+                Ok(core_card_history::history(
                     ctx,
                     &Credential(&secret),
                     &FixedClock,
@@ -1026,7 +1019,7 @@ async fn slim_cache_mode_matches_full_mode_across_conflicts_history_search_and_m
         .transact({
             let secret = admin.credential().0.to_vec();
             move |ctx| {
-                Ok(core_cards::history(
+                Ok(core_card_history::history(
                     ctx,
                     &Credential(&secret),
                     &FixedClock,
@@ -1092,7 +1085,7 @@ async fn slim_cache_mode_matches_full_mode_across_conflicts_history_search_and_m
                     ),
                 )?
                 .result;
-                let hist = core_cards::history(
+                let hist = core_card_history::history(
                     ctx,
                     &Credential(&secret),
                     &FixedClock,
@@ -1234,7 +1227,7 @@ async fn parallel_streaming_slim_loader_matches_full_load_across_batch_boundary_
         .transact({
             let secret = secret.clone();
             move |ctx| {
-                Ok(core_cards::history(
+                Ok(core_card_history::history(
                     ctx,
                     &Credential(&secret),
                     &FixedClock,
@@ -1296,7 +1289,7 @@ async fn parallel_streaming_slim_loader_matches_full_load_across_batch_boundary_
         .transact({
             let secret = secret.clone();
             move |ctx| {
-                Ok(core_cards::history(
+                Ok(core_card_history::history(
                     ctx,
                     &Credential(&secret),
                     &FixedClock,

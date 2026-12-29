@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zedone_core::{
@@ -16,10 +16,10 @@ use zedone_core::{
     },
 };
 
-use crate::{StorageError, StorageResult, columns::valid_id};
+use crate::{StorageError, StorageResult, columns::valid_id, internal_state};
 
-const PREFIX: &str = "\0zedone/internal/archive-upload/v1/";
 const REQUEST: &[u8] = b"archive-upload.v1";
+const MAX_RECORD_BYTES: usize = 4096;
 const MAX_STAGED_UPLOADS: usize = 8;
 const STREAM_BUFFER_BYTES: usize = 64 * 1024;
 
@@ -48,7 +48,7 @@ fn denied() -> StorageError {
 }
 
 fn key(upload: &str) -> Vec<u8> {
-    format!("{PREFIX}{upload}").into_bytes()
+    internal_state::prefixed_key(internal_state::ARCHIVE_UPLOAD_PREFIX, upload)
 }
 
 pub(crate) fn directory_for(db_path: &Path) -> PathBuf {
@@ -73,62 +73,32 @@ fn file_path(connection: &Connection, upload: &str) -> StorageResult<PathBuf> {
 }
 
 fn load_record(connection: &Connection, upload: &str) -> StorageResult<Option<StageRecord>> {
-    let row: Option<(Vec<u8>, Vec<u8>)> = connection
-        .query_row(
-            "SELECT substr(request,1,64), substr(result,1,4097) FROM command_results WHERE key = ?1",
-            [key(upload)],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    row.map(|(request, result)| {
-        if request != REQUEST || result.len() > 4096 {
-            return Err(StorageError::InvalidDatabase);
-        }
-        serde_json::from_slice(&result).map_err(|_| StorageError::InvalidDatabase)
-    })
-    .transpose()
+    internal_state::load_json(connection, &key(upload), REQUEST, MAX_RECORD_BYTES)
 }
 
 fn save_record(connection: &Connection, upload: &str, record: &StageRecord) -> StorageResult<()> {
-    let bytes = serde_json::to_vec(record).map_err(|_| StorageError::Unavailable)?;
-    connection.execute(
-        "INSERT INTO command_results(key, request, result) VALUES (?1, ?2, ?3)
-         ON CONFLICT(key) DO UPDATE SET request = excluded.request, result = excluded.result",
-        (key(upload), REQUEST, bytes),
-    )?;
-    Ok(())
+    internal_state::save_json(connection, &key(upload), REQUEST, record, MAX_RECORD_BYTES)
 }
 
 fn delete_record(connection: &Connection, upload: &str) -> StorageResult<()> {
-    connection.execute("DELETE FROM command_results WHERE key = ?1", [key(upload)])?;
-    Ok(())
+    internal_state::delete(connection, &key(upload))
+}
+
+pub(crate) fn detach_after_recovery(connection: &Connection) -> StorageResult<()> {
+    internal_state::delete_prefix(connection, internal_state::ARCHIVE_UPLOAD_PREFIX)
 }
 
 fn list_records(connection: &Connection) -> StorageResult<Vec<(String, StageRecord)>> {
-    let mut upper = PREFIX.as_bytes().to_vec();
-    upper.push(255);
-    let mut stmt = connection.prepare(
-        "SELECT key, substr(request,1,64), substr(result,1,4097) FROM command_results WHERE key >= ?1 AND key < ?2 ORDER BY key",
+    let entries: Vec<(String, StageRecord)> = internal_state::list_json_by_prefix(
+        connection,
+        internal_state::ARCHIVE_UPLOAD_PREFIX,
+        REQUEST,
+        MAX_RECORD_BYTES,
     )?;
-    let rows = stmt
-        .query_map((PREFIX.as_bytes(), upper.as_slice()), |r| {
-            Ok((
-                r.get::<_, Vec<u8>>(0)?,
-                r.get::<_, Vec<u8>>(1)?,
-                r.get::<_, Vec<u8>>(2)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut entries = Vec::with_capacity(rows.len());
-    for (raw_key, request, result) in rows {
-        let upload = std::str::from_utf8(&raw_key[PREFIX.len()..])
-            .map_err(|_| StorageError::InvalidDatabase)?;
-        if !valid_id(upload) || request != REQUEST || result.len() > 4096 {
+    for (upload, _) in &entries {
+        if !valid_id(upload) {
             return Err(StorageError::InvalidDatabase);
         }
-        let record: StageRecord =
-            serde_json::from_slice(&result).map_err(|_| StorageError::InvalidDatabase)?;
-        entries.push((upload.to_owned(), record));
     }
     Ok(entries)
 }

@@ -1,6 +1,7 @@
 use crate::{
     StorageError, StorageResult, WriteContext,
     columns::{object as column_object, strings, valid_id},
+    document::put_fresh_scalar,
     space_index::{ColumnAppendState, SpaceIndex},
     spaces::valid_group,
     state_version,
@@ -12,7 +13,8 @@ use automerge::{
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use zedone_core::{
-    cards::{CardHistory, CardSnapshot, CardStore, CardTextVersion, CreateCard, EditCard},
+    card_history::{CardHistory, CardTextVersion},
+    cards::{CardSnapshot, CardStore, CreateCard, EditCard},
     command::CommandResult,
     error::{CommandError, ErrorCode},
     ordering::{Rank, RankPart},
@@ -950,14 +952,12 @@ impl CardStore for WriteContext<'_> {
             let sequence = next_sequence(index, &p.card)?;
             let history = map(graph, &object, "history")?;
             self.edit(&p.space, |doc| {
-                if before.titles.len() > 1 {
-                    doc.delete(&object, "title")?;
+                if before.titles != [p.title.as_str()] {
+                    put_fresh_scalar(doc, &object, "title", p.title.as_str())?;
                 }
-                if before.descriptions.len() > 1 {
-                    doc.delete(&object, "description")?;
+                if before.descriptions != [p.description.as_str()] {
+                    put_fresh_scalar(doc, &object, "description", p.description.as_str())?;
                 }
-                doc.put(&object, "title", p.title.as_str())?;
-                doc.put(&object, "description", p.description.as_str())?;
                 append_version(
                     doc,
                     &history,
@@ -999,15 +999,7 @@ impl CardStore for WriteContext<'_> {
         self.checked(deletion)?;
         let object = object(self.read().space(space)?.0, card)?;
         Ok(self.edit(space, |doc| {
-            if doc
-                .get_all(&object, "lifecycle")?
-                .iter()
-                .all(|(value, _)| value.as_str() == Some(lifecycle))
-            {
-                doc.delete(&object, "lifecycle")?;
-            }
-            doc.put(&object, "lifecycle", lifecycle)?;
-            Ok(())
+            put_fresh_scalar(doc, &object, "lifecycle", lifecycle)
         })?)
     }
     fn apply_lifecycles(
@@ -1053,34 +1045,13 @@ impl CardStore for WriteContext<'_> {
             }
             self.edit(space, |doc| {
                 for (obj, lifecycle) in &card_objs {
-                    if doc
-                        .get_all(obj, "lifecycle")?
-                        .iter()
-                        .all(|(value, _)| value.as_str() == Some(*lifecycle))
-                    {
-                        doc.delete(obj, "lifecycle")?;
-                    }
-                    doc.put(obj, "lifecycle", *lifecycle)?;
+                    put_fresh_scalar(doc, obj, "lifecycle", *lifecycle)?;
                 }
                 for (obj, lifecycle) in &col_objs {
-                    if doc
-                        .get_all(obj, "lifecycle")?
-                        .iter()
-                        .any(|(value, _)| value.as_str() == Some(*lifecycle))
-                    {
-                        doc.delete(obj, "lifecycle")?;
-                    }
-                    doc.put(obj, "lifecycle", *lifecycle)?;
+                    put_fresh_scalar(doc, obj, "lifecycle", *lifecycle)?;
                 }
                 if let Some(lifecycle) = space_lifecycle {
-                    if doc
-                        .get_all(ROOT, "lifecycle")?
-                        .iter()
-                        .any(|(value, _)| value.as_str() == Some(lifecycle))
-                    {
-                        doc.delete(ROOT, "lifecycle")?;
-                    }
-                    doc.put(ROOT, "lifecycle", lifecycle)?;
+                    put_fresh_scalar(doc, ROOT, "lifecycle", lifecycle)?;
                 }
                 Ok(())
             })

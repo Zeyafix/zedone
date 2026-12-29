@@ -1,37 +1,24 @@
 use super::*;
-use crate::{Stage, Storage, access::PendingAccess};
+use crate::{
+    Stage, Storage,
+    access::PendingAccess,
+    test_support::{Now, req, sid},
+};
 use std::{
     collections::BTreeMap,
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, UNIX_EPOCH},
 };
 use tempfile::TempDir;
 use zedone_core::{
-    access::{Clock, Credential, GrantScope, SpacePermission},
+    access::{Credential, GrantScope, SpacePermission},
     cards::{self, CardStore, CreateCard, EditCard, RestoreCard, TrashCard},
     columns::{self, CreateColumn},
-    command::Command,
     replay::StateVersion,
     spaces::{self, CreateSpace},
     tags::{self as core, DeleteTag, ListTags, ReadTag, RenameTag},
     wire::CommandRequest,
 };
-struct Now;
-impl Clock for Now {
-    fn now(&self) -> CommandResult<SystemTime> {
-        Ok(UNIX_EPOCH + Duration::from_millis(100))
-    }
-}
-fn sid(id: u8) -> String {
-    format!("{id:032x}")
-}
-fn req<C: Command>(id: u8, parameters: C) -> CommandRequest<C> {
-    CommandRequest {
-        id: [id; 16],
-        operation: C::NAME.into(),
-        parameters,
-    }
-}
 macro_rules! run {
     ($s:expr, $a:expr, $handler:path, $p:expr) => {{
         let key = $a.credential().0.to_vec();

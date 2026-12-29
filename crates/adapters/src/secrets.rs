@@ -19,6 +19,13 @@ pub enum Slot {
     OutgoingInvitation,
 }
 impl Slot {
+    pub const ALL: [Self; 4] = [
+        Self::PendingPairing,
+        Self::ConnectedPairing,
+        Self::OutgoingInvitation,
+        Self::ChannelIdentity,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::ChannelIdentity => "channel-identity-v1",

@@ -1,6 +1,6 @@
 use crate::{
-    StorageError, StorageResult, WriteContext, space_index::SpaceIndex, spaces::valid_group,
-    state_version,
+    StorageError, StorageResult, WriteContext, document::put_fresh_scalar, space_index::SpaceIndex,
+    spaces::valid_group, state_version,
 };
 use automerge::{Automerge, ObjId, ObjType, ROOT, ReadDoc, transaction::Transactable};
 use sha2::{Digest, Sha256};
@@ -597,11 +597,11 @@ impl ColumnStore for WriteContext<'_> {
     fn rename_column(&mut self, space: &str, column: &str, name: &str) -> CommandResult<()> {
         let object = object(self.read().space(space)?.0, column)?;
         Ok(self.edit(space, |doc| {
-            if doc.get_all(&object, "name")?.len() > 1 {
-                doc.delete(&object, "name")?;
+            let existing = doc.get_all(&object, "name")?;
+            if existing.len() == 1 && existing[0].0.as_str() == Some(name) {
+                return Ok(());
             }
-            doc.put(&object, "name", name)?;
-            Ok(())
+            put_fresh_scalar(doc, &object, "name", name)
         })?)
     }
     fn set_column_lifecycle(
@@ -612,15 +612,7 @@ impl ColumnStore for WriteContext<'_> {
     ) -> CommandResult<()> {
         let object = object(self.read().space(space)?.0, column)?;
         Ok(self.edit(space, |doc| {
-            if doc
-                .get_all(&object, "lifecycle")?
-                .iter()
-                .any(|(value, _)| value.as_str() == Some(lifecycle))
-            {
-                doc.delete(&object, "lifecycle")?;
-            }
-            doc.put(&object, "lifecycle", lifecycle)?;
-            Ok(())
+            put_fresh_scalar(doc, &object, "lifecycle", lifecycle)
         })?)
     }
 }

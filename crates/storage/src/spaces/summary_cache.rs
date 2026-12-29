@@ -1,12 +1,13 @@
 use automerge::ChangeHash;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zedone_core::spaces::SpaceSnapshot;
 
-use crate::{StorageError, StorageResult, WriteContext, document::load_compacted_space};
+use crate::{
+    StorageError, StorageResult, WriteContext, document::load_compacted_space, internal_state,
+};
 
-const PREFIX: &str = "\0zedone/internal/space-list/v1/";
 const MAX_CACHED_BYTES: usize = 64 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -17,7 +18,7 @@ struct CachedSummary {
 }
 
 fn cache_key(space: &str) -> Vec<u8> {
-    format!("{PREFIX}{space}").into_bytes()
+    internal_state::prefixed_key(internal_state::SPACE_LIST_PREFIX, space)
 }
 
 pub(crate) fn accumulate_hash(sum: &mut [u64; 4], count: &mut u64, hash: &[u8; 32]) {
@@ -57,11 +58,7 @@ fn document_fingerprint_parts(
 }
 
 pub(crate) fn remove(connection: &Connection, space: &str) -> StorageResult<()> {
-    connection.execute(
-        "DELETE FROM command_results WHERE key = ?1",
-        [cache_key(space)],
-    )?;
-    Ok(())
+    internal_state::delete(connection, &cache_key(space))
 }
 
 pub(crate) fn store(
@@ -82,10 +79,11 @@ pub(crate) fn store(
     let bytes = serde_json::to_vec(&cached).map_err(|_| StorageError::Unavailable)?;
     if bytes.len() <= MAX_CACHED_BYTES {
         let fingerprint = finalize_fingerprint(sum, count);
-        connection.execute(
-            "INSERT INTO command_results(key, request, result) VALUES (?1, ?2, ?3)
-             ON CONFLICT(key) DO UPDATE SET request = excluded.request, result = excluded.result",
-            (cache_key(space), fingerprint.as_slice(), bytes),
+        internal_state::save_raw(
+            connection,
+            &cache_key(space),
+            fingerprint.as_slice(),
+            &bytes,
         )?;
     } else {
         remove(connection, space)?;
@@ -107,14 +105,7 @@ pub(crate) fn refresh_after_flush(
         return remove(connection, space);
     }
     let key = cache_key(space);
-    let existing: Option<(Vec<u8>, Vec<u8>)> = connection
-        .query_row(
-            "SELECT request, result FROM command_results
-             WHERE key = ?1 AND length(result) <= ?2",
-            (&key, MAX_CACHED_BYTES as i64),
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
+    let existing = internal_state::load_raw_if_bounded(connection, &key, MAX_CACHED_BYTES)?;
     let (mut sum, mut count) = if let Some((stored_fp, bytes)) = existing.as_ref()
         && let Ok(cached) = serde_json::from_slice::<CachedSummary>(bytes)
         && cached.summary.space == space
@@ -165,14 +156,7 @@ pub(super) fn read_or_rebuild(
     let key = cache_key(space);
     let (sum, count) = document_fingerprint_parts(connection, space)?;
     let fingerprint = finalize_fingerprint(sum, count);
-    let cached: Option<(Vec<u8>, Vec<u8>)> = connection
-        .query_row(
-            "SELECT request, result FROM command_results
-             WHERE key = ?1 AND length(result) <= ?2",
-            (&key, MAX_CACHED_BYTES as i64),
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
+    let cached = internal_state::load_raw_if_bounded(connection, &key, MAX_CACHED_BYTES)?;
     if let Some((stored_fp, bytes)) = cached {
         if stored_fp.as_slice() == fingerprint.as_slice()
             && let Ok(entry) = serde_json::from_slice::<CachedSummary>(&bytes)

@@ -283,16 +283,18 @@ pub fn move_card(
             let card = tx.card_snapshot(&p.space, &p.card)?;
             replay::require_current(p.expected, card.version)?;
             active(card.state)?;
+            let [column] = card.columns.as_slice() else {
+                return Err(error(if card.columns.len() > 1 {
+                    ErrorCode::Conflict
+                } else {
+                    ErrorCode::InvalidRequest
+                }));
+            };
             active(tx.space_state(&p.space)?)?;
-            active(tx.column_state(&p.space, &card.columns[0])?)?;
+            active(tx.column_state(&p.space, column)?)?;
             active(tx.column_state(&p.space, &p.column)?)?;
             let items = tx.column_card_ranks(&p.space, &p.column)?;
-            if let Some(rank) = rank(
-                items,
-                &p.card,
-                p.before.as_deref(),
-                card.columns == [p.column.as_str()],
-            )? {
+            if let Some(rank) = rank(items, &p.card, p.before.as_deref(), column == &p.column)? {
                 tx.place_card(
                     &p.space,
                     &p.card,

@@ -350,7 +350,12 @@ async fn process_exit_before_or_after_commit_keeps_one_complete_policy() {
         let before = preserved(&db).await;
         db.shutdown().await.unwrap();
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "sync_control::tests::crash_child", "--nocapture"])
+            .args([
+                "--ignored",
+                "--exact",
+                "sync_control::tests::crash_child",
+                "--nocapture",
+            ])
             .env("ZEDONE_SYNC_CRASH_DB", dir.path().join("device.sqlite"))
             .env("ZEDONE_SYNC_CRASH_STAGE", format!("{stage:?}"))
             .status()
@@ -368,6 +373,7 @@ async fn process_exit_before_or_after_commit_keeps_one_complete_policy() {
 }
 
 #[tokio::test]
+#[ignore]
 async fn crash_child() {
     let Some(path) = std::env::var_os("ZEDONE_SYNC_CRASH_DB") else {
         return;

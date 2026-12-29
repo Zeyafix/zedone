@@ -1,5 +1,5 @@
 use super::*;
-use zedone_core::{cards::ResolveCardText, replay::StateVersion, sync::SyncStore};
+use zedone_core::{cards::ResolveCardText, replay::StateVersion};
 
 fn resolution(
     id: u8,
@@ -23,41 +23,10 @@ pub(super) async fn copy(
     path: std::path::PathBuf,
     admin: &Arc<PendingAccess>,
 ) -> Storage {
-    let page = db
-        .transact(|tx| crate::sync_engine::page(tx.read().document(&sid(1))?, &sid(1), &vec![]))
-        .await
-        .unwrap();
-    let remote = Storage::open(path).await.unwrap();
-    let owner = admin.clone();
-    remote
-        .transact(move |tx| {
-            tx.bootstrap_access(&owner)?;
-            let selection = tx.read().sync_selection(&sid(1), &sid(99))?;
-            tx.set_sync_selected(&sid(1), &sid(99), true, selection.version)?;
-            tx.receive_sync_page(&sid(1), &sid(99), owner.subject(), &page)
-        })
-        .await
-        .unwrap();
-    remote
+    crate::test_support::copy_space(db, path, admin, &sid(1)).await
 }
 pub(super) async fn exchange(a: &Storage, b: &Storage) {
-    let left = a
-        .transact(|tx| crate::sync_engine::page(tx.read().document(&sid(1))?, &sid(1), &vec![]))
-        .await
-        .unwrap();
-    let right = b
-        .transact(|tx| crate::sync_engine::page(tx.read().document(&sid(1))?, &sid(1), &vec![]))
-        .await
-        .unwrap();
-    for (db, page) in [(a, right), (b, left)] {
-        db.transact(move |tx| {
-            tx.push_sync(&sid(1), "test", &vec![], &page.changes)?;
-            tx.push_sync(&sid(1), "test", &vec![], &page.changes)?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    }
+    crate::test_support::exchange_space(a, b, &sid(1)).await;
 }
 async fn conflicted() -> (TempDir, Storage, Storage, Arc<PendingAccess>) {
     conflicted_fields(true, true).await

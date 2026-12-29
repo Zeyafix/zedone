@@ -721,3 +721,204 @@ async fn failure_and_panic_preserve_separate_marks_without_partial_work() {
             .unwrap();
     }
 }
+
+#[tokio::test]
+async fn preflight_active_command_enforces_grant_clock_expiry_and_replay_guards() {
+    let (_dir, storage, admin, _) = setup().await;
+    let admin_cred: [u8; 32] = admin.credential().0.try_into().unwrap();
+    let admin_subject = admin.subject().to_owned();
+    let anchor = storage.clock_anchor.clone();
+
+    let allowed = storage
+        .read({
+            let anchor = anchor.clone();
+            move |ctx| {
+                Ok(preflight_active_command(
+                    ctx.connection(),
+                    &anchor,
+                    &admin_cred,
+                    [7; 16],
+                ))
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(allowed.as_deref(), Some(admin_subject.as_str()));
+
+    let rejected_zero = storage
+        .read({
+            let anchor = anchor.clone();
+            move |ctx| {
+                Ok(preflight_active_command(
+                    ctx.connection(),
+                    &anchor,
+                    &admin_cred,
+                    [0; 16],
+                ))
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(rejected_zero, None);
+
+    let rejected_unknown = storage
+        .read({
+            let anchor = anchor.clone();
+            move |ctx| {
+                Ok(preflight_active_command(
+                    ctx.connection(),
+                    &anchor,
+                    &[0x99; 32],
+                    [7; 16],
+                ))
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(rejected_unknown, None);
+
+    let replay_key = zedone_core::replay::canonical_json(&(
+        "zedone.command.v1",
+        admin_subject.as_str(),
+        [7u8; 16],
+    ))
+    .unwrap();
+    storage
+        .transact(move |ctx| {
+            ctx.record(
+                &replay_key,
+                &crate::RecordedResult {
+                    request: vec![1],
+                    result: vec![2],
+                },
+            )
+        })
+        .await
+        .unwrap();
+    let rejected_replay = storage
+        .read({
+            let anchor = anchor.clone();
+            move |ctx| {
+                Ok(preflight_active_command(
+                    ctx.connection(),
+                    &anchor,
+                    &admin_cred,
+                    [7; 16],
+                ))
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(rejected_replay, None);
+
+    let member = crate::access::PendingAccess::generate().unwrap();
+    let member_cred: [u8; 32] = member.credential().0.try_into().unwrap();
+    let member_subject = member.subject().to_owned();
+    let now_ms = millis(SystemTime::now()).unwrap();
+    storage
+        .transact({
+            let subject = member_subject.clone();
+            let verifier = member.registration_verifier();
+            move |ctx| {
+                ctx.connection().execute(
+                    "INSERT INTO access_principals VALUES (?1, 0, ?2, 0)",
+                    rusqlite::params![subject, now_ms + 60_000],
+                )?;
+                ctx.connection().execute(
+                    "INSERT INTO access_keys VALUES (?1, ?2, 1)",
+                    rusqlite::params![verifier.0.as_slice(), subject],
+                )?;
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+
+    let member_ok = storage
+        .read({
+            let anchor = anchor.clone();
+            move |ctx| {
+                Ok(preflight_active_command(
+                    ctx.connection(),
+                    &anchor,
+                    &member_cred,
+                    [8; 16],
+                ))
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(member_ok.as_deref(), Some(member_subject.as_str()));
+
+    *anchor.lock().unwrap() = Some((Instant::now(), now_ms + 120_000));
+    let rejected_expired = storage
+        .read({
+            let anchor = anchor.clone();
+            move |ctx| {
+                Ok(preflight_active_command(
+                    ctx.connection(),
+                    &anchor,
+                    &member_cred,
+                    [8; 16],
+                ))
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(rejected_expired, None);
+    *anchor.lock().unwrap() = None;
+
+    storage
+        .transact({
+            let subject = member_subject.clone();
+            move |ctx| {
+                ctx.connection().execute(
+                    "UPDATE access_principals SET revoked = 1 WHERE subject = ?1",
+                    [subject],
+                )?;
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+    let rejected_revoked = storage
+        .read({
+            let anchor = anchor.clone();
+            move |ctx| {
+                Ok(preflight_active_command(
+                    ctx.connection(),
+                    &anchor,
+                    &member_cred,
+                    [8; 16],
+                ))
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(rejected_revoked, None);
+
+    storage
+        .transact(move |ctx| {
+            ctx.connection().execute(
+                "UPDATE access_clock SET calendar_ms = ?1, effective_ms = ?1 WHERE singleton = 1",
+                [now_ms + 300_000],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let rejected_rollback = storage
+        .read(move |ctx| {
+            Ok(preflight_active_command(
+                ctx.connection(),
+                &anchor,
+                &admin_cred,
+                [9; 16],
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(rejected_rollback, None);
+
+    storage.shutdown().await.unwrap();
+}

@@ -1,7 +1,7 @@
 use crate::{
     access::{Clock, Credential, RequiredAccess, SpacePermission, with_authorized},
     command::{Command, CommandResult},
-    error::{CommandError, ErrorCode},
+    error::CommandError,
     replay::{self, Execution, ReplayTransaction, StateVersion},
     snapshots::{ImportedSpace, MAX_ARCHIVE_BYTES},
     wire::{CommandRequest, CommandResponse},
@@ -61,12 +61,6 @@ fn valid_archive(archive: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn invalid() -> CommandError {
-    CommandError {
-        code: ErrorCode::InvalidRequest,
-    }
-}
-
 #[utoipa::path(post, path = "/v1/commands/space.recovery.inspect_missing", operation_id = "space_recovery_inspect_missing", request_body = CommandRequest<InspectMissingRecovery>, responses((status = 200, body = CommandResponse<MissingRecoveryState>)), security(("access_key" = [])))]
 pub fn inspect(
     tx: &mut impl MissingRecoveryStore,
@@ -78,7 +72,7 @@ pub fn inspect(
         || request.id == [0; 16]
         || !valid_archive(&request.parameters.archive)
     {
-        return Err(invalid());
+        return Err(CommandError::invalid());
     }
     with_authorized(
         tx,
@@ -106,7 +100,7 @@ pub fn restore(
         || !crate::spaces::valid_id(&p.space)
         || !valid_archive(&p.archive)
     {
-        return Err(invalid());
+        return Err(CommandError::invalid());
     }
     let fingerprint = (
         &p.space,
@@ -133,4 +127,143 @@ pub fn restore(
         |_, _| Ok(()),
     )?;
     Ok(execution)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::BTreeMap,
+        time::{Duration, SystemTime, UNIX_EPOCH},
+    };
+
+    use super::*;
+    use crate::{
+        access::{AccessTransaction, Grant, GrantScope, ResolvedAccess},
+        error::ErrorCode,
+        replay::RecordedCommand,
+    };
+
+    struct FixedClock;
+    impl Clock for FixedClock {
+        fn now(&self) -> CommandResult<SystemTime> {
+            Ok(UNIX_EPOCH + Duration::from_secs(100))
+        }
+    }
+
+    struct MockMissingTx {
+        subject: String,
+        space: String,
+        grant_spaces: BTreeMap<String, SpacePermission>,
+        recorded: BTreeMap<Vec<u8>, RecordedCommand>,
+        restore_calls: usize,
+    }
+
+    impl AccessTransaction for MockMissingTx {
+        fn resolve_access(&mut self, _: &Credential<'_>) -> CommandResult<Option<ResolvedAccess>> {
+            Ok(Some(ResolvedAccess {
+                subject: self.subject.clone(),
+                grant: Grant {
+                    subject: self.subject.clone(),
+                    scope: GrantScope::Spaces(self.grant_spaces.clone()),
+                    expires_at: None,
+                    revoked: false,
+                },
+            }))
+        }
+    }
+
+    impl ReplayTransaction for MockMissingTx {
+        fn recorded(&mut self, key: &[u8]) -> CommandResult<Option<RecordedCommand>> {
+            Ok(self.recorded.get(key).map(|item| RecordedCommand {
+                request: item.request.clone(),
+                result: item.result.clone(),
+            }))
+        }
+
+        fn record(&mut self, key: &[u8], command: &RecordedCommand) -> CommandResult<()> {
+            self.recorded.insert(
+                key.to_vec(),
+                RecordedCommand {
+                    request: command.request.clone(),
+                    result: command.result.clone(),
+                },
+            );
+            Ok(())
+        }
+
+        fn digest_bytes(&self, bytes: &[u8]) -> [u8; 32] {
+            let mut out = [0u8; 32];
+            for (index, byte) in bytes.iter().enumerate() {
+                out[index % 32] ^= *byte;
+            }
+            out
+        }
+    }
+
+    impl MissingRecoveryStore for MockMissingTx {
+        fn missing_recovery_state(&mut self, _: &str) -> CommandResult<MissingRecoveryState> {
+            unreachable!()
+        }
+
+        fn restore_missing_snapshot(
+            &mut self,
+            _: &RestoreMissingSnapshot,
+            _: &str,
+        ) -> CommandResult<ImportedSpace> {
+            self.restore_calls += 1;
+            self.grant_spaces
+                .insert(self.space.clone(), SpacePermission::ReadWrite);
+            Ok(ImportedSpace {
+                space: self.space.clone(),
+            })
+        }
+    }
+
+    #[test]
+    fn restore_missing_replay_enforces_post_replay_space_read_write_access() {
+        let space = format!("{:032x}", 1);
+        let other = format!("{:032x}", 2);
+        let mut tx = MockMissingTx {
+            subject: format!("{:032x}", 9),
+            space: space.clone(),
+            grant_spaces: BTreeMap::from([(other, SpacePermission::Read)]),
+            recorded: BTreeMap::new(),
+            restore_calls: 0,
+        };
+        let cred = Credential(&[5; 32]);
+        let request = CommandRequest {
+            id: [8; 16],
+            operation: RestoreMissingSnapshot::NAME.into(),
+            parameters: RestoreMissingSnapshot {
+                space: space.clone(),
+                archive: "cafebabe".into(),
+                expected: StateVersion([1; 32]),
+            },
+        };
+
+        let first = restore(&mut tx, &cred, &FixedClock, &request).unwrap();
+        assert!(!first.replayed);
+        assert_eq!(tx.restore_calls, 1);
+
+        let replayed = restore(&mut tx, &cred, &FixedClock, &request).unwrap();
+        assert!(replayed.replayed);
+        assert_eq!(tx.restore_calls, 1);
+
+        tx.grant_spaces.insert(space.clone(), SpacePermission::Read);
+        assert_eq!(
+            restore(&mut tx, &cred, &FixedClock, &request)
+                .unwrap_err()
+                .code,
+            ErrorCode::AccessDenied
+        );
+
+        tx.grant_spaces.remove(&space);
+        assert_eq!(
+            restore(&mut tx, &cred, &FixedClock, &request)
+                .unwrap_err()
+                .code,
+            ErrorCode::AccessDenied
+        );
+        assert_eq!(tx.restore_calls, 1);
+    }
 }

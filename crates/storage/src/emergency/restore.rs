@@ -375,6 +375,8 @@ fn sanitize(path: &Path) -> StorageResult<(LocalSession, [u8; 32])> {
     schema::REGISTRY.migrate(&tx)?;
     crate::backup_catalog::detach_after_recovery(&tx)?;
     crate::daily_backup::detach_after_recovery(&tx)?;
+    crate::recovery::detach_after_recovery(&tx)?;
+    crate::archive_stage::detach_after_recovery(&tx)?;
     tx.execute_batch("UPDATE access_keys SET active=0; UPDATE access_principals SET revoked=1; DELETE FROM pairing_requests; DELETE FROM pairing_invitations; DELETE FROM sync_incoming; DELETE FROM sync_selections; DELETE FROM peers; INSERT INTO sync_spaces(space,paused,revision) SELECT space,1,1 FROM documents WHERE true ON CONFLICT(space) DO UPDATE SET paused=1,revision=revision+1; UPDATE access_clock SET calendar_ms=0,effective_ms=0;")?;
     let spaces: Vec<String> = tx
         .prepare("SELECT space FROM documents")?
@@ -413,11 +415,14 @@ fn sanitize(path: &Path) -> StorageResult<(LocalSession, [u8; 32])> {
         rusqlite::params![crate::access::verifier(&bytes).as_slice(), local.subject],
     )?;
     tx.execute("INSERT INTO access_bootstrap VALUES (1,?1) ON CONFLICT(singleton) DO UPDATE SET subject=excluded.subject",[&local.subject])?;
-    tx.execute(
-        "DELETE FROM command_results WHERE key=?1",
-        [b"\0zedone/internal/migration-backup/v1".as_slice()],
+    crate::migration_backup::publication::forget_for_cleanup(&tx)?;
+    crate::internal_state::save_json(
+        &tx,
+        crate::internal_state::RECOVERY_EPOCH,
+        super::EPOCH_REQUEST,
+        &namespace,
+        super::EPOCH_MAX_BYTES,
     )?;
-    tx.execute("INSERT INTO command_results(key,request,result) VALUES (?1,?2,?3) ON CONFLICT(key) DO UPDATE SET request=excluded.request,result=excluded.result",rusqlite::params![super::EPOCH_KEY,b"recovery-epoch-v1".as_slice(),serde_json::to_vec(&namespace).map_err(|_|StorageError::Unavailable)?])?;
     tx.commit()?;
     connection.pragma_update(None, "journal_mode", "DELETE")?;
     schema::REGISTRY.target(&connection)?;

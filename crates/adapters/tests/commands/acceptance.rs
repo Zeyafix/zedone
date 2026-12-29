@@ -47,18 +47,23 @@ async fn competing_adapter_changes_require_a_new_intention_for_the_loser() {
         "card.set_completed",
         json!({"space":sid(1),"card":sid(3),"completed":true,"expected":original["version"]}),
     );
-    let (http, ipc) = tokio::join!(
+    let (http, direct_reply) = tokio::join!(
         post(&b.service, "card.edit", &edit, &b.secret),
-        ipc::invoke(&other, "card.set_completed", &complete, &b.secret)
+        direct(&other, "card.set_completed", &complete, &b.secret)
     );
-    let ipc: Value = serde_json::from_str(&ipc).unwrap();
     let (winner, win_op, win_body, lose_op, lose_body) = if http["status"] == "ok" {
-        assert_eq!(ipc["error"]["code"], "stale_state");
+        assert_eq!(direct_reply["error"]["code"], "stale_state");
         (http, "card.edit", edit, "card.set_completed", complete)
     } else {
         assert_eq!(http["error"]["code"], "stale_state");
-        assert_eq!(ipc["status"], "ok");
-        (ipc, "card.set_completed", complete, "card.edit", edit)
+        assert_eq!(direct_reply["status"], "ok");
+        (
+            direct_reply,
+            "card.set_completed",
+            complete,
+            "card.edit",
+            edit,
+        )
     };
     b.stale(
         lose_op,

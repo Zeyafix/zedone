@@ -20,9 +20,8 @@ pub const SECURITY_HEADERS: [(&str, &str); 2] = [
     ("x-content-type-options", "nosniff"),
 ];
 
-pub fn validate_origin(headers: &HeaderMap, allowed: Option<&str>) -> Result<(), CommandError> {
-    let origins = headers.get_all("origin").iter().collect::<Vec<_>>();
-    if !origins.is_empty() && (origins.len() != 1 || origins[0].to_str().ok() != allowed) {
+pub fn validate_origin(headers: &HeaderMap) -> Result<(), CommandError> {
+    if headers.contains_key("origin") {
         return Err(CommandError::new(ErrorCode::AccessDenied));
     }
     Ok(())
@@ -65,17 +64,6 @@ pub fn require_json_content_type(
 }
 
 pub fn router(service: Service) -> Router {
-    router_with_origin(service, None)
-}
-
-#[derive(Clone)]
-struct HttpState {
-    service: Option<Service>,
-    maintenance: Option<std::sync::Arc<crate::maintenance::Maintenance>>,
-    browser_origin: Option<String>,
-}
-
-pub fn router_with_origin(service: Service, browser_origin: Option<String>) -> Router {
     Router::new()
         .route("/v1/commands/{operation}", post(dispatch))
         .fallback(|| async { failure(ErrorCode::InvalidRequest) })
@@ -83,14 +71,16 @@ pub fn router_with_origin(service: Service, browser_origin: Option<String>) -> R
         .with_state(HttpState {
             service: Some(service),
             maintenance: None,
-            browser_origin,
         })
 }
 
-pub fn maintenance_router(
-    maintenance: std::sync::Arc<crate::maintenance::Maintenance>,
-    browser_origin: Option<String>,
-) -> Router {
+#[derive(Clone)]
+struct HttpState {
+    service: Option<Service>,
+    maintenance: Option<std::sync::Arc<crate::maintenance::Maintenance>>,
+}
+
+pub fn maintenance_router(maintenance: std::sync::Arc<crate::maintenance::Maintenance>) -> Router {
     Router::new()
         .route("/v1/commands/{operation}", post(dispatch))
         .fallback(|| async { failure(ErrorCode::InvalidRequest) })
@@ -98,7 +88,6 @@ pub fn maintenance_router(
         .with_state(HttpState {
             service: None,
             maintenance: Some(maintenance),
-            browser_origin,
         })
 }
 
@@ -116,7 +105,7 @@ async fn dispatch(
 async fn command(state: HttpState, request: Request, operation: &str) -> Response {
     let (parts, body) = request.into_parts();
     let headers = parts.headers;
-    if validate_origin(&headers, state.browser_origin.as_deref()).is_err() {
+    if validate_origin(&headers).is_err() {
         return failure(ErrorCode::AccessDenied);
     }
     let Ok(key) = extract_authorization(&headers, "Bearer ") else {

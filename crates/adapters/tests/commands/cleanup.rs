@@ -12,9 +12,9 @@ async fn all_transports(
     let body = request(id, op, parameters);
     let first = post(service, op, &body, secret).await;
     assert_eq!(first["status"], "ok", "{op}: {first}");
-    let ipc: Value = serde_json::from_str(&ipc::invoke(service, op, &body, secret).await).unwrap();
+    let direct_reply = direct(service, op, &body, secret).await;
     let cli = cli(dir, secret, op, &body);
-    for replay in [ipc, cli] {
+    for replay in [direct_reply, cli] {
         assert_eq!(replay["status"], "ok");
         assert_eq!(replay["replayed"], !is_read_operation(op));
         assert_eq!(replay["result"], first["result"]);
@@ -22,7 +22,7 @@ async fn all_transports(
     first["result"].clone()
 }
 #[tokio::test]
-async fn space_groups_destination_cleanup_and_history_share_http_cli_ipc_and_restart() {
+async fn space_groups_destination_cleanup_and_history_share_http_cli_direct_and_restart() {
     let (dir, storage, service, admin) = setup_spaces().await;
     let secret = key(&admin);
     all_transports(
@@ -245,8 +245,7 @@ async fn cleanup_permissions_apply_before_preview_mutation_and_receipt_replay() 
         let body = request(4, op, parameters);
         for result in [
             post(&service, op, &body, &readonly).await,
-            serde_json::from_str::<Value>(&ipc::invoke(&service, op, &body, &readonly).await)
-                .unwrap(),
+            direct(&service, op, &body, &readonly).await,
             cli(&dir, &readonly, op, &body),
         ] {
             assert_eq!(result["error"]["code"], "access_denied");

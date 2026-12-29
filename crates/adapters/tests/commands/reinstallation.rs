@@ -6,7 +6,7 @@ async fn call(service: &Service, secret: &str, id: u8, op: &str, p: Value) -> Va
 }
 
 #[tokio::test]
-async fn reinstallation_uses_http_ipc_cli_fresh_permissions_receipts_and_explicit_pause_after_restart()
+async fn reinstallation_uses_http_direct_cli_fresh_permissions_receipts_and_explicit_pause_after_restart()
  {
     let (_source_dir, source, old_service, old_admin) = super::cards::setup_cards().await;
     let old_key = key(&old_admin);
@@ -56,10 +56,7 @@ async fn reinstallation_uses_http_ipc_cli_fresh_permissions_receipts_and_explici
             "access_denied"
         );
     }
-    let restored: Value = serde_json::from_str(
-        &ipc::invoke(&service, "space.recovery.restore_missing", &body, &secret).await,
-    )
-    .unwrap();
+    let restored = direct(&service, "space.recovery.restore_missing", &body, &secret).await;
     assert_eq!(restored["status"], "ok", "{restored}");
     assert_eq!(restored["result"]["space"], sid(1));
     assert!(!dir.path().join("device.db.backups").exists());

@@ -55,7 +55,7 @@ async fn read(service: &Service, secret: &str, id: u8, space: u8) -> Value {
 }
 
 #[tokio::test]
-async fn the_whole_lifecycle_uses_one_committed_result_across_http_ipc_and_real_cli() {
+async fn the_whole_lifecycle_uses_one_committed_result_across_http_direct_and_real_cli() {
     let (dir, storage, service, admin) = setup_spaces().await;
     let secret = key(&admin);
     let creation = request(
@@ -66,9 +66,7 @@ async fn the_whole_lifecycle_uses_one_committed_result_across_http_ipc_and_real_
     let created = post(&service, "space.create", &creation, &secret).await;
     assert_eq!(created["status"], "ok");
     assert_eq!(created["result"]["names"], json!(["Ёж 空間 😀"]));
-    let duplicate: Value =
-        serde_json::from_str(&ipc::invoke(&service, "space.create", &creation, &secret).await)
-            .unwrap();
+    let duplicate = direct(&service, "space.create", &creation, &secret).await;
     assert_eq!(duplicate["replayed"], true);
     assert_eq!(duplicate["result"], created["result"]);
     assert_eq!(cli(&dir, &secret, "space.create", &creation), duplicate);
@@ -94,9 +92,7 @@ async fn the_whole_lifecycle_uses_one_committed_result_across_http_ipc_and_real_
         "space.restore",
         json!({"space":sid(1),"expected":trashed["result"]["version"]}),
     );
-    let restored: Value =
-        serde_json::from_str(&ipc::invoke(&service, "space.restore", &restore, &secret).await)
-            .unwrap();
+    let restored = direct(&service, "space.restore", &restore, &secret).await;
     assert_eq!(restored["result"]["state"], "active");
     assert_eq!(
         cli(&dir, &secret, "space.trash", &trash)["result"],
@@ -114,9 +110,7 @@ async fn the_whole_lifecycle_uses_one_committed_result_across_http_ipc_and_real_
     );
     assert_eq!(listed["result"]["spaces"], json!([restored["result"]]));
     let reading = request(7, "space.read", json!({"space":sid(1)}));
-    let original: Value =
-        serde_json::from_str(&ipc::invoke(&service, "space.read", &reading, &secret).await)
-            .unwrap();
+    let original = direct(&service, "space.read", &reading, &secret).await;
     let replay = cli(&dir, &secret, "space.read", &reading);
     assert_eq!(replay["replayed"], false);
     assert_eq!(replay["result"], original["result"]);
@@ -205,9 +199,7 @@ async fn readonly_subject_can_create_without_changing_old_rights_and_revocation_
         post(&service, "space.create", &creation, &secret).await["error"]["code"],
         "access_denied"
     );
-    let denied: Value =
-        serde_json::from_str(&ipc::invoke(&service, "space.create", &creation, &secret).await)
-            .unwrap();
+    let denied = direct(&service, "space.create", &creation, &secret).await;
     assert_eq!(denied["error"]["code"], "access_denied");
     assert_eq!(
         cli(&dir, &secret, "space.create", &creation)["error"]["code"],

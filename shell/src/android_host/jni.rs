@@ -484,15 +484,13 @@ pub unsafe extern "C" fn Java_app_zedone_local_NativeBridge_nativeOpenOrAttach(
     env: JniEnv,
     _class: JClass,
     files_dir: JString,
-    legacy_webview_dir: JString,
     app_title: JString,
 ) -> JByteArray {
     let Some(files) = (unsafe { read_jstring(env, files_dir) }) else {
         return ptr::null_mut();
     };
-    let legacy = unsafe { read_jstring(env, legacy_webview_dir) }.unwrap_or_default();
     let title = unsafe { read_jstring(env, app_title) }.unwrap_or_else(|| "ZeDone".to_owned());
-    let bytes = AndroidNativeHost::open_or_attach(files, legacy, title);
+    let bytes = AndroidNativeHost::open_or_attach(files, title);
     unsafe { make_jbyte_array(env, bytes.as_deref()) }
 }
 

@@ -3,7 +3,7 @@ use super::*;
 use zedone_core::{columns::ColumnStore, spaces::SpaceStore};
 
 #[tokio::test]
-async fn name_resolution_shares_http_ipc_cli_validation_and_retained_receipts() {
+async fn name_resolution_shares_http_direct_cli_validation_and_retained_receipts() {
     let (dir, db, service, admin) = setup_spaces().await;
     let owner = admin.clone();
     let initial = db
@@ -61,11 +61,10 @@ async fn name_resolution_shares_http_ipc_cli_validation_and_retained_receipts() 
         let first = post(&service, &operation, &body, &secret).await;
         assert_eq!(first["status"], "ok");
         assert_eq!(first["result"]["names"], json!(["Chosen"]));
-        let ipc_result: Value =
-            serde_json::from_str(&ipc::invoke(&service, &operation, &body, &secret).await).unwrap();
-        assert_eq!(ipc_result["replayed"], true);
-        assert_eq!(ipc_result["result"], first["result"]);
-        assert_eq!(cli(&dir, &secret, &operation, &body), ipc_result);
+        let direct_result = direct(&service, &operation, &body, &secret).await;
+        assert_eq!(direct_result["replayed"], true);
+        assert_eq!(direct_result["result"], first["result"]);
+        assert_eq!(cli(&dir, &secret, &operation, &body), direct_result);
         parameters["name"] = json!("Overwrite");
         assert_eq!(
             post(

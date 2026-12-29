@@ -4,7 +4,7 @@ async fn call(s: &Service, key: &str, id: u8, op: &str, p: Value) -> Value {
     post(s, op, &request(id, op, p), key).await
 }
 #[tokio::test]
-async fn daily_retry_delete_read_share_fresh_permissions_receipts_and_restart_on_http_ipc_cli() {
+async fn daily_retry_delete_read_share_fresh_permissions_receipts_and_restart_on_http_direct_cli() {
     let (dir, db, service, admin) = super::cards::setup_cards().await;
     let secret = key(&admin);
     db.daily_tick(true).await.unwrap();
@@ -28,8 +28,10 @@ async fn daily_retry_delete_read_share_fresh_permissions_receipts_and_restart_on
             .unwrap()
             .starts_with("5a45445350414345")
     );
-    let ipc = ipc::invoke(&service, "space.backups.read", &read, &secret).await;
-    assert_eq!(serde_json::from_str::<Value>(&ipc).unwrap(), http);
+    assert_eq!(
+        direct(&service, "space.backups.read", &read, &secret).await,
+        http
+    );
     assert_eq!(cli(&dir, &secret, "space.backups.read", &read), http);
     let limited = Arc::new(PendingAccess::generate().unwrap());
     let l = limited.clone();
@@ -199,10 +201,7 @@ async fn manual_retry_replays_original_result_after_lost_reply_and_preserves_fre
     let saved = post(&service, "space.backups.retry", &retry, &secret).await;
     assert_eq!(saved["result"]["status"], "saved");
     assert_eq!(saved["result"]["copies"].as_array().unwrap().len(), 1);
-    let replay = serde_json::from_str::<Value>(
-        &ipc::invoke(&service, "space.backups.retry", &retry, &secret).await,
-    )
-    .unwrap();
+    let replay = direct(&service, "space.backups.retry", &retry, &secret).await;
     assert_eq!(replay["replayed"], true);
     assert_eq!(replay["result"], saved["result"]);
     assert_eq!(

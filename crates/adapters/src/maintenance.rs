@@ -118,7 +118,7 @@ impl Maintenance {
         })?;
         let endpoint = format!("http://{address}");
         self.set_endpoint(endpoint.clone());
-        let router = crate::http::maintenance_router(self.clone(), None);
+        let router = crate::http::maintenance_router(self.clone());
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
             let _ = axum::serve(listener, router)

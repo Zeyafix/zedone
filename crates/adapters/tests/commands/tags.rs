@@ -7,16 +7,13 @@ async fn same(service: &Service, dir: &TempDir, secret: &str, op: &str, body: &s
     assert_eq!(first["status"], "ok", "{first}");
     let mut replay = first.clone();
     replay["replayed"] = json!(!is_read_operation(op));
-    assert_eq!(
-        serde_json::from_str::<Value>(&ipc::invoke(service, op, body, secret).await).unwrap(),
-        replay
-    );
+    assert_eq!(direct(service, op, body, secret).await, replay);
     assert_eq!(cli(dir, secret, op, body), replay);
     first["result"].clone()
 }
 
 #[tokio::test]
-async fn tag_lifecycle_and_assignment_share_real_http_cli_ipc_and_restart_receipts() {
+async fn tag_lifecycle_and_assignment_share_real_http_cli_direct_and_restart_receipts() {
     let (dir, storage, service, admin) = setup_cards().await;
     let secret = key(&admin);
     let c = same(&service, &dir, &secret, "card.create", &creation()).await;
@@ -216,16 +213,12 @@ async fn tag_commands_reject_malformed_fields_and_stale_conditions_on_every_adap
         let expected = json!({"status":"error","error":{"code":code}});
         assert_eq!(post(&service, op, &body, &secret).await, expected);
         assert_eq!(cli(&dir, &secret, op, &body), expected);
-        assert_eq!(
-            serde_json::from_str::<Value>(&ipc::invoke(&service, op, &body, &secret).await)
-                .unwrap(),
-            expected
-        );
+        assert_eq!(direct(&service, op, &body, &secret).await, expected);
     }
 }
 
 #[tokio::test]
-async fn tag_collision_decisions_share_successful_http_ipc_cli_and_original_receipts() {
+async fn tag_collision_decisions_share_successful_http_direct_cli_and_original_receipts() {
     use zedone_core::{
         cards::CardStore,
         tags::{CreateTag, SetCardTag, TagStore},

@@ -106,7 +106,7 @@ impl PairingHost {
         body: Result<Bytes, axum::extract::rejection::BytesRejection>,
     ) -> CommandResponse<PairingSnapshot> {
         let result = async {
-            crate::http::validate_origin(&headers, None)?;
+            crate::http::validate_origin(&headers)?;
             let raw_key = crate::http::extract_authorization(&headers, "Pending ")?;
             let key = unhex(raw_key).map_err(|_| CommandError::new(ErrorCode::AccessDenied))?;
             crate::http::require_json_content_type(&headers, false)?;

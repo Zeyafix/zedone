@@ -160,25 +160,13 @@ async fn session_never_grants_access_or_swallows_corrupt_configuration() {
 }
 
 #[tokio::test]
-async fn client_state_shell_methods_enforce_auth_and_roundtrip_bundle() {
-    use std::{collections::BTreeMap, sync::Arc};
-    use zedone_adapters::PendingDelivery;
+async fn shell_local_client_state_persists_drafts_and_delivers_pending_intentions() {
+    use std::sync::Arc;
+    use zedone_adapters::{DraftCommitOutcome, PendingDelivery};
     use zedone_core::{
-        access_commands::{AccessMode, AccessScope, IssueAccess, SpacesKind, SpacesScope},
-        cards::CreateCard,
-        columns::CreateColumn,
-        command::Command,
-        snapshots::ImportSpace,
-        spaces::CreateSpace,
-        wire::{CommandRequest, CommandResponse},
+        cards::CreateCard, columns::CreateColumn, spaces::CreateSpace, wire::CommandResponse,
     };
-    use zedone_shell::client_state::{
-        BridgeError, ExportRequest, SkipRequest, UnavailableRequest, VerifyRequest,
-    };
-    use zedone_storage::client_state::{
-        ClientStateBundle, EditorDraft, HandoffPhase, HandoffSource, HandoffSourceKind,
-        PendingIntention,
-    };
+    use zedone_storage::client_state::EditorDraft;
 
     let dir = tempfile::tempdir().unwrap();
     let db = zedone_storage::Storage::open(dir.path().join("zedone.sqlite"))
@@ -247,185 +235,50 @@ async fn client_state_shell_methods_enforce_auth_and_roundtrip_bundle() {
         CommandResponse::Error(err) => panic!("seed card failed: {err:?}"),
     };
 
-    let other = zedone_storage::access::PendingAccess::generate().unwrap();
-    let other_key: String = other
-        .credential()
-        .0
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    let mut granted = BTreeMap::new();
-    granted.insert(space.clone(), AccessMode::ReadWrite);
-    assert!(matches!(
-        client
-            .execute(
-                [4; 16],
-                IssueAccess {
-                    subject: other.subject().to_owned(),
-                    verifier: other.registration_verifier(),
-                    scope: AccessScope::Spaces(SpacesScope {
-                        kind: SpacesKind::Spaces,
-                        spaces: granted,
-                    }),
-                    expires_at_unix_ms: None,
-                },
-                &key,
-            )
-            .await,
-        CommandResponse::Ok(_)
-    ));
-
-    assert_eq!(
-        shell
-            .client_state_status(&"0".repeat(64))
-            .await
-            .unwrap_err(),
-        BridgeError::AccessDenied
-    );
-
-    let status = shell.client_state_status(&key).await.unwrap();
-    let scope = status.scope;
+    let scope = shell.client_scope(&subject).unwrap();
     assert_eq!(scope.subject, subject);
     assert_eq!(scope.channel, "development");
-    assert_eq!(status.handoff.phase, HandoffPhase::NotAttempted);
 
-    let unavailable = shell
-        .client_state_record_unavailable(
-            &key,
-            UnavailableRequest {
-                source_kind: HandoffSourceKind::WindowsBrowser,
-                reason: "profile_locked".to_owned(),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(unavailable.phase, HandoffPhase::SourceUnavailable);
-
-    let skipped = shell
-        .client_state_record_skip(
-            &key,
-            SkipRequest {
-                reason: "deferred".to_owned(),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(skipped.phase, HandoffPhase::ExplicitlySkipped);
-
-    let cmd_bytes = [0x91; 16];
-    let cmd_id: String = cmd_bytes.iter().map(|b| format!("{b:02x}")).collect();
-    let large_cmd_bytes = [0x92; 16];
-    let large_cmd_id: String = large_cmd_bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let store = shell.client_state_store().unwrap();
+    let local = shell.local_client_state().unwrap();
+    let draft_id = "aa".repeat(16);
     let draft = EditorDraft {
-        id: "aa".repeat(16),
+        id: draft_id.clone(),
         subject: subject.clone(),
         space: space.clone(),
         card: card.clone(),
         version: card_snap.version,
-        title: "Host bridged draft".to_owned(),
+        title: "Native host draft".to_owned(),
         description: "Body".to_owned(),
         saved_title: "Base".to_owned(),
         saved_description: "Desc".to_owned(),
     };
-    let intention_small = PendingIntention {
-        namespace: "shell".to_owned(),
-        id: cmd_id.clone(),
-        subject: subject.clone(),
-        operation: CreateSpace::NAME.to_owned(),
-        body: serde_json::to_string(&CommandRequest {
-            id: cmd_bytes,
-            operation: CreateSpace::NAME.to_owned(),
-            parameters: CreateSpace {
+    store.save_draft(&scope, &draft, None).unwrap();
+    let committed = local
+        .commit_draft_edit(&scope, &draft_id, "shell-test", [0x90; 16], &subject, &key)
+        .await
+        .unwrap();
+    assert!(matches!(
+        committed,
+        DraftCommitOutcome::Saved {
+            replayed: false,
+            ..
+        }
+    ));
+
+    let pending = local
+        .prepare_command(
+            &scope,
+            "shell",
+            [0x91; 16],
+            &CreateSpace {
                 space: "99".repeat(16),
-                name: "Bridged Space".to_owned(),
-            },
-        })
-        .unwrap(),
-    };
-    let intention_large = PendingIntention {
-        namespace: "shell".to_owned(),
-        id: large_cmd_id.clone(),
-        subject: subject.clone(),
-        operation: ImportSpace::NAME.to_owned(),
-        body: serde_json::to_string(&CommandRequest {
-            id: large_cmd_bytes,
-            operation: ImportSpace::NAME.to_owned(),
-            parameters: ImportSpace {
-                archive: Some("00".repeat(40_000)),
-                upload: None,
-            },
-        })
-        .unwrap(),
-    };
-    let bundle = ClientStateBundle::build(
-        scope.clone(),
-        HandoffSource {
-            kind: HandoffSourceKind::WindowsBrowser,
-            origin: Some("http://127.0.0.1:12345".to_owned()),
-            cleanup_epoch: Some("epoch-host".to_owned()),
-        },
-        vec![draft.clone()],
-        vec![intention_small, intention_large],
-    )
-    .unwrap();
-    let bundle_bytes = bundle.to_json_bytes().unwrap();
-    assert!(bundle_bytes.len() > zedone_adapters::MAX_REQUEST_BYTES);
-
-    assert_eq!(
-        shell
-            .client_state_import(&other_key, bundle_bytes.clone())
-            .await
-            .unwrap_err(),
-        BridgeError::IdentityChanged
-    );
-
-    let imported = shell.client_state_import(&key, bundle_bytes).await.unwrap();
-    assert!(imported.verified);
-    assert!(!imported.replayed);
-    assert_eq!(imported.drafts_imported, 1);
-    assert_eq!(imported.intentions_imported, 2);
-
-    let verified = shell
-        .client_state_verify(
-            &key,
-            VerifyRequest {
-                bundle_sha256: bundle.sha256.clone(),
+                name: "Pending Space".to_owned(),
             },
         )
-        .await
         .unwrap();
-    assert!(verified.verified);
-    assert!(!verified.source_cleaned);
-
-    let cleaned = shell
-        .client_state_mark_cleaned(
-            &key,
-            VerifyRequest {
-                bundle_sha256: bundle.sha256.clone(),
-            },
-        )
-        .await
-        .unwrap();
-    assert!(cleaned.source_cleaned);
-
-    let exported = shell
-        .client_state_export(
-            &key,
-            ExportRequest {
-                source_kind: HandoffSourceKind::UserExport,
-                origin: None,
-            },
-        )
-        .await
-        .unwrap();
-    exported.verify_integrity().unwrap();
-    assert_eq!(exported.drafts, vec![draft]);
-    assert_eq!(exported.intentions.len(), 2);
-
-    let delivered = shell
-        .local_client_state()
-        .unwrap()
-        .deliver_pending(&scope, "shell", &cmd_id, &subject, &key)
+    let delivered = local
+        .deliver_pending(&scope, "shell", &pending.id, &subject, &key)
         .await
         .unwrap();
     assert!(matches!(

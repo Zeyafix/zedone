@@ -1,5 +1,5 @@
 import { test, expect, spyOn } from "bun:test";
-import { CommandClient, prepare, requestByteLimit, newSpaceId, newColumnId, newCardId, newTagId, newUploadId, newAccessCredential, newInvitation, httpTransport, ipcTransport, webIntentionStore, type Response, type IntentionStore, type Transport } from "../client/commands";
+import { CommandClient, prepare, requestByteLimit, newSpaceId, newColumnId, newCardId, newTagId, newUploadId, newAccessCredential, newInvitation, httpTransport, webIntentionStore, type Response, type IntentionStore, type Transport } from "../client/commands";
 import { createHash } from "node:crypto";
 import validateResponse from "../api/validate-response.js";
 
@@ -16,6 +16,16 @@ function fixture() {
 }
 const parameters = { subject: "1".repeat(32) };
 const fastClient = (store: IntentionStore, transport: Transport) => new CommandClient(store, transport, { retryDelays: [0, 0, 0] });
+function mockHttpTransport(
+  reply: (body: string, request: Request) => Promise<Response> | Response,
+  credential: () => Promise<{ subject: string; key: string }> = async () => ({ subject: "2".repeat(32), key: "approved" }),
+): Transport {
+  const fake = (async (request: Request) => {
+    const response = await reply(await request.text(), request);
+    return new globalThis.Response(JSON.stringify(response), { headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  return httpTransport("http://127.0.0.1:9999", credential, fake);
+}
 
 test("space transfer retains large import intentions and validates operation-specific replies", async () => {
   const {store,storage}=fixture();
@@ -24,11 +34,11 @@ test("space transfer retains large import intentions and validates operation-spe
   const original=(await store.load(id))!.body;
   expect(original.length).toBeGreaterThan(65536);
   const sent:string[]=[];
-  const transport=ipcTransport(async(_,args)=>{
-    sent.push((args.invocation as {request:string}).request);
-    if(sent.length===1)throw new Error("lost reply");
-    return JSON.stringify({status:"ok",replayed:true,result:{space}});
-  },async()=>({subject,key:"approved"}));
+  const transport = mockHttpTransport((body) => {
+    sent.push(body);
+    if (sent.length === 1) throw new Error("lost reply");
+    return { status: "ok", replayed: true, result: { space } };
+  }, async () => ({ subject, key: "approved" }));
   expect((await fastClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
   expect(sent).toEqual([original,original]);
   expect(validateResponse({status:"ok",replayed:false,result:{archive}},"space.export")).toBe(true);
@@ -121,7 +131,7 @@ test("invitation codes stay outside intentions and snapshots with operation-spec
   expect(validateResponse({...response,result:{entries:Array(51).fill(result),next:null}},"invitation.list")).toBe(false);
   verifier[0]^=255;
   const sent:string[]=[];
-  const transport=ipcTransport(async(_,args)=>{sent.push((args.invocation as {request:string}).request);if(sent.length===1)throw new Error("lost reply");return JSON.stringify(response);},async()=>({subject:"2".repeat(32),key:"approved"}));
+  const transport = mockHttpTransport((body) => { sent.push(body); if (sent.length === 1) throw new Error("lost reply"); return response; });
   expect((await fastClient(store,transport).deliver(id)).status).toBe("completed");
   expect(sent).toEqual([original,original]);
 });
@@ -144,11 +154,11 @@ test("recipient registration retains the secret outside intentions and uses the 
   const result = { subject: credential.subject,scope:params.scope,expires_at_unix_ms:null,revoked:false,version:Array(32).fill(1) };
   const response: Response = {status:"ok",replayed:true,result};
   const sent:string[]=[];
-  const transport = ipcTransport(async(_,args) => {
-    sent.push((args.invocation as {request:string}).request);
-    if (sent.length===1) throw new Error("lost reply");
-    return JSON.stringify(response);
-  },async()=>({subject:"2".repeat(32),key:"approved"}));
+  const transport = mockHttpTransport((body) => {
+    sent.push(body);
+    if (sent.length === 1) throw new Error("lost reply");
+    return response;
+  });
   expect((await fastClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
   expect(sent).toEqual([saved,saved]);
 });
@@ -187,7 +197,7 @@ test("column group previews are validated and retries retain the confirmed scope
   expect(validateResponse({...reply,result:{...result,contents:[{...card,completed:["true"]}]}},"column.trash")).toBe(false);
   expect(validateResponse({...reply,result:{...result,contents:[{...card,extra:true}]}},"column.read")).toBe(false);
   const sent:string[]=[];
-  const transport=ipcTransport(async(_,args)=>{sent.push((args.invocation as {request:string}).request);if(sent.length===1)throw new Error("lost reply");return JSON.stringify(reply);},async()=>({subject,key:"approved"}));
+  const transport = mockHttpTransport((body) => { sent.push(body); if (sent.length === 1) throw new Error("lost reply"); return reply; }, async () => ({ subject, key: "approved" }));
   expect((await fastClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
   expect(sent).toEqual([original,original]);
   expect(JSON.parse(original).parameters.expected[0]).toBe(7);
@@ -206,11 +216,11 @@ test("search keeps its original query and scope on retry and validates nested re
   expect(validateResponse(response,"card.list")).toBe(false);
   expect(validateResponse({...response,result:{spaces:[{...result.spaces[0],hits:[{...result.spaces[0].hits[0],placement_conflict:"false"}]}]}},"card.search")).toBe(false);
   const sent: string[] = [];
-  const transport = ipcTransport(async (_, args) => {
-    sent.push((args.invocation as {request:string}).request);
-    if (sent.length===1) throw new Error("lost reply");
-    return JSON.stringify(response);
-  }, async () => ({subject: "2".repeat(32), key: "approved"}));
+  const transport = mockHttpTransport((body) => {
+    sent.push(body);
+    if (sent.length === 1) throw new Error("lost reply");
+    return response;
+  });
   expect((await fastClient(store,transport).deliver(id)).status).toBe("completed");
   expect(sent).toEqual([saved,saved]);
   expect(JSON.parse(saved).parameters.query).toBe(" Café Straße % ");
@@ -241,7 +251,7 @@ test("tag intentions retain spelling, identities, explicit removal and both orig
     expect(validateResponse({...response,result:{...result,extra:true}},operation)).toBe(false);
     expect(validateResponse(response,"tag.list")).toBe(false);
     const sent:string[]=[];
-    const transport=ipcTransport(async(_,args)=>{sent.push((args.invocation as {request:string}).request);if(sent.length===1)throw new Error("lost reply");return JSON.stringify(response);},async()=>({subject:"2".repeat(32),key:"approved"}));
+    const transport = mockHttpTransport((body) => { sent.push(body); if (sent.length === 1) throw new Error("lost reply"); return response; });
     expect((await fastClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
     expect(sent).toEqual([saved,saved]);expect(JSON.parse(saved).parameters).toEqual(params);
     if(operation==="card.set_tag") {expect(JSON.parse(saved).parameters.present).toBe(false);expect(JSON.parse(saved).parameters.expected_tag[0]).toBe(8);}
@@ -292,11 +302,11 @@ test("completion retries preserve the explicit value and original version after 
       state:"active", deletion_groups:[], version:Array(32).fill(9),
     }};
     const sent: string[] = [];
-    const transport = ipcTransport(async (_, args) => {
-      sent.push((args.invocation as {request:string}).request);
+    const transport = mockHttpTransport((body) => {
+      sent.push(body);
       if (sent.length === 1) throw new Error("lost reply");
-      return JSON.stringify(response);
-    }, async () => ({subject:"2".repeat(32),key:"approved"}));
+      return response;
+    });
     expect((await fastClient(reopened, transport).deliver(id)).status).toBe("completed");
     expect(sent).toEqual([saved, saved]);
     expect(JSON.parse(saved).parameters).toEqual({...params, completed, expected:Array(32).fill(7)});
@@ -340,10 +350,10 @@ test("space creation preserves its target and exact Unicode name across lost rep
   const restored=webIntentionStore(storage,"test");
   expect((await restored.load(id))!.body).toBe(saved);
   const response: Response={status:"ok",replayed:true,result:{space,names:["Ёж 空間 😀\nnotes"],state:"active",deletion_groups:[],empty:true,version:Array(32).fill(9)}};
-  const client=fastClient(restored,ipcTransport(async (_,args)=>{
-    sent.push((args.invocation as {request:string}).request);
-    return JSON.stringify(response);
-  },async()=>({subject:"2".repeat(32),key:"approved"})));
+  const client = fastClient(restored, mockHttpTransport((body) => {
+    sent.push(body);
+    return response;
+  }));
   expect((await client.deliver(id)).status).toBe("completed");
   expect(sent).toHaveLength(4);expect(sent.every(body=>body===saved)).toBe(true);
   expect(JSON.parse(saved).parameters.space).toBe(space);
@@ -403,11 +413,11 @@ test("failed durable save prevents any delivery and stores never contain credent
   const failed: IntentionStore = { ...store, async save() { throw new Error("quota"); } };
   await expect(prepare("2".repeat(32), "access.inspect", parameters, failed)).rejects.toThrow("quota");
   const id = await prepare("2".repeat(32), "access.inspect", parameters, store);
-  const client = fastClient(store, ipcTransport(async (_, args) => {
-    expect(args.credential).toBe("private key");
+  const client = fastClient(store, mockHttpTransport((_, request) => {
+    expect(request.headers.get("authorization")).toBe("Bearer private key");
     expect([...values.values()].join()).not.toContain("private key");
-    return JSON.stringify(success);
-  }, async () => ({subject:"2".repeat(32),key:"private key"})));
+    return success;
+  }, async () => ({ subject: "2".repeat(32), key: "private key" })));
   expect((await client.deliver(id)).status).toBe("completed");
   expect(await store.list()).toEqual([]);
 });
@@ -465,7 +475,7 @@ test("uncertain server results and malformed replies cannot confirm completion",
   }
 });
 
-test("IPC timeout does not cancel admitted work or lose its original ID", async () => {
+test("transport timeout does not cancel admitted work or lose its original ID", async () => {
   const { store } = fixture();
   const id = await prepare("2".repeat(32), "access.inspect", parameters, store);
   const sent: string[] = [];
@@ -515,8 +525,8 @@ test("switching credential identity leaves the old intention pending without del
   const { store } = fixture();
   const id = await prepare("2".repeat(32), "access.inspect", parameters, store);
   let invocations = 0;
-  const transport = ipcTransport(async () => { invocations++; return JSON.stringify(success); },
-    async () => ({subject:"3".repeat(32),key:"different approved principal"}));
+  const transport = mockHttpTransport(() => { invocations++; return success; },
+    async () => ({ subject: "3".repeat(32), key: "different approved principal" }));
   expect(await fastClient(store, transport).deliver(id)).toEqual({status:"pending",reason:"identity_changed"});
   expect(invocations).toBe(0);
   expect(await store.load(id)).toBeDefined();
@@ -563,7 +573,7 @@ test("relative moves preserve the original destination, anchor and version acros
     expect(validateResponse(response,operation)).toBe(true);
     expect(validateResponse({...response,result:{...result,positions:[[{digit:"12",id:card}]]}},operation)).toBe(false);
     const sent:string[]=[];
-    const transport=ipcTransport(async(_,args)=>{sent.push((args.invocation as {request:string}).request);if(sent.length===1)throw new Error("lost reply");return JSON.stringify(response);},async()=>({subject:"2".repeat(32),key:"approved"}));
+    const transport = mockHttpTransport((body) => { sent.push(body); if (sent.length === 1) throw new Error("lost reply"); return response; });
     expect((await fastClient(reopened,transport).deliver(id)).status).toBe("completed");
     expect(sent).toEqual([saved,saved]);expect(JSON.parse(saved).parameters.before).toBe(before);expect(JSON.parse(saved).parameters.expected[0]).toBe(7);
   }
@@ -586,7 +596,7 @@ test("editing sessions and restoration keep original session, pair and version o
     const response:Response={status:"ok",replayed:true,result:{space,card,titles:["Ёж"],descriptions:["Saved pair"],columns:[newColumnId()],positions:[0],completed:[false],tags:[],state:"active",deletion_groups:[],version:Array(32).fill(8)}};
     expect(validateResponse(response,operation)).toBe(true);
     const sent:string[]=[];
-    const transport=ipcTransport(async(_,args)=>{sent.push((args.invocation as {request:string}).request);if(sent.length===1)throw new Error("lost reply");return JSON.stringify(response);},async()=>({subject,key:"approved"}));
+    const transport = mockHttpTransport((body) => { sent.push(body); if (sent.length === 1) throw new Error("lost reply"); return response; }, async () => ({ subject, key: "approved" }));
     expect((await fastClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
     expect(sent).toEqual([original,original]);
     expect(JSON.parse(original).parameters).toEqual(params);
@@ -612,7 +622,7 @@ test("cleanup intentions retain the confirmed scope and condition across restart
     expect(validateResponse(response,operation)).toBe(true);
     expect(validateResponse({...response,result:{...result,version:[7]}},operation)).toBe(false);
     const sent:string[]=[];
-    const transport=ipcTransport(async(_,args)=>{sent.push((args.invocation as {request:string}).request);if(sent.length===1)throw new Error("lost reply");return JSON.stringify(response);},async()=>({subject,key:"approved"}));
+    const transport = mockHttpTransport((body) => { sent.push(body); if (sent.length === 1) throw new Error("lost reply"); return response; }, async () => ({ subject, key: "approved" }));
     expect((await fastClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
     expect(sent).toEqual([original,original]);
     expect(JSON.parse(original).parameters).toEqual(params);
@@ -638,24 +648,10 @@ test("pairing decisions retain explicit authority and original intention across 
   expect(validateResponse({...response,result:{...result,status:"automatic"}},"pairing.inspect")).toBe(false);
   expect(validateResponse(response,"access.issue")).toBe(false);
   const sent:string[]=[];
-  const client=fastClient(store,ipcTransport(async(_,args)=>{sent.push((args.invocation as {request:string}).request);if(sent.length===1)throw new Error("lost reply");return JSON.stringify(response);},async()=>({subject:"2".repeat(32),key:"approved"})));
+  const client = fastClient(store, mockHttpTransport((body) => { sent.push(body); if (sent.length === 1) throw new Error("lost reply"); return response; }));
   expect((await client.deliver(id)).status).toBe("completed");
   expect(sent).toEqual([original,original]);
   expect([...values.values()].join("")).not.toContain("approved");
-});
-
-test("ipcTransport accepts parsed JSON objects from streaming IPC responses as well as JSON strings", async () => {
-  const { store } = fixture();
-  const space = newSpaceId();
-  const id = await prepare("2".repeat(32), "space.create", { space, name: "Board" }, store);
-  const response: Response = {
-    status: "ok",
-    replayed: false,
-    result: { space, names: ["Board"], state: "active", deletion_groups: [], empty: true, version: Array(32).fill(5) },
-  };
-  const transport = ipcTransport(async () => response, async () => ({ subject: "2".repeat(32), key: "approved" }));
-  const delivered = await fastClient(store, transport).deliver(id);
-  expect(delivered.status).toBe("completed");
 });
 
 test("sync.push and archive.upload.write follow generated request byte limits", async () => {

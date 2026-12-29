@@ -103,7 +103,7 @@ api:
     "/v1/commands/trash.purge": trash_purge
     "/v1/commands/trash.resolve_purge": trash_resolve_purge
     "/v1/commands/updates.execute": updates_execute
-  schema_count: 383
+  schema_count: 382
   schemas:
     - AbortArchiveUpload
     - AbortedArchiveUpload
@@ -375,7 +375,6 @@ api:
     - InvitationSnapshot
     - InvitationStatus
     - InvitationVerifier
-    - IpcInvocation
     - IssueAccess
     - KeyVerifier
     - ListAccess
@@ -503,7 +502,7 @@ workspace:
   crates:
     zedone-adapters:
       path: crates/adapters
-      source_files: 33
+      source_files: 32
       modules:
         - backups
         - channel
@@ -513,7 +512,6 @@ workspace:
         - dispatch
         - exchange
         - http
-        - ipc
         - lib
         - maintenance
         - network
@@ -542,7 +540,7 @@ workspace:
           - keyring-core
           - windows-native-keyring-store
       integration_tests:
-        - client_state_handoff.rs
+        - client_state.rs
         - commands.rs
         - installation_cleanup.rs
         - installation_setup.rs
@@ -733,7 +731,7 @@ ui:
   client_modules:
     - commands.ts
 policies:
-  comment_policy_files: 362
+  comment_policy_files: 361
   comment_violations: 0
   third_party_components:
     total: 194

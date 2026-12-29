@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn updates_share_http_ipc_cli_receipts_original_versions_and_fresh_rights() {
+async fn updates_share_http_direct_cli_receipts_original_versions_and_fresh_rights() {
     let (dir, storage, service, admin, member) = setup().await;
     let secret = key(&admin);
     let inspect = request(1, "updates.execute", json!({"action":"inspect"}));
@@ -14,9 +14,7 @@ async fn updates_share_http_ipc_cli_receipts_original_versions_and_fresh_rights(
     );
     let changed = post(&service, "updates.execute", &configure, &secret).await;
     assert_eq!(changed["status"], "ok");
-    let replay: Value =
-        serde_json::from_str(&ipc::invoke(&service, "updates.execute", &configure, &secret).await)
-            .unwrap();
+    let replay = direct(&service, "updates.execute", &configure, &secret).await;
     assert_eq!(replay["replayed"], true);
     assert_eq!(replay["result"], changed["result"]);
     assert_eq!(
@@ -41,10 +39,7 @@ async fn updates_share_http_ipc_cli_receipts_original_versions_and_fresh_rights(
             post(&service, "updates.execute", body, &key(&member)).await["error"]["code"],
             "access_denied"
         );
-        let r: Value = serde_json::from_str(
-            &ipc::invoke(&service, "updates.execute", body, &key(&member)).await,
-        )
-        .unwrap();
+        let r = direct(&service, "updates.execute", body, &key(&member)).await;
         assert_eq!(r["error"]["code"], "access_denied");
         assert_eq!(
             spaces::cli(&dir, &key(&member), "updates.execute", body)["error"]["code"],

@@ -10,9 +10,7 @@ pub(super) async fn all_entries(
     body: &str,
 ) -> Value {
     let response = post(service, operation, body, secret).await;
-    let repeated =
-        serde_json::from_str::<Value>(&ipc::invoke(service, operation, body, secret).await)
-            .unwrap();
+    let repeated = direct(service, operation, body, secret).await;
     if response["status"] == "ok" {
         assert_eq!(repeated["replayed"], !is_read_operation(operation));
         assert_eq!(response["result"], repeated["result"]);
@@ -23,7 +21,7 @@ pub(super) async fn all_entries(
     response
 }
 #[tokio::test]
-async fn moves_and_undo_use_the_same_http_ipc_cli_contract_and_original_receipts() {
+async fn moves_and_undo_use_the_same_http_direct_cli_contract_and_original_receipts() {
     let (dir, s, service, a) = setup_cards().await;
     let secret = key(&a);
     let created = post(&service, "card.create", &creation(), &secret).await;

@@ -131,7 +131,7 @@ async fn http(
     if let Some(origin) = origin {
         request = request.header("origin", origin);
     }
-    let response = zedone_adapters::http::maintenance_router(controller, None)
+    let response = zedone_adapters::http::maintenance_router(controller)
         .oneshot(request.body(Body::from(bytes)).unwrap())
         .await
         .unwrap();

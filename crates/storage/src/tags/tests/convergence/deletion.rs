@@ -174,13 +174,7 @@ async fn tag_deletion_equal_different_and_late_decisions_preserve_conflicting_va
 #[tokio::test]
 async fn tag_deletion_decisions_roll_back_or_replay_at_every_commit_boundary() {
     for keep in [false, true] {
-        for stage in [
-            Stage::AfterWork,
-            Stage::AfterChanges,
-            Stage::AfterResult,
-            Stage::BeforeCommit,
-            Stage::AfterCommit,
-        ] {
+        for stage in [Stage::AfterWork, Stage::BeforeCommit, Stage::AfterCommit] {
             let (_dir, db, _right, admin) = conflict().await;
             let before = listing(&db).await;
             let c = card(&db, 3).await;

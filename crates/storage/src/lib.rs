@@ -509,7 +509,6 @@ impl Storage {
                     "INSERT INTO command_results(key, request, result) VALUES (?1, ?2, ?3)",
                     (&key, &encoded_request, &encoded_result),
                 )?;
-                checkpoint(Stage::AfterResult)?;
                 checkpoint(Stage::BeforeCommit)?;
                 Ok((result, flushed))
             })?;
@@ -559,8 +558,6 @@ impl Storage {
                 let result = work(&mut context)?;
                 checkpoint(Stage::AfterWork)?;
                 let flushed = context.flush()?;
-                checkpoint(Stage::AfterChanges)?;
-                checkpoint(Stage::AfterResult)?;
                 checkpoint(Stage::BeforeCommit)?;
                 Ok((result, flushed))
             })?;
@@ -591,7 +588,6 @@ impl Storage {
 enum Stage {
     AfterWork,
     AfterChanges,
-    AfterResult,
     BeforeCommit,
     AfterCommit,
 }

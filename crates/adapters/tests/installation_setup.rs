@@ -242,7 +242,7 @@ async fn http_reply(router: axum::Router, bytes: Vec<u8>, headers: &[(&str, Stri
 }
 
 #[tokio::test]
-async fn setup_http_refuses_foreign_origins_credentials_and_nonlocal_routes_without_effects() {
+async fn setup_http_refuses_browser_origins_bad_credentials_and_nonlocal_routes_without_effects() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("zedone.sqlite");
     let db = Storage::open(&path).await.unwrap();
@@ -252,8 +252,7 @@ async fn setup_http_refuses_foreign_origins_credentials_and_nonlocal_routes_with
         .unwrap();
     let owner = controller.local_session().unwrap();
     let bearer = format!("Bearer {}", owner.key);
-    let origin = "http://127.0.0.1:37653";
-    let router = zedone_adapters::http::maintenance_router(controller.clone(), Some(origin.into()));
+    let router = zedone_adapters::http::maintenance_router(controller.clone());
     let inspect = request("installation.setup", 1, json!({"action":"inspect"}));
     for headers in [
         vec![],
@@ -264,12 +263,11 @@ async fn setup_http_refuses_foreign_origins_credentials_and_nonlocal_routes_with
         ],
         vec![
             ("authorization", bearer.clone()),
-            ("authorization", bearer.clone()),
+            ("origin", "http://127.0.0.1:37653".into()),
         ],
         vec![
             ("authorization", bearer.clone()),
-            ("origin", origin.into()),
-            ("origin", origin.into()),
+            ("authorization", bearer.clone()),
         ],
     ] {
         let reply = http_reply(router.clone(), inspect.clone(), &headers).await;
@@ -277,7 +275,7 @@ async fn setup_http_refuses_foreign_origins_credentials_and_nonlocal_routes_with
         assert!(reply.get("result").is_none());
         assert!(!reply.to_string().contains(&owner.key));
     }
-    let credentials = [("authorization", bearer.clone()), ("origin", origin.into())];
+    let credentials = [("authorization", bearer.clone())];
     let view = http_reply(router.clone(), inspect.clone(), &credentials).await;
     assert_eq!(view["result"]["phase"], "available");
     let public = http_reply(
@@ -286,11 +284,17 @@ async fn setup_http_refuses_foreign_origins_credentials_and_nonlocal_routes_with
         &[("authorization", bearer)],
     )
     .await;
-    assert_eq!(public["status"], "error");
-    for parameters in [
-        json!({"action":"inspect","extra":true}),
-        json!({"action":"initialize","confirmed":false,"expected":view["result"]["version"]}),
-        json!({"action":"initialize","confirmed":true,"expected":vec![0;32]}),
+    assert_eq!(public["error"]["code"], "invalid_request");
+    for (parameters, expected_code) in [
+        (json!({"action":"inspect","extra":true}), "invalid_request"),
+        (
+            json!({"action":"initialize","confirmed":false,"expected":view["result"]["version"]}),
+            "invalid_request",
+        ),
+        (
+            json!({"action":"initialize","confirmed":true,"expected":vec![0;32]}),
+            "stale_state",
+        ),
     ] {
         assert_eq!(
             http_reply(
@@ -298,8 +302,8 @@ async fn setup_http_refuses_foreign_origins_credentials_and_nonlocal_routes_with
                 request("installation.setup", 2, parameters),
                 &credentials
             )
-            .await["status"],
-            "error"
+            .await["error"]["code"],
+            expected_code
         );
     }
     assert_eq!(
@@ -308,8 +312,8 @@ async fn setup_http_refuses_foreign_origins_credentials_and_nonlocal_routes_with
             vec![b' '; zedone_adapters::MAX_REQUEST_BYTES + 1],
             &credentials
         )
-        .await["status"],
-        "error"
+        .await["error"]["code"],
+        "invalid_request"
     );
     assert!(db.read(|ctx| ctx.initial_access_available()).await.unwrap());
     assert!(

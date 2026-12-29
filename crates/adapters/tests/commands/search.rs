@@ -3,7 +3,7 @@ use super::spaces::{cli, sid};
 use super::*;
 
 #[tokio::test]
-async fn search_has_one_strict_contract_and_receipts_on_http_ipc_cli_and_restart() {
+async fn search_has_one_strict_contract_and_receipts_on_http_direct_cli_and_restart() {
     let (dir, storage, service, admin) = setup_cards().await;
     let secret = key(&admin);
     let card = post(&service, "card.create", &creation(), &secret).await["result"].clone();
@@ -27,10 +27,7 @@ async fn search_has_one_strict_contract_and_receipts_on_http_ipc_cli_and_restart
         );
         assert_eq!(cli(&dir, &secret, "card.search", &body), result);
         assert_eq!(
-            serde_json::from_str::<Value>(
-                &ipc::invoke(&service, "card.search", &body, &secret).await
-            )
-            .unwrap(),
+            direct(&service, "card.search", &body, &secret).await,
             result
         );
     }
@@ -48,15 +45,24 @@ async fn search_has_one_strict_contract_and_receipts_on_http_ipc_cli_and_restart
             post(&service, "card.search", &body, &secret).await,
             expected
         );
-        assert_eq!(cli(&dir, &secret, "card.search", &body), expected);
         assert_eq!(
-            serde_json::from_str::<Value>(
-                &ipc::invoke(&service, "card.search", &body, &secret).await
-            )
-            .unwrap(),
+            direct(&service, "card.search", &body, &secret).await,
             expected
         );
     }
+    assert_eq!(
+        cli(
+            &dir,
+            &secret,
+            "card.search",
+            &request(
+                20,
+                "card.search",
+                json!({"query":"","scope":{"kind":"space"}})
+            )
+        ),
+        json!({"status":"error","error":{"code":"invalid_request"}})
+    );
     storage.shutdown().await.unwrap();
     let storage = Storage::open(dir.path().join("device.db")).await.unwrap();
     let service = Service::new(storage.clone());

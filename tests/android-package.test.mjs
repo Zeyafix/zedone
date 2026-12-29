@@ -6,8 +6,9 @@ import { resolve } from "node:path";
 
 test("standalone native Android project omits Tauri, WebView and Maven UI dependencies", () => {
   const root = resolve(import.meta.dir, "..");
-  expect(existsSync(resolve(root, "ui/src-tauri/tauri.conf.json"))).toBe(false);
-  expect(existsSync(resolve(root, "ui/src-tauri/gen/android"))).toBe(false);
+  expect(existsSync(resolve(root, "ui"))).toBe(false);
+  expect(existsSync(resolve(root, "shell/tauri.conf.json"))).toBe(false);
+  expect(existsSync(resolve(root, "shell/gen/android"))).toBe(false);
   const gradle = readFileSync(resolve(root, "android/app/build.gradle.kts"), "utf8");
   expect(gradle).toMatch(/dependencies\s*\{\s*\}/);
   const manifest = readFileSync(resolve(root, "android/app/src/main/AndroidManifest.xml"), "utf8");

@@ -2,7 +2,7 @@ use super::spaces::{cli, sid};
 use super::*;
 
 #[tokio::test]
-async fn catalog_permissions_delete_replay_expiry_revocation_and_http_ipc_cli() {
+async fn catalog_permissions_delete_replay_expiry_revocation_and_http_direct_cli() {
     let (dir, db, service, admin) = super::cards::setup_cards().await;
     let secret = key(&admin);
     db.daily_tick(true).await.unwrap();
@@ -15,10 +15,7 @@ async fn catalog_permissions_delete_replay_expiry_revocation_and_http_ipc_cli() 
     assert_eq!(http["status"], "ok");
     assert_eq!(http["result"]["copies"].as_array().unwrap().len(), 1);
     assert_eq!(
-        serde_json::from_str::<Value>(
-            &ipc::invoke(&service, "backups.catalog", &body, &secret).await
-        )
-        .unwrap(),
+        direct(&service, "backups.catalog", &body, &secret).await,
         http
     );
     assert_eq!(cli(&dir, &secret, "backups.catalog", &body), http);

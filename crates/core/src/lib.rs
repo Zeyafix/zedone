@@ -64,7 +64,6 @@ use utoipa::OpenApi;
     components(schemas(
         error::CommandError,
         replay::StateVersion,
-        wire::IpcInvocation,
         pairing::RequestPairing,
         wire::CommandRequest<pairing::RequestPairing>,
         wire::CommandRequest<serde_json::Value>,

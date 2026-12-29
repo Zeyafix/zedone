@@ -4,7 +4,7 @@ use super::{
 };
 
 #[tokio::test]
-async fn invitations_share_http_ipc_cli_replay_without_admitting_a_device_or_leaking_its_code() {
+async fn invitations_share_http_direct_cli_replay_without_admitting_a_device_or_leaking_its_code() {
     let (dir, storage, service, admin, member) = setup().await;
     let secret = key(&admin);
     let code = "11".repeat(32);
@@ -24,9 +24,7 @@ async fn invitations_share_http_ipc_cli_replay_without_admitting_a_device_or_lea
             - created["result"]["created_at_unix_ms"].as_i64().unwrap(),
         600000
     );
-    let replay: Value =
-        serde_json::from_str(&ipc::invoke(&service, "invitation.create", &create, &secret).await)
-            .unwrap();
+    let replay = direct(&service, "invitation.create", &create, &secret).await;
     assert_eq!(replay["replayed"], true);
     assert_eq!(replay["result"], created["result"]);
     assert_eq!(cli(&dir, &secret, "invitation.create", &create), replay);
@@ -68,8 +66,8 @@ async fn invitations_share_http_ipc_cli_replay_without_admitting_a_device_or_lea
                 &request(5, forbidden, json!({})),
                 &code
             )
-            .await["status"],
-            "error"
+            .await["error"]["code"],
+            "invalid_request"
         );
     }
     for parameters in [

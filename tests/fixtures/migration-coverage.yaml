@@ -6,7 +6,6 @@ checks:
   - Use the Windows host and Android Device separately. Browser touch emulation cannot establish Android parity.
   - Run targeted single-scenario or full-suite native checks through scripts/check-native-ui.mjs and verify deterministic YAML Impact snapshots.
 gaps:
-  - Draft transfer and interrupted upgrades across legacy browser/WebView installations remain to be rehearsed under issue 230.
   - Interactive Android SAF folder picker walkthroughs remain gated on an unlocked Device panel session during local verification.
 flows:
   shell:
@@ -75,9 +74,9 @@ screen_map:
   settings_static: [settings]
 android_probe_map:
   PluginLifecycleProbe: android/app/src/androidTest/java/app/zedone/local/HostLifecycleProbe.kt
-  InstallationCleanupProbe: android/app/src/androidTest/java/app/zedone/local/InstallationCleanupProbe.kt
+  InstallationCleanupProbe: android/app/src/androidTest/java/app/zedone/local/NativeHostProbe.kt
   SecretStoreInstrumentation: android/app/src/androidTest/java/app/zedone/local/SecretStoreInstrumentation.kt
-  BackupFolderProbe: android/app/src/androidTest/java/app/zedone/local/BackupFolderProbe.kt
+  BackupFolderProbe: android/app/src/androidTest/java/app/zedone/local/BackupTreesProbe.kt
   SnapshotStreamsProbe: android/app/src/androidTest/java/app/zedone/local/SnapshotStreamsProbe.kt
 scenario_map:
   accessibility:
@@ -87,7 +86,7 @@ scenario_map:
       - crates/ui/tests/workspace_flows.rs::narrow_layout_font_scaling_focus_scroll_and_k1_virtualization
       - crates/ui/tests/connections.rs::keyboard_reaches_offscreen_actions_and_back_restores_board
       - crates/ui/tests/workspace_flows.rs::accessible_control_guard_passes_for_live_frame_and_reports_missing_control
-      - ui/src-tauri/tests/windows_host.rs::native_windows_host_lifecycle_tray_focus_keyboard_uia_resize_dpi_and_agent_sync
+      - shell/tests/windows_host.rs::native_windows_host_lifecycle_tray_focus_keyboard_uia_resize_dpi_and_agent_sync
       - android/app/src/androidTest/java/app/zedone/local/NativeHostProbe.kt
   android-ci:
     status: retired_web_only
@@ -103,14 +102,14 @@ scenario_map:
     native_tests:
       - crates/ui/tests/workspace_flows.rs::registering_a_folder_requires_a_separate_move_and_catalog_export_keeps_the_archive
       - crates/ui/tests/workspace_flows.rs::catalog_retries_missing_folder_without_moving_backups
-      - ui/src-tauri/tests/windows_host.rs::native_com_dialogs_persisted_backup_paths_secrets_and_restart_discovery
+      - shell/tests/windows_host.rs::native_com_dialogs_persisted_backup_paths_secrets_and_restart_discovery
       - android/app/src/androidTest/java/app/zedone/local/NativeHostProbe.kt
   backups:
     status: replaced
     scenarios: [daily-backups, windows-dialogs-secrets, android-native-host]
     native_tests:
       - crates/ui/tests/workspace_flows.rs::daily_backup_cancellation_and_deletion_are_visible_in_command_api
-      - ui/src-tauri/tests/windows_host.rs::native_com_dialogs_persisted_backup_paths_secrets_and_restart_discovery
+      - shell/tests/windows_host.rs::native_com_dialogs_persisted_backup_paths_secrets_and_restart_discovery
       - android/app/src/androidTest/java/app/zedone/local/NativeHostProbe.kt
   browser:
     status: retired_web_only
@@ -129,7 +128,7 @@ scenario_map:
     native_tests:
       - crates/ui/tests/workspace_flows.rs::everyday_workspace_crud_tags_search_history_trash_and_warnings
       - crates/ui/tests/workspace_flows.rs::command_parity_guard_passes_against_authoritative_api_and_reports_mismatch
-      - ui/src-tauri/tests/windows_host.rs::native_windows_219_scenarios_virtualization_and_agent_parity
+      - shell/tests/windows_host.rs::native_windows_219_scenarios_virtualization_and_agent_parity
       - android/app/src/androidTest/java/app/zedone/local/NativeHostProbe.kt
   column-positions:
     status: replaced
@@ -152,7 +151,7 @@ scenario_map:
     scenarios: [editor-drafts-markdown, windows-219-workloads, android-native-host]
     native_tests:
       - crates/ui/tests/workspace_flows.rs::editor_failure_preservation_stale_comparison_draft_recovery_and_markdown_links
-      - ui/src-tauri/tests/windows_host.rs::native_windows_219_scenarios_virtualization_and_agent_parity
+      - shell/tests/windows_host.rs::native_windows_219_scenarios_virtualization_and_agent_parity
       - android/app/src/androidTest/java/app/zedone/local/NativeHostProbe.kt
   exchange:
     status: replaced
@@ -171,7 +170,7 @@ scenario_map:
     scenarios: [workspace-crud, windows-219-workloads, android-native-host]
     native_tests:
       - crates/ui/tests/workspace_flows.rs::everyday_workspace_crud_tags_search_history_trash_and_warnings
-      - ui/src-tauri/tests/windows_host.rs::native_windows_219_scenarios_virtualization_and_agent_parity
+      - shell/tests/windows_host.rs::native_windows_219_scenarios_virtualization_and_agent_parity
       - android/app/src/androidTest/java/app/zedone/local/NativeHostProbe.kt
   history-cleanup:
     status: replaced
@@ -186,9 +185,8 @@ scenario_map:
     status: replaced
     scenarios: [windows-setup-cleanup, android-native-host]
     native_tests:
-      - ui/src-tauri/tests/windows_host.rs::native_setup_maintenance_retry_and_cancelled_cleanup_keep_the_same_installation
+      - shell/tests/windows_host.rs::native_setup_maintenance_retry_and_cancelled_cleanup_keep_the_same_installation
       - android/app/src/androidTest/java/app/zedone/local/NativeHostProbe.kt
-      - android/app/src/androidTest/java/app/zedone/local/InstallationCleanupProbe.kt
   large-import:
     status: replaced
     scenarios: [historical-large-archives, android-snapshot-streams]
@@ -201,7 +199,7 @@ scenario_map:
     native_tests:
       - crates/ui/src/panels/administration/legal.rs::offline_index_reaches_every_packaged_source
       - crates/ui/tests/workspace_flows.rs::settings_read_authoritative_update_channel_and_offline_failure_without_network
-      - ui/src-tauri/tests/windows_host.rs::native_windows_219_scenarios_virtualization_and_agent_parity
+      - shell/tests/windows_host.rs::native_windows_219_scenarios_virtualization_and_agent_parity
       - android/app/src/androidTest/java/app/zedone/local/NativeHostProbe.kt
   main-slices:
     status: retired_web_only
@@ -211,8 +209,8 @@ scenario_map:
     status: replaced
     scenarios: [windows-setup-cleanup, windows-full-recovery, android-native-host]
     native_tests:
-      - ui/src-tauri/tests/windows_host.rs::native_setup_maintenance_retry_and_cancelled_cleanup_keep_the_same_installation
-      - ui/src-tauri/tests/windows_host.rs::interrupted_full_recovery_and_rollback_wait_for_owner_after_restart
+      - shell/tests/windows_host.rs::native_setup_maintenance_retry_and_cancelled_cleanup_keep_the_same_installation
+      - shell/tests/windows_host.rs::interrupted_full_recovery_and_rollback_wait_for_owner_after_restart
       - android/app/src/androidTest/java/app/zedone/local/NativeHostProbe.kt
   markdown:
     status: replaced
@@ -220,14 +218,14 @@ scenario_map:
     native_tests:
       - crates/ui/src/markdown.rs::renders_safe_markdown_blocks_and_filters_unsafe_links_and_html
       - crates/ui/tests/workspace_flows.rs::editor_failure_preservation_stale_comparison_draft_recovery_and_markdown_links
-      - ui/src-tauri/tests/windows_host.rs::native_windows_219_scenarios_virtualization_and_agent_parity
+      - shell/tests/windows_host.rs::native_windows_219_scenarios_virtualization_and_agent_parity
       - android/app/src/androidTest/java/app/zedone/local/NativeHostProbe.kt
   moves:
     status: replaced
     scenarios: [workspace-crud, windows-219-workloads]
     native_tests:
       - crates/ui/tests/workspace_flows.rs::everyday_workspace_crud_tags_search_history_trash_and_warnings
-      - ui/src-tauri/tests/windows_host.rs::native_windows_219_scenarios_virtualization_and_agent_parity
+      - shell/tests/windows_host.rs::native_windows_219_scenarios_virtualization_and_agent_parity
   name-conflicts:
     status: replaced
     scenarios: [pairing-exchange]
@@ -296,7 +294,7 @@ scenario_map:
     status: replaced
     scenarios: [windows-setup-cleanup, android-native-host]
     native_tests:
-      - ui/src-tauri/tests/windows_host.rs::native_setup_maintenance_retry_and_cancelled_cleanup_keep_the_same_installation
+      - shell/tests/windows_host.rs::native_setup_maintenance_retry_and_cancelled_cleanup_keep_the_same_installation
       - android/app/src/androidTest/java/app/zedone/local/NativeHostProbe.kt
   space-transfer:
     status: replaced
@@ -345,7 +343,7 @@ scenario_map:
     scenarios: [workspace-crud, windows-lifecycle-uia]
     native_tests:
       - crates/ui/tests/workspace_flows.rs::everyday_workspace_crud_tags_search_history_trash_and_warnings
-      - ui/src-tauri/tests/windows_host.rs::native_windows_host_lifecycle_tray_focus_keyboard_uia_resize_dpi_and_agent_sync
+      - shell/tests/windows_host.rs::native_windows_host_lifecycle_tray_focus_keyboard_uia_resize_dpi_and_agent_sync
   workspace-touch:
     status: replaced
     scenarios: [virtualization-focus, android-native-host]

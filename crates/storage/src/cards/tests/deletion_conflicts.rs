@@ -592,14 +592,9 @@ async fn deletion_resolution_requires_write_access_and_rolls_back_with_its_recei
         ErrorCode::AccessDenied,
     );
     let history = versions(&left, 9).await;
-    for (index, stage) in [
-        Stage::AfterWork,
-        Stage::AfterChanges,
-        Stage::AfterResult,
-        Stage::BeforeCommit,
-    ]
-    .into_iter()
-    .enumerate()
+    for (index, stage) in [Stage::AfterWork, Stage::BeforeCommit]
+        .into_iter()
+        .enumerate()
     {
         let credential = admin.clone();
         let choice = decision(6, conflict.version, index % 2 == 0);

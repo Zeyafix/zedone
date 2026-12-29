@@ -9,7 +9,7 @@ use zedone_core::{
 };
 
 #[tokio::test]
-async fn administrators_share_pending_inspect_cancel_and_list_across_http_ipc_cli() {
+async fn administrators_share_pending_inspect_cancel_and_list_across_http_direct_cli() {
     let (dir, db, service, admin, member) = setup().await;
     let secret = key(&admin);
     let create = request(
@@ -41,9 +41,7 @@ async fn administrators_share_pending_inspect_cancel_and_list_across_http_ipc_cl
     let inspect = request(3, "pairing.inspect", json!({"request":sid(2)}));
     let read = post(&service, "pairing.inspect", &inspect, &secret).await;
     assert_eq!(read["result"]["status"], "pending");
-    let replay: Value =
-        serde_json::from_str(&ipc::invoke(&service, "pairing.inspect", &inspect, &secret).await)
-            .unwrap();
+    let replay = direct(&service, "pairing.inspect", &inspect, &secret).await;
     assert_eq!(replay["result"], read["result"]);
     assert_eq!(replay["replayed"], false);
     assert_eq!(cli(&dir, &secret, "pairing.inspect", &inspect), replay);
@@ -93,7 +91,7 @@ async fn administrators_share_pending_inspect_cancel_and_list_across_http_ipc_cl
 }
 
 #[tokio::test]
-async fn confirmation_rejection_and_unlink_share_http_ipc_cli_receipts_and_authority() {
+async fn confirmation_rejection_and_unlink_share_http_direct_cli_receipts_and_authority() {
     let (dir, db, service, admin, member) = setup().await;
     let secret = key(&admin);
     for reject in [false, true] {
@@ -146,8 +144,7 @@ async fn confirmation_rejection_and_unlink_share_http_ipc_cli_receipts_and_autho
             completed["result"]["status"],
             if reject { "rejected" } else { "confirmed" }
         );
-        let replay: Value =
-            serde_json::from_str(&ipc::invoke(&service, op, &body, &secret).await).unwrap();
+        let replay = direct(&service, op, &body, &secret).await;
         assert_eq!(replay["result"], completed["result"]);
         assert_eq!(replay["replayed"], true);
         assert_eq!(post(&service, op, &body, &secret).await, replay);

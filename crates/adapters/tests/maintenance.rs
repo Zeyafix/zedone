@@ -92,7 +92,7 @@ async fn http(f: &Fixture, key: &str, body: Vec<u8>, origin: Option<&str>) -> Va
     if let Some(origin) = origin {
         request = request.header("origin", origin);
     }
-    let response = zedone_adapters::http::maintenance_router(f.controller.clone(), None)
+    let response = zedone_adapters::http::maintenance_router(f.controller.clone())
         .oneshot(request.body(Body::from(body)).unwrap())
         .await
         .unwrap();
@@ -105,7 +105,7 @@ async fn http(f: &Fixture, key: &str, body: Vec<u8>, origin: Option<&str>) -> Va
 }
 
 #[tokio::test]
-async fn separate_authority_full_restore_http_ipc_and_real_cli_share_the_same_saved_command() {
+async fn separate_authority_full_restore_http_direct_and_real_cli_share_the_same_saved_command() {
     let f = fixture().await;
     for key in [&f.old_key, &"f".repeat(64)] {
         assert_eq!(
@@ -382,7 +382,7 @@ async fn unsupported_schema_keeps_files_and_authority_closed_until_explicit_retr
             .header("authorization", format!("Bearer {}", f.key))
             .header("content-type", "application/json")
             .body(Body::from(serde_json::to_vec(&json!({"id":vec![15;16],"operation":"space.list","parameters":{"include_trashed":false}})).unwrap())).unwrap();
-        let response = zedone_adapters::http::maintenance_router(f.controller.clone(), None)
+        let response = zedone_adapters::http::maintenance_router(f.controller.clone())
             .oneshot(request)
             .await
             .unwrap();

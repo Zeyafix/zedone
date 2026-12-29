@@ -11,7 +11,7 @@ pub(crate) struct Worker {
     stopping: Arc<AtomicBool>,
 }
 impl Worker {
-    pub(crate) fn new(storage: Storage) -> Self {
+    pub(crate) fn new(storage: Storage, startup_delay: Duration) -> Self {
         let wake = Arc::new(Notify::new());
         let notify = wake.clone();
         let stopping = Arc::new(AtomicBool::new(false));
@@ -19,7 +19,7 @@ impl Worker {
         let task = tokio::spawn(async move {
             tokio::select! {
                 _ = notify.notified() => (),
-                _ = tokio::time::sleep(Duration::from_secs(2)) => (),
+                _ = tokio::time::sleep(startup_delay) => (),
             }
             if stopped.load(Ordering::Acquire) {
                 return;

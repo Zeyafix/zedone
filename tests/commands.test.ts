@@ -1,5 +1,5 @@
 import { test, expect, spyOn } from "bun:test";
-import { CommandClient, prepare, requestByteLimit, newSpaceId, newColumnId, newCardId, newTagId, newUploadId, newAccessCredential, newInvitation, httpTransport, ipcTransport, webIntentionStore, type Response, type IntentionStore } from "../client/commands";
+import { CommandClient, prepare, requestByteLimit, newSpaceId, newColumnId, newCardId, newTagId, newUploadId, newAccessCredential, newInvitation, httpTransport, webIntentionStore, type Response, type IntentionStore, type Transport } from "../client/commands";
 import { createHash } from "node:crypto";
 import validateResponse from "../api/validate-response.js";
 
@@ -15,6 +15,17 @@ function fixture() {
   return { values, storage, store: webIntentionStore(storage, "test") };
 }
 const parameters = { subject: "1".repeat(32) };
+const fastClient = (store: IntentionStore, transport: Transport) => new CommandClient(store, transport, { retryDelays: [0, 0, 0] });
+function mockHttpTransport(
+  reply: (body: string, request: Request) => Promise<Response> | Response,
+  credential: () => Promise<{ subject: string; key: string }> = async () => ({ subject: "2".repeat(32), key: "approved" }),
+): Transport {
+  const fake = (async (request: Request) => {
+    const response = await reply(await request.text(), request);
+    return new globalThis.Response(JSON.stringify(response), { headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  return httpTransport("http://127.0.0.1:9999", credential, fake);
+}
 
 test("space transfer retains large import intentions and validates operation-specific replies", async () => {
   const {store,storage}=fixture();
@@ -23,12 +34,12 @@ test("space transfer retains large import intentions and validates operation-spe
   const original=(await store.load(id))!.body;
   expect(original.length).toBeGreaterThan(65536);
   const sent:string[]=[];
-  const transport=ipcTransport(async(_,args)=>{
-    sent.push((args.invocation as {request:string}).request);
-    if(sent.length===1)throw new Error("lost reply");
-    return JSON.stringify({status:"ok",replayed:true,result:{space}});
-  },async()=>({subject,key:"approved"}));
-  expect((await new CommandClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
+  const transport = mockHttpTransport((body) => {
+    sent.push(body);
+    if (sent.length === 1) throw new Error("lost reply");
+    return { status: "ok", replayed: true, result: { space } };
+  }, async () => ({ subject, key: "approved" }));
+  expect((await fastClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
   expect(sent).toEqual([original,original]);
   expect(validateResponse({status:"ok",replayed:false,result:{archive}},"space.export")).toBe(true);
   for(const invalid of ["", "a", "abc", "GG", "00\n", archive+"0", archive+"gg", archive+"\n"]) {
@@ -47,7 +58,7 @@ test("a slow staged import can confirm on its first attempt", async () => {
   }, store);
   const response: Response = { status: "ok", replayed: false, result: { space } };
   let attempts = 0;
-  const client = new CommandClient(store, async () => {
+  const client = fastClient(store, async () => {
     attempts++;
     return response;
   });
@@ -76,7 +87,7 @@ test.each([
   };
   const timeout = spyOn(globalThis, "setTimeout");
   try {
-    expect(await new CommandClient(store, async () => response).deliver(id)).toEqual({ status: "completed", response });
+    expect(await fastClient(store, async () => response).deliver(id)).toEqual({ status: "completed", response });
     expect(timeout.mock.calls.map(([, delay]) => delay)).toEqual([60_000]);
     expect(await store.load(id)).toBeUndefined();
   } finally {
@@ -91,7 +102,7 @@ test("card history waits for a cold document before retrying", async () => {
   const response: Response = { status: "ok", replayed: false, result: { space, card, versions: [], next: null, version: Array(32).fill(2) } };
   const timeout = spyOn(globalThis, "setTimeout");
   try {
-    expect(await new CommandClient(store, async () => response).deliver(id)).toEqual({ status: "completed", response });
+    expect(await fastClient(store, async () => response).deliver(id)).toEqual({ status: "completed", response });
     expect(timeout.mock.calls.map(([, delay]) => delay)).toEqual([60_000]);
     expect(await store.load(id)).toBeUndefined();
   } finally {
@@ -120,8 +131,8 @@ test("invitation codes stay outside intentions and snapshots with operation-spec
   expect(validateResponse({...response,result:{entries:Array(51).fill(result),next:null}},"invitation.list")).toBe(false);
   verifier[0]^=255;
   const sent:string[]=[];
-  const transport=ipcTransport(async(_,args)=>{sent.push((args.invocation as {request:string}).request);if(sent.length===1)throw new Error("lost reply");return JSON.stringify(response);},async()=>({subject:"2".repeat(32),key:"approved"}));
-  expect((await new CommandClient(store,transport).deliver(id)).status).toBe("completed");
+  const transport = mockHttpTransport((body) => { sent.push(body); if (sent.length === 1) throw new Error("lost reply"); return response; });
+  expect((await fastClient(store,transport).deliver(id)).status).toBe("completed");
   expect(sent).toEqual([original,original]);
 });
 
@@ -143,12 +154,12 @@ test("recipient registration retains the secret outside intentions and uses the 
   const result = { subject: credential.subject,scope:params.scope,expires_at_unix_ms:null,revoked:false,version:Array(32).fill(1) };
   const response: Response = {status:"ok",replayed:true,result};
   const sent:string[]=[];
-  const transport = ipcTransport(async(_,args) => {
-    sent.push((args.invocation as {request:string}).request);
-    if (sent.length===1) throw new Error("lost reply");
-    return JSON.stringify(response);
-  },async()=>({subject:"2".repeat(32),key:"approved"}));
-  expect((await new CommandClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
+  const transport = mockHttpTransport((body) => {
+    sent.push(body);
+    if (sent.length === 1) throw new Error("lost reply");
+    return response;
+  });
+  expect((await fastClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
   expect(sent).toEqual([saved,saved]);
 });
 
@@ -157,7 +168,7 @@ test("access replacement keeps its original version and lists reject malformed o
   const params={subject:"1".repeat(32),verifier:Array(32).fill(2),scope:{kind:"administration" as const},expires_at_unix_ms:null,expected:Array(32).fill(7)};
   const id=await prepare("2".repeat(32),"access.replace",params,store);
   params.expected[0]=9;
-  const denied=new CommandClient(store,async()=>({status:"error",error:{code:"stale_state"}}));
+  const denied=fastClient(store,async()=>({status:"error",error:{code:"stale_state"}}));
   expect((await denied.deliver(id)).status).toBe("pending");
   expect(JSON.parse((await store.load(id))!.body).parameters.expected[0]).toBe(7);
   const entry={subject:params.subject,scope:params.scope,expires_at_unix_ms:null,revoked:true,version:Array(32).fill(1)};
@@ -177,7 +188,7 @@ test("column group previews are validated and retries retain the confirmed scope
   const id=await prepare(subject,"column.trash",params,store);
   const original=(await store.load(id))!.body;
   params.expected[0]=8;
-  const denied=new CommandClient(store,async()=>({status:"error",error:{code:"stale_state"}}));
+  const denied=fastClient(store,async()=>({status:"error",error:{code:"stale_state"}}));
   expect((await denied.deliver(id)).status).toBe("pending");
   const card={space,card:newCardId(),titles:["Task"],descriptions:["Saved"],columns:[column],positions:[0],completed:[true],tags:[],state:"trashed" as const,deletion_groups:[`trash:${subject}:${"3".repeat(32)}`],version:Array(32).fill(9)};
   const result={space,column,names:["Column"],positions:[0],empty:false,state:"trashed" as const,deletion_groups:card.deletion_groups,contents:[card],version:Array(32).fill(10)};
@@ -186,8 +197,8 @@ test("column group previews are validated and retries retain the confirmed scope
   expect(validateResponse({...reply,result:{...result,contents:[{...card,completed:["true"]}]}},"column.trash")).toBe(false);
   expect(validateResponse({...reply,result:{...result,contents:[{...card,extra:true}]}},"column.read")).toBe(false);
   const sent:string[]=[];
-  const transport=ipcTransport(async(_,args)=>{sent.push((args.invocation as {request:string}).request);if(sent.length===1)throw new Error("lost reply");return JSON.stringify(reply);},async()=>({subject,key:"approved"}));
-  expect((await new CommandClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
+  const transport = mockHttpTransport((body) => { sent.push(body); if (sent.length === 1) throw new Error("lost reply"); return reply; }, async () => ({ subject, key: "approved" }));
+  expect((await fastClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
   expect(sent).toEqual([original,original]);
   expect(JSON.parse(original).parameters.expected[0]).toBe(7);
 });
@@ -205,12 +216,12 @@ test("search keeps its original query and scope on retry and validates nested re
   expect(validateResponse(response,"card.list")).toBe(false);
   expect(validateResponse({...response,result:{spaces:[{...result.spaces[0],hits:[{...result.spaces[0].hits[0],placement_conflict:"false"}]}]}},"card.search")).toBe(false);
   const sent: string[] = [];
-  const transport = ipcTransport(async (_, args) => {
-    sent.push((args.invocation as {request:string}).request);
-    if (sent.length===1) throw new Error("lost reply");
-    return JSON.stringify(response);
-  }, async () => ({subject: "2".repeat(32), key: "approved"}));
-  expect((await new CommandClient(store,transport).deliver(id)).status).toBe("completed");
+  const transport = mockHttpTransport((body) => {
+    sent.push(body);
+    if (sent.length === 1) throw new Error("lost reply");
+    return response;
+  });
+  expect((await fastClient(store,transport).deliver(id)).status).toBe("completed");
   expect(sent).toEqual([saved,saved]);
   expect(JSON.parse(saved).parameters.query).toBe(" Café Straße % ");
   expect(JSON.parse(saved).parameters.scope).toEqual({kind:"space",space});
@@ -231,7 +242,7 @@ test("tag intentions retain spelling, identities, explicit removal and both orig
     const {store,storage}=fixture();
     const id=await prepare("2".repeat(32),operation,params,store);
     const saved=(await store.load(id))!.body;
-    expect((await new CommandClient(store,async()=>({status:"error",error:{code:"stale_state"}})).deliver(id)).status).toBe("pending");
+    expect((await fastClient(store,async()=>({status:"error",error:{code:"stale_state"}})).deliver(id)).status).toBe("pending");
     const result=operation==="card.set_tag"
       ? {space,card,columns:[newColumnId()],positions:[0],titles:["Task"],descriptions:[""],completed:[false],tags:[],state:"active" as const,deletion_groups:[],version:Array(32).fill(9)}
       : {space,tag,names:["Новое"],state:operation==="tag.delete" ? "deleted" as const : "active" as const,version:Array(32).fill(9)};
@@ -240,8 +251,8 @@ test("tag intentions retain spelling, identities, explicit removal and both orig
     expect(validateResponse({...response,result:{...result,extra:true}},operation)).toBe(false);
     expect(validateResponse(response,"tag.list")).toBe(false);
     const sent:string[]=[];
-    const transport=ipcTransport(async(_,args)=>{sent.push((args.invocation as {request:string}).request);if(sent.length===1)throw new Error("lost reply");return JSON.stringify(response);},async()=>({subject:"2".repeat(32),key:"approved"}));
-    expect((await new CommandClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
+    const transport = mockHttpTransport((body) => { sent.push(body); if (sent.length === 1) throw new Error("lost reply"); return response; });
+    expect((await fastClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
     expect(sent).toEqual([saved,saved]);expect(JSON.parse(saved).parameters).toEqual(params);
     if(operation==="card.set_tag") {expect(JSON.parse(saved).parameters.present).toBe(false);expect(JSON.parse(saved).parameters.expected_tag[0]).toBe(8);}
   }
@@ -259,7 +270,7 @@ test("card edit retains its original text and version after denial and restart; 
   const saved=(await store.load(id))!.body;
   params.title="later input";params.expected[0]=8;
   const response: Response={status:"error",error:{code:"stale_state"}};
-  expect((await new CommandClient(store,async()=>response).deliver(id)).status).toBe("pending");
+  expect((await fastClient(store,async()=>response).deliver(id)).status).toBe("pending");
   const restarted=webIntentionStore(storage,"test");expect((await restarted.load(id))!.body).toBe(saved);
   const result={space,card,titles:["Ёж 😀"],descriptions:["<b>raw</b>"],columns:[column],positions:[0],completed:[false],tags:[],state:"active" as const,deletion_groups:[],version:Array(32).fill(9)};
   const completed: Response={status:"ok",replayed:true,result};
@@ -270,7 +281,7 @@ test("card edit retains its original text and version after denial and restart; 
   expect(validateResponse({...completed,result:history},"card.history")).toBe(true);
   expect(validateResponse({...completed,result:{...history,versions:[{...history.versions[0],description:42}]}},"card.history")).toBe(false);
   expect(validateResponse({...completed,result:{...result,completed:["false"]}},"card.edit")).toBe(false);
-  expect((await new CommandClient(restarted,async intention=>{expect(intention.body).toBe(saved);return completed;}).deliver(id)).status).toBe("completed");
+  expect((await fastClient(restarted,async intention=>{expect(intention.body).toBe(saved);return completed;}).deliver(id)).status).toBe("completed");
   expect(JSON.parse(saved).parameters.title).toBe("Ёж 😀");expect(JSON.parse(saved).parameters.expected[0]).toBe(7);
 });
 
@@ -282,7 +293,7 @@ test("completion retries preserve the explicit value and original version after 
     const saved = (await store.load(id))!.body;
     params.completed = !completed; params.expected[0] = 8;
     let calls = 0;
-    expect((await new CommandClient(store, async () => { calls++; return {status:"error",error:{code:"stale_state"}}; }).deliver(id)).status).toBe("pending");
+    expect((await fastClient(store, async () => { calls++; return {status:"error",error:{code:"stale_state"}}; }).deliver(id)).status).toBe("pending");
     expect(calls).toBe(1);
     const reopened = webIntentionStore(storage, "test");
     const response: Response = {status:"ok",replayed:true,result:{
@@ -291,12 +302,12 @@ test("completion retries preserve the explicit value and original version after 
       state:"active", deletion_groups:[], version:Array(32).fill(9),
     }};
     const sent: string[] = [];
-    const transport = ipcTransport(async (_, args) => {
-      sent.push((args.invocation as {request:string}).request);
+    const transport = mockHttpTransport((body) => {
+      sent.push(body);
       if (sent.length === 1) throw new Error("lost reply");
-      return JSON.stringify(response);
-    }, async () => ({subject:"2".repeat(32),key:"approved"}));
-    expect((await new CommandClient(reopened, transport).deliver(id)).status).toBe("completed");
+      return response;
+    });
+    expect((await fastClient(reopened, transport).deliver(id)).status).toBe("completed");
     expect(sent).toEqual([saved, saved]);
     expect(JSON.parse(saved).parameters).toEqual({...params, completed, expected:Array(32).fill(7)});
     expect(await reopened.load(id)).toBeUndefined();
@@ -314,7 +325,7 @@ test("column intentions preserve their parent, ID and original version across re
   const restarted=webIntentionStore(storage,"test");
   const wrong: Response={status:"ok",replayed:true,result:{space,names:["Board"],state:"trashed",deletion_groups:[],empty:true,version:Array(32).fill(9)}};
   expect(validateResponse(wrong,"column.trash")).toBe(false);
-  expect((await new CommandClient(restarted,async()=>wrong).deliver(id)).status).toBe("pending");
+  expect((await fastClient(restarted,async()=>wrong).deliver(id)).status).toBe("pending");
   const result={space,column,names:["Ёж 😀"],positions:[0],state:"trashed" as const,deletion_groups:["original group"],empty:true,version:Array(32).fill(9)};
   const response: Response={status:"ok",replayed:true,result};
   expect(validateResponse(response,"column.trash")).toBe(true);
@@ -322,7 +333,7 @@ test("column intentions preserve their parent, ID and original version across re
   expect(validateResponse({...response,result:{columns:[result]}},"column.list")).toBe(true);
   expect(validateResponse({...response,result:{...result,positions:["0"]}},"column.trash")).toBe(false);
   expect(validateResponse({...response,result:{...result,owner:true}},"column.trash")).toBe(false);
-  expect((await new CommandClient(restarted,async intention=>{expect(intention.body).toBe(saved);return response;}).deliver(id)).status).toBe("completed");
+  expect((await fastClient(restarted,async intention=>{expect(intention.body).toBe(saved);return response;}).deliver(id)).status).toBe("completed");
   expect(JSON.parse(saved).parameters.expected[0]).toBe(7);
 });
 
@@ -335,14 +346,14 @@ test("space creation preserves its target and exact Unicode name across lost rep
   const saved=(await store.load(id))!.body;
   params.name="Unsent later input";
   const sent: string[]=[];
-  expect((await new CommandClient(store,async intention=>{sent.push(intention.body);throw new Error("lost response");}).deliver(id)).status).toBe("pending");
+  expect((await fastClient(store,async intention=>{sent.push(intention.body);throw new Error("lost response");}).deliver(id)).status).toBe("pending");
   const restored=webIntentionStore(storage,"test");
   expect((await restored.load(id))!.body).toBe(saved);
   const response: Response={status:"ok",replayed:true,result:{space,names:["Ёж 空間 😀\nnotes"],state:"active",deletion_groups:[],empty:true,version:Array(32).fill(9)}};
-  const client=new CommandClient(restored,ipcTransport(async (_,args)=>{
-    sent.push((args.invocation as {request:string}).request);
-    return JSON.stringify(response);
-  },async()=>({subject:"2".repeat(32),key:"approved"})));
+  const client = fastClient(restored, mockHttpTransport((body) => {
+    sent.push(body);
+    return response;
+  }));
   expect((await client.deliver(id)).status).toBe("completed");
   expect(sent).toHaveLength(4);expect(sent.every(body=>body===saved)).toBe(true);
   expect(JSON.parse(saved).parameters.space).toBe(space);
@@ -356,7 +367,7 @@ test("a valid response for another operation cannot confirm a space creation", a
   const id=await prepare("2".repeat(32),"space.create",{space,name:"One"},store);
   expect(validateResponse(success,"access.inspect")).toBe(true);
   expect(validateResponse(success,"space.create")).toBe(false);
-  expect((await new CommandClient(store,async()=>success).deliver(id)).status).toBe("pending");
+  expect((await fastClient(store,async()=>success).deliver(id)).status).toBe("pending");
   expect(await store.load(id)).toBeDefined();
   const response: Response={status:"ok",replayed:true,result:{space,names:["One"],state:"active",deletion_groups:[],empty:true,version:Array(32).fill(1)}};
   expect(validateResponse(response,"space.create")).toBe(true);
@@ -364,7 +375,7 @@ test("a valid response for another operation cannot confirm a space creation", a
   expect(validateResponse({...response,result:{spaces:[response.result]}},"space.list")).toBe(true);
   expect(validateResponse({...response,result:{...response.result,state:"deleted"}},"space.create")).toBe(false);
   expect(validateResponse({...response,result:{...response.result,owner:true}},"space.create")).toBe(false);
-  expect((await new CommandClient(store,async()=>response).deliver(id)).status).toBe("completed");
+  expect((await fastClient(store,async()=>response).deliver(id)).status).toBe("completed");
 });
 
 test("combined administration and exact spaces use the Rust-derived validator and normal delivery", async () => {
@@ -380,7 +391,7 @@ test("combined administration and exact spaces use the Rust-derived validator an
   ]) expect(validateResponse({...response, result:{...response.result,scope}})).toBe(false);
   const { store } = fixture();
   const id = await prepare("2".repeat(32), "access.inspect", parameters, store);
-  expect((await new CommandClient(store, async () => response).deliver(id)).status).toBe("completed");
+  expect((await fastClient(store, async () => response).deliver(id)).status).toBe("completed");
   expect(await store.list()).toEqual([]);
 });
 
@@ -402,11 +413,11 @@ test("failed durable save prevents any delivery and stores never contain credent
   const failed: IntentionStore = { ...store, async save() { throw new Error("quota"); } };
   await expect(prepare("2".repeat(32), "access.inspect", parameters, failed)).rejects.toThrow("quota");
   const id = await prepare("2".repeat(32), "access.inspect", parameters, store);
-  const client = new CommandClient(store, ipcTransport(async (_, args) => {
-    expect(args.credential).toBe("private key");
+  const client = fastClient(store, mockHttpTransport((_, request) => {
+    expect(request.headers.get("authorization")).toBe("Bearer private key");
     expect([...values.values()].join()).not.toContain("private key");
-    return JSON.stringify(success);
-  }, async () => ({subject:"2".repeat(32),key:"private key"})));
+    return success;
+  }, async () => ({ subject: "2".repeat(32), key: "private key" })));
   expect((await client.deliver(id)).status).toBe("completed");
   expect(await store.list()).toEqual([]);
 });
@@ -424,7 +435,7 @@ test("lost replies and automatic attempts preserve exact HTTP bytes, ID and prec
     if (sent.length === 1) throw new Error("lost reply after commit");
     return new globalThis.Response(JSON.stringify(success), { headers: { "content-type": "application/json" } });
   }) as typeof fetch;
-  const result = await new CommandClient(store, httpTransport("http://127.0.0.1:9999", async () => ({subject:"2".repeat(32),key:"secret"}), fake)).deliver(id);
+  const result = await fastClient(store, httpTransport("http://127.0.0.1:9999", async () => ({subject:"2".repeat(32),key:"secret"}), fake)).deliver(id);
   expect(result.status).toBe("completed");
   expect(sent).toEqual([original, original]);
 });
@@ -434,11 +445,11 @@ test("bounded failure remains pending and explicit retry after restart loads the
   const id = await prepare("2".repeat(32), "access.inspect", parameters, store);
   let attempts = 0;
   const original = (await store.load(id))!.body;
-  const first = await new CommandClient(store, async () => { attempts++; throw new Error("offline"); }).deliver(id);
+  const first = await fastClient(store, async () => { attempts++; throw new Error("offline"); }).deliver(id);
   expect(first.status).toBe("pending"); expect(attempts).toBe(3);
   const reopened = webIntentionStore(storage, "test");
   expect(await reopened.list()).toEqual([id]);
-  const resumed = await new CommandClient(reopened, async intention => { expect(intention.body).toBe(original); return success; }).deliver(id);
+  const resumed = await fastClient(reopened, async intention => { expect(intention.body).toBe(original); return success; }).deliver(id);
   expect(resumed.status).toBe("completed");
 });
 
@@ -447,7 +458,7 @@ test("denial, stale state and mismatch never create or automatically send a new 
     const { store } = fixture();
     const id = await prepare("2".repeat(32), "access.inspect", parameters, store);
     let attempts = 0;
-    const result = await new CommandClient(store, async () => { attempts++; return {status:"error",error:{code}}; }).deliver(id);
+    const result = await fastClient(store, async () => { attempts++; return {status:"error",error:{code}}; }).deliver(id);
     expect(result.status).toBe("pending"); expect(attempts).toBe(1);
     expect(await store.list()).toEqual([id]);
   }
@@ -458,18 +469,18 @@ test("uncertain server results and malformed replies cannot confirm completion",
     const { store } = fixture();
     const id = await prepare("2".repeat(32), "access.inspect", parameters, store);
     let attempts = 0;
-    const result = await new CommandClient(store, async () => { attempts++; return response as Response; }).deliver(id);
+    const result = await fastClient(store, async () => { attempts++; return response as Response; }).deliver(id);
     expect(result.status).toBe("pending"); expect(attempts).toBe(3);
     expect(await store.load(id)).toBeDefined();
   }
 });
 
-test("IPC timeout does not cancel admitted work or lose its original ID", async () => {
+test("transport timeout does not cancel admitted work or lose its original ID", async () => {
   const { store } = fixture();
   const id = await prepare("2".repeat(32), "access.inspect", parameters, store);
   const sent: string[] = [];
   const started = Promise.withResolvers<void>();
-  const client = new CommandClient(store, async intention => {
+  const client = fastClient(store, async intention => {
     sent.push(intention.body);
     if (sent.length === 1) {
       started.resolve();
@@ -505,7 +516,7 @@ test("damaged stored ID or operation cannot silently become another intention af
   const request = JSON.parse(saved.body); request.id[0] ^= 1;
   storage.setItem(itemKey, JSON.stringify({ ...saved, body: JSON.stringify(request) }));
   let deliveries = 0;
-  const client = new CommandClient(store, async () => { deliveries++; return success; });
+  const client = fastClient(store, async () => { deliveries++; return success; });
   await expect(client.deliver(id)).rejects.toThrow("invalid_intention");
   expect(deliveries).toBe(0);
 });
@@ -514,9 +525,9 @@ test("switching credential identity leaves the old intention pending without del
   const { store } = fixture();
   const id = await prepare("2".repeat(32), "access.inspect", parameters, store);
   let invocations = 0;
-  const transport = ipcTransport(async () => { invocations++; return JSON.stringify(success); },
-    async () => ({subject:"3".repeat(32),key:"different approved principal"}));
-  expect(await new CommandClient(store, transport).deliver(id)).toEqual({status:"pending",reason:"identity_changed"});
+  const transport = mockHttpTransport(() => { invocations++; return success; },
+    async () => ({ subject: "3".repeat(32), key: "different approved principal" }));
+  expect(await fastClient(store, transport).deliver(id)).toEqual({status:"pending",reason:"identity_changed"});
   expect(invocations).toBe(0);
   expect(await store.load(id)).toBeDefined();
 });
@@ -539,7 +550,7 @@ test("Rust-derived runtime validation rejects malformed nested results without a
   const { store } = fixture();
   const id = await prepare("2".repeat(32), "access.inspect", parameters, store);
   const malformed = { ...success, result:{} } as Response;
-  expect((await new CommandClient(store, async () => malformed).deliver(id)).status).toBe("pending");
+  expect((await fastClient(store, async () => malformed).deliver(id)).status).toBe("pending");
   expect(await store.load(id)).toBeDefined();
 });
 
@@ -553,7 +564,7 @@ test("relative moves preserve the original destination, anchor and version acros
     const saved=(await store.load(id))!.body;
     params.before=newCardId();params.expected[0]=8;
     let calls=0;
-    expect((await new CommandClient(store,async()=>{calls++;return {status:"error",error:{code:"stale_state"}};}).deliver(id)).status).toBe("pending");
+    expect((await fastClient(store,async()=>{calls++;return {status:"error",error:{code:"stale_state"}};}).deliver(id)).status).toBe("pending");
     expect(calls).toBe(1);
     const reopened=webIntentionStore(storage,"test");
     const rank=[{digit:12,id:card}];
@@ -562,8 +573,8 @@ test("relative moves preserve the original destination, anchor and version acros
     expect(validateResponse(response,operation)).toBe(true);
     expect(validateResponse({...response,result:{...result,positions:[[{digit:"12",id:card}]]}},operation)).toBe(false);
     const sent:string[]=[];
-    const transport=ipcTransport(async(_,args)=>{sent.push((args.invocation as {request:string}).request);if(sent.length===1)throw new Error("lost reply");return JSON.stringify(response);},async()=>({subject:"2".repeat(32),key:"approved"}));
-    expect((await new CommandClient(reopened,transport).deliver(id)).status).toBe("completed");
+    const transport = mockHttpTransport((body) => { sent.push(body); if (sent.length === 1) throw new Error("lost reply"); return response; });
+    expect((await fastClient(reopened,transport).deliver(id)).status).toBe("completed");
     expect(sent).toEqual([saved,saved]);expect(JSON.parse(saved).parameters.before).toBe(before);expect(JSON.parse(saved).parameters.expected[0]).toBe(7);
   }
 });
@@ -581,12 +592,12 @@ test("editing sessions and restoration keep original session, pair and version o
     const {store,storage}=fixture();
     const id=await prepare(subject,operation,params,store);
     const original=(await store.load(id))!.body;
-    expect((await new CommandClient(store,async()=>({status:"error",error:{code:"stale_state"}})).deliver(id)).status).toBe("pending");
+    expect((await fastClient(store,async()=>({status:"error",error:{code:"stale_state"}})).deliver(id)).status).toBe("pending");
     const response:Response={status:"ok",replayed:true,result:{space,card,titles:["Ёж"],descriptions:["Saved pair"],columns:[newColumnId()],positions:[0],completed:[false],tags:[],state:"active",deletion_groups:[],version:Array(32).fill(8)}};
     expect(validateResponse(response,operation)).toBe(true);
     const sent:string[]=[];
-    const transport=ipcTransport(async(_,args)=>{sent.push((args.invocation as {request:string}).request);if(sent.length===1)throw new Error("lost reply");return JSON.stringify(response);},async()=>({subject,key:"approved"}));
-    expect((await new CommandClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
+    const transport = mockHttpTransport((body) => { sent.push(body); if (sent.length === 1) throw new Error("lost reply"); return response; }, async () => ({ subject, key: "approved" }));
+    expect((await fastClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
     expect(sent).toEqual([original,original]);
     expect(JSON.parse(original).parameters).toEqual(params);
   }
@@ -611,8 +622,8 @@ test("cleanup intentions retain the confirmed scope and condition across restart
     expect(validateResponse(response,operation)).toBe(true);
     expect(validateResponse({...response,result:{...result,version:[7]}},operation)).toBe(false);
     const sent:string[]=[];
-    const transport=ipcTransport(async(_,args)=>{sent.push((args.invocation as {request:string}).request);if(sent.length===1)throw new Error("lost reply");return JSON.stringify(response);},async()=>({subject,key:"approved"}));
-    expect((await new CommandClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
+    const transport = mockHttpTransport((body) => { sent.push(body); if (sent.length === 1) throw new Error("lost reply"); return response; }, async () => ({ subject, key: "approved" }));
+    expect((await fastClient(webIntentionStore(storage,"test"),transport).deliver(id)).status).toBe("completed");
     expect(sent).toEqual([original,original]);
     expect(JSON.parse(original).parameters).toEqual(params);
   }
@@ -637,24 +648,10 @@ test("pairing decisions retain explicit authority and original intention across 
   expect(validateResponse({...response,result:{...result,status:"automatic"}},"pairing.inspect")).toBe(false);
   expect(validateResponse(response,"access.issue")).toBe(false);
   const sent:string[]=[];
-  const client=new CommandClient(store,ipcTransport(async(_,args)=>{sent.push((args.invocation as {request:string}).request);if(sent.length===1)throw new Error("lost reply");return JSON.stringify(response);},async()=>({subject:"2".repeat(32),key:"approved"})));
+  const client = fastClient(store, mockHttpTransport((body) => { sent.push(body); if (sent.length === 1) throw new Error("lost reply"); return response; }));
   expect((await client.deliver(id)).status).toBe("completed");
   expect(sent).toEqual([original,original]);
   expect([...values.values()].join("")).not.toContain("approved");
-});
-
-test("ipcTransport accepts parsed JSON objects from streaming IPC responses as well as JSON strings", async () => {
-  const { store } = fixture();
-  const space = newSpaceId();
-  const id = await prepare("2".repeat(32), "space.create", { space, name: "Board" }, store);
-  const response: Response = {
-    status: "ok",
-    replayed: false,
-    result: { space, names: ["Board"], state: "active", deletion_groups: [], empty: true, version: Array(32).fill(5) },
-  };
-  const transport = ipcTransport(async () => response, async () => ({ subject: "2".repeat(32), key: "approved" }));
-  const delivered = await new CommandClient(store, transport).deliver(id);
-  expect(delivered.status).toBe("completed");
 });
 
 test("sync.push and archive.upload.write follow generated request byte limits", async () => {
@@ -705,7 +702,7 @@ test("transport error or malformed reply after unavailable resets pending respon
     const { store } = fixture();
     const id = await prepare("2".repeat(32), "access.inspect", parameters, store);
     let attempts = 0;
-    const result = await new CommandClient(store, async () => {
+    const result = await fastClient(store, async () => {
       attempts++;
       if (attempts === 1) return { status: "error", error: { code: "unavailable" } };
       if (mode === "throw") throw new Error("network timeout");
@@ -715,5 +712,32 @@ test("transport error or malformed reply after unavailable resets pending respon
     expect(result.status).toBe("pending");
     expect(result.response).toBeUndefined();
     expect(await store.load(id)).toBeDefined();
+  }
+});
+
+test("default retry backoff schedules 250ms and 1000ms delays", async () => {
+  const { store } = fixture();
+  const id = await prepare("2".repeat(32), "access.inspect", parameters, store);
+  const delays: number[] = [];
+  const realSetTimeout = globalThis.setTimeout;
+  const timeout = spyOn(globalThis, "setTimeout").mockImplementation(((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+    delays.push(ms ?? 0);
+    if (ms === 250 || ms === 1000) {
+      queueMicrotask(() => fn(...args));
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }
+    return realSetTimeout(fn, ms, ...args);
+  }) as typeof setTimeout);
+  try {
+    let attempts = 0;
+    const result = await new CommandClient(store, async () => {
+      attempts++;
+      throw new Error("offline");
+    }).deliver(id);
+    expect(result.status).toBe("pending");
+    expect(attempts).toBe(3);
+    expect(delays).toEqual([60_000, 250, 60_000, 1000, 60_000]);
+  } finally {
+    timeout.mockRestore();
   }
 });

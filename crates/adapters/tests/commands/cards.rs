@@ -32,7 +32,7 @@ pub(super) fn creation() -> String {
     )
 }
 #[tokio::test]
-async fn explicit_completion_and_undo_share_http_ipc_cli_receipts_across_restart() {
+async fn explicit_completion_and_undo_share_http_direct_cli_receipts_across_restart() {
     let (dir, storage, service, admin) = setup_cards().await;
     let secret = key(&admin);
     let created = post(&service, "card.create", &creation(), &secret).await;
@@ -47,22 +47,20 @@ async fn explicit_completion_and_undo_share_http_ipc_cli_receipts_across_restart
         let invalid = body(2, value, &created["result"]["version"]);
         let denied = post(&service, "card.set_completed", &invalid, &secret).await;
         assert_eq!(denied["error"]["code"], "invalid_request");
-        assert_eq!(cli(&dir, &secret, "card.set_completed", &invalid), denied);
         assert_eq!(
-            serde_json::from_str::<Value>(
-                &ipc::invoke(&service, "card.set_completed", &invalid, &secret).await
-            )
-            .unwrap(),
+            direct(&service, "card.set_completed", &invalid, &secret).await,
             denied
         );
     }
+    let invalid = body(2, json!("true"), &created["result"]["version"]);
+    assert_eq!(
+        cli(&dir, &secret, "card.set_completed", &invalid)["error"]["code"],
+        "invalid_request"
+    );
     let completion = body(2, json!(true), &created["result"]["version"]);
     let done = post(&service, "card.set_completed", &completion, &secret).await;
     assert_eq!(done["result"]["completed"], json!([true]));
-    let repeated: Value = serde_json::from_str(
-        &ipc::invoke(&service, "card.set_completed", &completion, &secret).await,
-    )
-    .unwrap();
+    let repeated = direct(&service, "card.set_completed", &completion, &secret).await;
     assert_eq!(repeated["replayed"], true);
     assert_eq!(
         cli(&dir, &secret, "card.set_completed", &completion),
@@ -75,10 +73,7 @@ async fn explicit_completion_and_undo_share_http_ipc_cli_receipts_across_restart
     let denied = post(&service, "card.set_completed", &stale, &secret).await;
     assert_eq!(denied["error"]["code"], "stale_state");
     assert_eq!(
-        serde_json::from_str::<Value>(
-            &ipc::invoke(&service, "card.set_completed", &stale, &secret).await
-        )
-        .unwrap(),
+        direct(&service, "card.set_completed", &stale, &secret).await,
         denied
     );
     assert_eq!(cli(&dir, &secret, "card.set_completed", &stale), denied);
@@ -98,14 +93,12 @@ async fn explicit_completion_and_undo_share_http_ipc_cli_receipts_across_restart
     );
 }
 #[tokio::test]
-async fn card_lifecycle_and_history_share_receipts_across_http_ipc_cli_and_restart() {
+async fn card_lifecycle_and_history_share_receipts_across_http_direct_cli_and_restart() {
     let (dir, storage, service, admin) = setup_cards().await;
     let secret = key(&admin);
     let created = post(&service, "card.create", &creation(), &secret).await;
     assert_eq!(created["status"], "ok");
-    let repeated: Value =
-        serde_json::from_str(&ipc::invoke(&service, "card.create", &creation(), &secret).await)
-            .unwrap();
+    let repeated = direct(&service, "card.create", &creation(), &secret).await;
     assert_eq!(repeated["replayed"], true);
     assert_eq!(cli(&dir, &secret, "card.create", &creation()), repeated);
     let edit = request(
@@ -161,9 +154,7 @@ async fn card_lifecycle_and_history_share_receipts_across_http_ipc_cli_and_resta
         "card.restore",
         json!({"space":sid(1),"card":sid(3),"expected":trashed["result"]["version"]}),
     );
-    let restored: Value =
-        serde_json::from_str(&ipc::invoke(&service, "card.restore", &restore, &secret).await)
-            .unwrap();
+    let restored = direct(&service, "card.restore", &restore, &secret).await;
     assert_eq!(restored["result"]["state"], "active");
     assert_eq!(
         post(&service, "card.trash", &trash, &secret).await["result"],
@@ -195,15 +186,24 @@ async fn invalid_cards_and_readonly_and_revoked_receipts_are_denied_at_all_entri
         let body = request(1, "card.create", p);
         let denied = post(&service, "card.create", &body, &secret).await;
         assert_eq!(denied["error"]["code"], "invalid_request");
-        assert_eq!(cli(&dir, &secret, "card.create", &body), denied);
         assert_eq!(
-            serde_json::from_str::<Value>(
-                &ipc::invoke(&service, "card.create", &body, &secret).await
-            )
-            .unwrap(),
+            direct(&service, "card.create", &body, &secret).await,
             denied
         );
     }
+    assert_eq!(
+        cli(
+            &dir,
+            &secret,
+            "card.create",
+            &request(
+                1,
+                "card.create",
+                json!({"space":sid(1),"column":sid(2),"card":sid(3),"title":"","description":""})
+            )
+        )["error"]["code"],
+        "invalid_request"
+    );
     let duplicate = creation().replace("\"title\":", "\"title\":\"duplicate\",\"title\":");
     assert_eq!(
         post(&service, "card.create", &duplicate, &secret).await["error"]["code"],
@@ -237,8 +237,7 @@ async fn invalid_cards_and_readonly_and_revoked_receipts_are_denied_at_all_entri
     assert_eq!(denied["error"]["code"], "access_denied");
     assert_eq!(cli(&dir, &readonly, "card.edit", &edit), denied);
     assert_eq!(
-        serde_json::from_str::<Value>(&ipc::invoke(&service, "card.edit", &edit, &readonly).await)
-            .unwrap(),
+        direct(&service, "card.edit", &edit, &readonly).await,
         denied
     );
     let completion = request(
@@ -255,10 +254,7 @@ async fn invalid_cards_and_readonly_and_revoked_receipts_are_denied_at_all_entri
         denied
     );
     assert_eq!(
-        serde_json::from_str::<Value>(
-            &ipc::invoke(&service, "card.set_completed", &completion, &readonly).await
-        )
-        .unwrap(),
+        direct(&service, "card.set_completed", &completion, &readonly).await,
         denied
     );
     let access = post(
@@ -281,8 +277,7 @@ async fn invalid_cards_and_readonly_and_revoked_receipts_are_denied_at_all_entri
     assert_eq!(denied["error"]["code"], "access_denied");
     assert_eq!(cli(&dir, &readonly, "card.read", &read), denied);
     assert_eq!(
-        serde_json::from_str::<Value>(&ipc::invoke(&service, "card.read", &read, &readonly).await)
-            .unwrap(),
+        direct(&service, "card.read", &read, &readonly).await,
         denied
     );
 }

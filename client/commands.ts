@@ -1,8 +1,7 @@
 import createClient from "openapi-fetch";
-import type { components, paths } from "../api/schema";
+import type { paths } from "../api/schema";
 import validateResponse, { commandResponseTimeoutMs, operations, requestByteLimit, type Operation, type Parameters, type Response, type Results } from "../api/validate-response.js";
 export type { Operation, Parameters, Response, Results } from "../api/validate-response.js";
-type Schemas = components["schemas"];
 
 export { commandResponseTimeoutMs, requestByteLimit } from "../api/validate-response.js";
 
@@ -73,16 +72,21 @@ export function newTagId(): string { return randomId().id; }
 
 export function newUploadId(): string { return randomId().id; }
 
+const defaultRetryDelays = [0, 250, 1000] as const;
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+export interface CommandClientOptions { readonly retryDelays?: readonly [number, number, number] }
 export class CommandClient {
-  constructor(private readonly store: IntentionStore, private readonly transport: Transport) {}
+  private readonly retryDelays: readonly [number, number, number];
+  constructor(private readonly store: IntentionStore, private readonly transport: Transport, options?: CommandClientOptions) {
+    this.retryDelays = options?.retryDelays ?? defaultRetryDelays;
+  }
 
   async deliver(id: string): Promise<Delivery> {
     const intention = await this.store.load(id);
     if (!intention) throw new Error("missing_intention");
     const timeoutMs = commandResponseTimeoutMs;
     let previous: Response | undefined;
-    for (const [index, delay] of [0, 250, 1000].entries()) {
+    for (const [index, delay] of this.retryDelays.entries()) {
       if (delay) await pause(delay);
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -128,17 +132,6 @@ export function httpTransport(baseUrl: string, credential: () => Promise<Credent
     });
     if (!data) throw new Error("outcome_unknown");
     return data;
-  };
-}
-
-export type Invoke = (command: string, args: Record<string, unknown>) => Promise<unknown>;
-export function ipcTransport(invoke: Invoke, credential: () => Promise<CredentialMaterial>): Transport {
-  return async intention => {
-    const { subject, key } = await credential();
-    if (subject !== intention.subject) throw new IdentityChanged();
-    const invocation: Schemas["IpcInvocation"] = { operation: intention.operation, request: intention.body };
-    const response = await invoke("zedone_command", { invocation, credential: key });
-    return typeof response === "string" ? JSON.parse(response) : response;
   };
 }
 

@@ -9375,6 +9375,63 @@
                   }
                 },
                 "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "expected",
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "download"
+                    ]
+                  },
+                  "expected": {
+                    "$ref": "#/components/schemas/StateVersion"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "expected",
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "cancel_download"
+                    ]
+                  },
+                  "expected": {
+                    "$ref": "#/components/schemas/StateVersion"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "expected",
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "install"
+                    ]
+                  },
+                  "expected": {
+                    "$ref": "#/components/schemas/StateVersion"
+                  }
+                },
+                "additionalProperties": false
               }
             ]
           }
@@ -11812,14 +11869,22 @@
               "installed_version",
               "installation_channel",
               "status",
-              "manual_after_ms"
+              "manual_after_ms",
+              "can_download",
+              "download"
             ],
             "properties": {
               "automatic": {
                 "type": "boolean"
               },
+              "can_download": {
+                "type": "boolean"
+              },
               "channel": {
                 "$ref": "#/components/schemas/UpdateChannel"
+              },
+              "download": {
+                "$ref": "#/components/schemas/UpdateDownload"
               },
               "failure": {
                 "oneOf": [
@@ -11878,6 +11943,16 @@
               },
               "status": {
                 "$ref": "#/components/schemas/UpdateStatus"
+              },
+              "target": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/UpdateTarget"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "version": {
                 "$ref": "#/components/schemas/StateVersion"
@@ -12629,23 +12704,6 @@
         },
         "maxItems": 32,
         "minItems": 32
-      },
-      "IpcInvocation": {
-        "type": "object",
-        "description": "Tauri framing preserves the original JSON string, including duplicate\nfields for the concrete decoder to reject. Credentials are a separate IPC\nargument, never part of the command or a saved client intention.",
-        "required": [
-          "operation",
-          "request"
-        ],
-        "properties": {
-          "operation": {
-            "type": "string"
-          },
-          "request": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
       },
       "IssueAccess": {
         "type": "object",
@@ -15411,7 +15469,144 @@
               }
             },
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "expected",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "download"
+                ]
+              },
+              "expected": {
+                "$ref": "#/components/schemas/StateVersion"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "expected",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "cancel_download"
+                ]
+              },
+              "expected": {
+                "$ref": "#/components/schemas/StateVersion"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "expected",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "install"
+                ]
+              },
+              "expected": {
+                "$ref": "#/components/schemas/StateVersion"
+              }
+            },
+            "additionalProperties": false
           }
+        ]
+      },
+      "UpdateDownload": {
+        "type": "object",
+        "required": [
+          "status",
+          "downloaded_bytes"
+        ],
+        "properties": {
+          "channel": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateChannel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "downloaded_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "failure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/UpdateDownloadStatus"
+          },
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateDownloadStatus": {
+        "type": "string",
+        "enum": [
+          "idle",
+          "downloading",
+          "verifying",
+          "ready",
+          "permission_required",
+          "installing",
+          "failed"
         ]
       },
       "UpdateFailure": {
@@ -15420,7 +15615,17 @@
           "network",
           "invalid_feed",
           "rate_limited",
-          "interrupted"
+          "interrupted",
+          "untrusted_signature",
+          "checksum_mismatch",
+          "channel_mismatch",
+          "target_mismatch",
+          "downgrade_rejected",
+          "certificate_mismatch",
+          "verification_unavailable",
+          "install_permission_denied",
+          "install_failed",
+          "cancelled"
         ]
       },
       "UpdateRelease": {
@@ -15433,6 +15638,38 @@
         "properties": {
           "channel": {
             "$ref": "#/components/schemas/UpdateChannel"
+          },
+          "manifest_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "package_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "package_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "package_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signature_url": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "url": {
             "type": "string"
@@ -15453,6 +15690,14 @@
           "failed"
         ]
       },
+      "UpdateTarget": {
+        "type": "string",
+        "enum": [
+          "windows_x64",
+          "android_aarch64",
+          "android_x86_64"
+        ]
+      },
       "UpdateView": {
         "type": "object",
         "required": [
@@ -15462,14 +15707,22 @@
           "installed_version",
           "installation_channel",
           "status",
-          "manual_after_ms"
+          "manual_after_ms",
+          "can_download",
+          "download"
         ],
         "properties": {
           "automatic": {
             "type": "boolean"
           },
+          "can_download": {
+            "type": "boolean"
+          },
           "channel": {
             "$ref": "#/components/schemas/UpdateChannel"
+          },
+          "download": {
+            "$ref": "#/components/schemas/UpdateDownload"
           },
           "failure": {
             "oneOf": [
@@ -15528,6 +15781,16 @@
           },
           "status": {
             "$ref": "#/components/schemas/UpdateStatus"
+          },
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "version": {
             "$ref": "#/components/schemas/StateVersion"

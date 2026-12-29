@@ -16,7 +16,7 @@ async fn state(service: &Service, secret: &str) -> Value {
 }
 
 #[tokio::test]
-async fn recovery_http_ipc_cli_restart_reverse_and_old_receipts_use_one_authorized_operation() {
+async fn recovery_http_direct_cli_restart_reverse_and_old_receipts_use_one_authorized_operation() {
     let (dir, storage, service, admin) = super::cards::setup_cards().await;
     let secret = key(&admin);
     let initial = post(&service, "card.create", &super::cards::creation(), &secret).await;
@@ -47,10 +47,7 @@ async fn recovery_http_ipc_cli_restart_reverse_and_old_receipts_use_one_authoriz
     let restored = post(&service, "space.recovery.restore", &body, &secret).await;
     assert_eq!(restored["status"], "ok", "{restored}");
     assert_eq!(restored["result"]["space"], sid(1));
-    let repeated: Value = serde_json::from_str(
-        &ipc::invoke(&service, "space.recovery.restore", &body, &secret).await,
-    )
-    .unwrap();
+    let repeated = direct(&service, "space.recovery.restore", &body, &secret).await;
     assert_eq!(repeated["replayed"], true);
     assert_eq!(repeated["result"], restored["result"]);
     assert_eq!(cli(&dir, &secret, "card.edit", &old_edit)["replayed"], true);

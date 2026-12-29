@@ -756,11 +756,7 @@ async fn readonly_revoked_expired_and_parent_lifecycle_are_checked_before_effect
 #[tokio::test]
 async fn sql_and_commit_failures_roll_back_graph_and_receipt_and_unknown_completion_replays() {
     let (_dir, storage, admin) = setup().await;
-    for (id, checkpoint) in [
-        (1, Stage::AfterWork),
-        (2, Stage::AfterChanges),
-        (3, Stage::BeforeCommit),
-    ] {
+    for (id, checkpoint) in [(1, Stage::AfterWork), (2, Stage::BeforeCommit)] {
         let a = admin.clone();
         assert_eq!(
             storage

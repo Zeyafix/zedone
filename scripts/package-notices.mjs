@@ -11,9 +11,9 @@ export const noticeInputs = [
   "crates/storage/Cargo.toml",
   "crates/adapters/Cargo.toml",
   "crates/ui/Cargo.toml",
-  "ui/src-tauri/Cargo.lock",
+  "shell/Cargo.lock",
   "package.json",
-  "ui/src-tauri/Cargo.toml",
+  "shell/Cargo.toml",
   "android/app/build.gradle.kts",
   "android/build.gradle.kts",
 ];

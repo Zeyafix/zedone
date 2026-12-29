@@ -14,10 +14,10 @@
     "packaging",
     "scripts",
     "tests",
-    "ui/src-tauri/build.rs",
-    "ui/src-tauri/src",
-    "ui/src-tauri/tests",
-    "ui/src-tauri/examples"
+    "shell/build.rs",
+    "shell/src",
+    "shell/tests",
+    "shell/examples"
   ],
   "extensions": [".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".kt", ".kts", ".java", ".sql", ".xml", ".ps1", ".sh", ".gradle", ".pro", ".iss"],
   "ignoredDirectories": ["node_modules", "target", "dist", "build", ".gradle", ".kotlin", ".git"],

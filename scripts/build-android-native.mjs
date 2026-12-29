@@ -35,6 +35,20 @@ for (const key of ["JAVA_HOME", "ANDROID_HOME", "NDK_HOME"]) {
 }
 assert.ok((await Bun.file(resolve(process.env.NDK_HOME, "source.properties")).text()).includes(versions.android.ndk));
 
+let signingProfile = null;
+if (values.signing) {
+  assert.ok(values.release && identity && values.output, "--signing requires --release, --channel/--version, and --output");
+  for (const key of ["ZEDONE_ANDROID_STORE_PASSWORD", "ZEDONE_ANDROID_KEY_PASSWORD"]) {
+    assert.ok(process.env[key], `${key} required`);
+  }
+  const signing = await Bun.file(resolve(values.signing)).json();
+  assert.equal(signing.channel, identity.channel, "Signing identity belongs to another channel");
+  assert.deepEqual(Object.keys(signing).sort(), ["alias", "certificate_sha256", "channel", "keystore"]);
+  assert.match(signing.certificate_sha256, /^[a-fA-F0-9]{64}$/);
+  assert.ok(existsSync(resolve(signing.keystore)), "Keystore not found");
+  signingProfile = signing;
+}
+
 const isWin = process.platform === "win32";
 const exe = name => isWin ? `${name}.exe` : name;
 const clangCmd = name => isWin ? `${name}.cmd` : name;
@@ -64,10 +78,23 @@ if (identity) {
   env.ZEDONE_PACKAGE_PLATFORM = "android";
   env.ZEDONE_PACKAGE_CHANNEL = identity.channel;
   env.ZEDONE_PACKAGE_VERSION = identity.version;
+  if (signingProfile) {
+    env.ZEDONE_PACKAGE_ANDROID_CERTIFICATE_SHA256 = signingProfile.certificate_sha256.toLowerCase();
+  } else {
+    delete env.ZEDONE_PACKAGE_ANDROID_CERTIFICATE_SHA256;
+  }
+  if (process.env.ZEDONE_PACKAGE_UPDATE_PUBLIC_KEY) {
+    assert.match(process.env.ZEDONE_PACKAGE_UPDATE_PUBLIC_KEY, /^[0-9a-fA-F]{64}$/);
+    env.ZEDONE_PACKAGE_UPDATE_PUBLIC_KEY = process.env.ZEDONE_PACKAGE_UPDATE_PUBLIC_KEY.toLowerCase();
+  } else {
+    delete env.ZEDONE_PACKAGE_UPDATE_PUBLIC_KEY;
+  }
 } else {
   delete env.ZEDONE_PACKAGE_PLATFORM;
   delete env.ZEDONE_PACKAGE_CHANNEL;
   delete env.ZEDONE_PACKAGE_VERSION;
+  delete env.ZEDONE_PACKAGE_ANDROID_CERTIFICATE_SHA256;
+  delete env.ZEDONE_PACKAGE_UPDATE_PUBLIC_KEY;
 }
 
 function run(args, options = {}) {
@@ -83,7 +110,7 @@ assert.ok(javaCheck.stderr.toString().includes(`"${versions.android.jdk}"`));
 
 const tree = run([
   "cargo", `+${versions.rust}`, "tree",
-  "--manifest-path", "ui/src-tauri/Cargo.toml",
+  "--manifest-path", "shell/Cargo.toml",
   "--target", targetTriple,
   "--prefix", "none", "--format", "{p}",
   "--locked", "--offline",
@@ -94,7 +121,7 @@ if (values.release) verifyAndroidNotices([], root);
 
 run([
   "cargo", `+${versions.rust}`, "build",
-  "--manifest-path", "ui/src-tauri/Cargo.toml",
+  "--manifest-path", "shell/Cargo.toml",
   "--lib", "--target", targetTriple,
   ...(values.release ? ["--release"] : []),
   "--locked", "--offline",
@@ -129,16 +156,8 @@ let finalApk = rawApk;
 let signatureText = "";
 let certSha256 = "";
 
-if (values.signing) {
-  assert.ok(values.release && identity && values.output, "--signing requires --release, --channel/--version, and --output");
-  for (const key of ["ZEDONE_ANDROID_STORE_PASSWORD", "ZEDONE_ANDROID_KEY_PASSWORD"]) {
-    assert.ok(process.env[key], `${key} required`);
-  }
-  const signing = await Bun.file(resolve(values.signing)).json();
-  assert.equal(signing.channel, identity.channel, "Signing identity belongs to another channel");
-  assert.deepEqual(Object.keys(signing).sort(), ["alias", "certificate_sha256", "channel", "keystore"]);
-  assert.match(signing.certificate_sha256, /^[a-fA-F0-9]{64}$/);
-  assert.ok(existsSync(resolve(signing.keystore)), "Keystore not found");
+if (signingProfile) {
+  const signing = signingProfile;
 
   const signerEnv = {
     ...env,

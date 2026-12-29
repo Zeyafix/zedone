@@ -4,7 +4,7 @@ use std::{
     io::{self, Write},
     os::windows::fs::MetadataExt,
     path::{Component, Path, PathBuf, Prefix},
-    process::{Command, ExitCode},
+    process::{Command, ExitCode, Stdio},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -58,12 +58,15 @@ fn run() -> Result<u8, Box<dyn std::error::Error>> {
     let mut selected = None;
     let mut options = Vec::new();
     let mut silent = false;
+    let mut launch = false;
     for argument in std::env::args().skip(1) {
         let flag = argument.to_ascii_lowercase();
         if flag.starts_with("/dir=") {
             if selected.replace(argument[5..].to_owned()).is_some() {
                 return Err("Specify one installation directory".into());
             }
+        } else if flag == "/launch" {
+            launch = true;
         } else if ["/silent", "/verysilent"].contains(&flag.as_str()) {
             silent = true;
             options.push(argument);
@@ -126,6 +129,20 @@ fn run() -> Result<u8, Box<dyn std::error::Error>> {
     })();
     let _ = fs::remove_file(&payload);
     let _ = fs::remove_dir(&stage);
+    if launch && matches!(result, Ok(0)) {
+        let app = root.join("zedone-desktop.exe");
+        if let Ok(meta) = fs::symlink_metadata(&app)
+            && meta.is_file()
+            && meta.file_attributes() & 0x400 == 0
+        {
+            let _ = Command::new(&app)
+                .current_dir(&root)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+        }
+    }
     result
 }
 

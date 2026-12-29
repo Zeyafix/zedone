@@ -64,7 +64,6 @@ class MainActivity : Activity() {
         NativeBridge.attachActivity(this)
 
         rootContainer = FrameLayout(this)
-        rootContainer.setBackgroundColor(0xFFE4E8E6.toInt())
 
         boardView = BoardCanvasView(
             context = this,
@@ -154,20 +153,22 @@ class MainActivity : Activity() {
             applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
         }
         val dataRoot = (probe ?: File(applicationInfo.dataDir)).canonicalFile
-        val legacyWebViewDir = File(dataRoot, "app_webview/Default").absolutePath
         val dataRootPath = dataRoot.absolutePath
 
+        val initialNightMode = isNightMode(resources.configuration)
+
         ioWorker.execute {
-            val initial = NativeBridge.nativeOpenOrAttach(dataRootPath, legacyWebViewDir, appLabel)
+            val initial = NativeBridge.nativeOpenOrAttach(dataRootPath, appLabel, initialNightMode)
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 hostReady = initial != null
                 if (!hostReady) return@runOnUiThread
                 val wDp = if (boardView.width > 0) boardView.width / density else resources.displayMetrics.widthPixels / density
                 val hDp = if (boardView.height > 0) boardView.height / density else resources.displayMetrics.heightPixels / density
+                val themed = NativeBridge.nativeSetSystemTheme(isNightMode(resources.configuration))
                 val scaled = NativeBridge.nativeSetFontScale(resources.configuration.fontScale)
                 val resized = NativeBridge.nativeSetViewport(wDp, hDp) ?: NativeBridge.nativeRenderForce()
-                applyEncoded(resized ?: scaled ?: initial, "init")
+                applyEncoded(resized ?: scaled ?: themed ?: initial, "init")
             }
         }
     }
@@ -177,6 +178,34 @@ class MainActivity : Activity() {
         NativeBridge.attachActivity(this)
         if (hostReady) {
             applyEncoded(NativeBridge.nativeOnResume(), "resume")
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val outcome = AppUpdateInstaller.handleCommitIntent(this, intent)
+        if (outcome != null && hostReady) {
+            applyEncoded(NativeBridge.nativeUpdateInstallResult(outcome), "update_install_result")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun requestInstallPackagesPermission() {
+        mainHandler.post {
+            if (isFinishing || isDestroyed) return@post
+            try {
+                startActivityForResult(
+                    AppUpdateInstaller.buildInstallPermissionIntent(this),
+                    REQ_INSTALL_PACKAGES,
+                )
+            } catch (_: Exception) {
+                if (hostReady) {
+                    applyEncoded(
+                        NativeBridge.nativeUpdateInstallPermissionResult(false),
+                        "update_perm_err",
+                    )
+                }
+            }
         }
     }
 
@@ -204,16 +233,23 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    private fun isNightMode(config: Configuration): Boolean =
+        (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         density = resources.displayMetrics.density
-        Handler(Looper.getMainLooper()).post {
-            if (hostReady && !isFinishing && !isDestroyed && boardView.width > 0 && boardView.height > 0) {
-                NativeBridge.nativeSetFontScale(newConfig.fontScale)
-                applyEncoded(
-                    NativeBridge.nativeSetViewport(boardView.width / density, boardView.height / density),
-                    "config_changed",
-                )
+        val nightMode = isNightMode(newConfig)
+        mainHandler.post {
+            if (hostReady && !isFinishing && !isDestroyed) {
+                val themed = NativeBridge.nativeSetSystemTheme(nightMode)
+                val scaled = NativeBridge.nativeSetFontScale(newConfig.fontScale)
+                val resized = if (boardView.width > 0 && boardView.height > 0) {
+                    NativeBridge.nativeSetViewport(boardView.width / density, boardView.height / density)
+                } else {
+                    null
+                }
+                applyEncoded(resized ?: scaled ?: themed, "config_changed")
             }
         }
     }
@@ -356,6 +392,7 @@ class MainActivity : Activity() {
     }
 
     private fun syncSystemBars(frame: DecodedFrame) {
+        rootContainer.setBackgroundColor(frame.canvasArgb)
         @Suppress("DEPRECATION")
         window.statusBarColor = frame.canvasArgb
         @Suppress("DEPRECATION")
@@ -624,6 +661,15 @@ class MainActivity : Activity() {
                     }
                 }
             }
+            REQ_INSTALL_PACKAGES -> {
+                if (hostReady) {
+                    val granted = AppUpdateInstaller.canInstallPackages(this)
+                    applyEncoded(
+                        NativeBridge.nativeUpdateInstallPermissionResult(granted),
+                        "update_perm_res",
+                    )
+                }
+            }
         }
     }
 
@@ -729,5 +775,6 @@ class MainActivity : Activity() {
         private const val REQ_SAF_IMPORT = 9102
         private const val REQ_SAF_EXPORT = 9103
         private const val REQ_CAMERA_PERMISSION = 9104
+        private const val REQ_INSTALL_PACKAGES = 9105
     }
 }

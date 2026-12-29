@@ -202,7 +202,7 @@ impl Storage {
     }
 
     #[cfg(test)]
-    async fn timed_with_source<R: Send + 'static>(
+    pub(crate) async fn timed_with_source<R: Send + 'static>(
         &self,
         source: impl Fn() -> CommandResult<SystemTime> + Send + 'static,
         work: impl FnOnce(&mut WriteContext<'_>, &TransactionClock<'_>) -> StorageResult<R>

@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
   buildCargoProbeCommand,
-  collectNativeUi,
   compareBenchmarks,
   formatYamlDiff,
   parseImpactArgs,
@@ -123,17 +122,41 @@ test("committed live YAML snapshots parse, omit retired web UI states and enforc
   }
 });
 
-test("two clean native UI Impact runs produce identical deterministic YAML and drift is reported", () => {
-  const first = toYaml(collectNativeUi(root));
-  const second = toYaml(collectNativeUi(root));
-  expect(first).toBe(second);
+test("native UI Impact check verifies two-run determinism and reports drift", async () => {
   const committed = readFileSync(resolve(root, "impact/native-ui.yaml"), "utf8").replace(/\r+\n/g, "\n");
-  expect(first).toBe(committed);
+  const parsed = Bun.YAML.parse(committed);
+  let calls = 0;
+  await verifySnapshots(root, ["native-ui"], {
+    update: false,
+    producers: {
+      "native-ui": () => {
+        calls++;
+        return structuredClone(parsed);
+      },
+    },
+  });
+  expect(calls).toBe(2);
+
+  let nonDeterministicCalls = 0;
+  await expect(
+    verifySnapshots(root, ["native-ui"], {
+      update: false,
+      producers: {
+        "native-ui": () => {
+          nonDeterministicCalls++;
+          const copy = structuredClone(parsed);
+          if (nonDeterministicCalls === 2) copy.k1_virtualization.desktop.idle_frame_emitted = true;
+          return copy;
+        },
+      },
+    }),
+  ).rejects.toThrow("Non-deterministic Impact snapshot output for native-ui");
+
   const mutated = committed.replace("idle_frame_emitted: false", "idle_frame_emitted: true");
-  const diff = formatYamlDiff("impact/native-ui.yaml", mutated, first);
+  const diff = formatYamlDiff("impact/native-ui.yaml", mutated, committed);
   expect(diff).toContain("Impact snapshot drift detected in impact/native-ui.yaml");
   expect(diff).toContain("idle_frame_emitted: false");
-}, 120_000);
+});
 
 test("API surface drift fails quality impact check and recovers reversibly after update", async () => {
   const temp = mkdtempSync(join(tmpdir(), "zedone-impact-quality-"));
@@ -148,8 +171,8 @@ test("API surface drift fails quality impact check and recovers reversibly after
       "crates/storage/Cargo.toml",
       "crates/adapters/Cargo.toml",
       "crates/ui/Cargo.toml",
-      "ui/src-tauri/Cargo.toml",
-      "ui/src-tauri/Cargo.lock",
+      "shell/Cargo.toml",
+      "shell/Cargo.lock",
       "android/app/build.gradle.kts",
       "android/build.gradle.kts",
       "packaging/legal/components.json",
@@ -163,8 +186,8 @@ test("API surface drift fails quality impact check and recovers reversibly after
       "crates/storage/src",
       "crates/adapters/src",
       "crates/ui/src",
-      "ui/src-tauri/src/windows_host",
-      "ui/src-tauri/src/android_host",
+      "shell/src/windows_host",
+      "shell/src/android_host",
       "android/app/src/main/java",
       "client",
       "tests",

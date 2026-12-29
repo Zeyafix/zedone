@@ -36,7 +36,7 @@ fn assert_error(value: &Value, code: &str) {
 }
 
 #[tokio::test]
-async fn issuance_rotation_revocation_and_regrant_replay_on_http_ipc_cli_and_restart() {
+async fn issuance_rotation_revocation_and_regrant_replay_on_http_direct_cli_and_restart() {
     let (dir, storage, service, admin) = setup_spaces().await;
     let secret = key(&admin);
     create_space(&service, &secret).await;
@@ -81,9 +81,7 @@ async fn issuance_rotation_revocation_and_regrant_replay_on_http_ipc_cli_and_res
     replacement["subject"] = json!(member.subject());
     replacement["expected"] = issued["result"]["version"].clone();
     let replace = request(4, "access.replace", replacement);
-    let changed: Value =
-        serde_json::from_str(&ipc::invoke(&service, "access.replace", &replace, &secret).await)
-            .unwrap();
+    let changed = direct(&service, "access.replace", &replace, &secret).await;
     assert_eq!(changed["status"], "ok", "{changed}");
     assert_ne!(changed["result"]["version"], issued["result"]["version"]);
     assert_error(&read(&service, &key(&member)).await, "access_denied");
@@ -421,20 +419,32 @@ async fn access_list_has_bounded_ordered_pages_and_receipts_are_not_current_stat
     let body = request(2, "access.list", json!({"after":null}));
     let initial = post(&service, "access.list", &body, &secret).await;
     assert_eq!(initial["result"]["entries"].as_array().unwrap().len(), 1);
-    for id in 3..58 {
-        let recipient = PendingAccess::generate().unwrap();
-        let params = parameters(&recipient, "read");
-        assert_eq!(
-            post(
-                &service,
-                "access.issue",
-                &request(id, "access.issue", params),
-                &secret
-            )
-            .await["status"],
-            "ok"
-        );
-    }
+    let recipients: Vec<_> = (0..54)
+        .map(|_| PendingAccess::generate().unwrap())
+        .collect();
+    let owner = admin.clone();
+    storage
+        .timed_transact(move |ctx, clock| {
+            let scope = GrantScope::Spaces(BTreeMap::from([(sid(1), SpacePermission::Read)]));
+            for recipient in &recipients {
+                ctx.issue_access(&owner.credential(), clock, recipient, &scope, None)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let recipient = PendingAccess::generate().unwrap();
+    let params = parameters(&recipient, "read");
+    assert_eq!(
+        post(
+            &service,
+            "access.issue",
+            &request(57, "access.issue", params),
+            &secret
+        )
+        .await["status"],
+        "ok"
+    );
     let repeated = post(&service, "access.list", &body, &secret).await;
     assert_eq!(repeated["replayed"], false);
     assert_eq!(repeated["result"]["entries"].as_array().unwrap().len(), 50);

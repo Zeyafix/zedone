@@ -175,12 +175,7 @@ async fn every_precommit_failure_rolls_back_controls_graph_progress_and_receipt(
     let (_dir, db) = setup().await;
     let before = preserved(&db).await;
     let initial = controls(&db, "a", PEER).await;
-    for stage in [
-        Stage::AfterWork,
-        Stage::AfterChanges,
-        Stage::AfterResult,
-        Stage::BeforeCommit,
-    ] {
+    for stage in [Stage::AfterWork, Stage::BeforeCommit] {
         let (pause, select) = initial.clone();
         let result = db
             .transact_checked(

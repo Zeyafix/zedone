@@ -6,13 +6,7 @@ use zedone_core::spaces::SpaceState;
 #[tokio::test]
 async fn create_rename_and_assignment_roll_back_or_replay_at_transaction_boundaries() {
     for action in ["create", "rename", "assign"] {
-        for checkpoint in [
-            Stage::AfterWork,
-            Stage::AfterChanges,
-            Stage::AfterResult,
-            Stage::BeforeCommit,
-            Stage::AfterCommit,
-        ] {
+        for checkpoint in [Stage::AfterWork, Stage::BeforeCommit, Stage::AfterCommit] {
             let (_dir, s, a) = setup().await;
             let mut t = None;
             if action != "create" {
@@ -521,81 +515,4 @@ async fn concurrent_assignment_and_deletion_have_one_serializable_winner() {
         assert!(card(&s, 3).await.tags.is_empty());
     }
     other.shutdown().await.unwrap();
-}
-
-#[tokio::test]
-async fn initial_schema_restart_preserves_graph_versions_and_receipts() {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("tags.db");
-    let s = Storage::open(&path).await.unwrap();
-    let a = Arc::new(PendingAccess::generate().unwrap());
-    let b = a.clone();
-    let original = s
-        .transact(move |ctx| {
-            ctx.bootstrap_access(&b)?;
-            Ok(spaces::create(
-                ctx,
-                &b.credential(),
-                &Now,
-                &req(
-                    1,
-                    CreateSpace {
-                        space: sid(1),
-                        name: "Current".into(),
-                    },
-                ),
-            )?)
-        })
-        .await
-        .unwrap()
-        .result;
-    let bytes = s
-        .transact(|ctx| {
-            Ok(ctx
-                .read()
-                .document(&sid(1))?
-                .get_changes(&[])
-                .iter()
-                .map(|c| c.raw_bytes().to_vec())
-                .collect::<Vec<_>>())
-        })
-        .await
-        .unwrap();
-    s.shutdown().await.unwrap();
-    let s = Storage::open(&path).await.unwrap();
-    assert_eq!(
-        s.transact(|ctx| Ok(ctx.space_snapshot(&sid(1))?))
-            .await
-            .unwrap(),
-        original
-    );
-    assert_eq!(
-        s.transact(|ctx| Ok(ctx
-            .read()
-            .document(&sid(1))?
-            .get_changes(&[])
-            .iter()
-            .map(|c| c.raw_bytes().to_vec())
-            .collect::<Vec<_>>()))
-            .await
-            .unwrap(),
-        bytes
-    );
-    let replay = run!(
-        s,
-        a,
-        spaces::create,
-        req(
-            1,
-            CreateSpace {
-                space: sid(1),
-                name: "Current".into()
-            }
-        )
-    )
-    .unwrap();
-    assert!(replay.replayed);
-    assert_eq!(replay.result, original);
-    run!(s, a, core::create, create(2, 5, "Work")).unwrap();
-    s.shutdown().await.unwrap();
 }

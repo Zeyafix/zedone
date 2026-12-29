@@ -51,6 +51,7 @@ const IDX_NEW_GLOBAL_REF: usize = 21;
 const IDX_GET_STATIC_METHOD_ID: usize = 113;
 const IDX_CALL_STATIC_OBJECT_METHOD_A: usize = 116;
 const IDX_CALL_STATIC_BOOLEAN_METHOD_A: usize = 119;
+const IDX_CALL_STATIC_INT_METHOD_A: usize = 131;
 const IDX_CALL_STATIC_VOID_METHOD_A: usize = 143;
 const IDX_NEW_STRING: usize = 163;
 const IDX_GET_STRING_LENGTH: usize = 164;
@@ -73,6 +74,7 @@ struct BridgeCallbacks {
     launch_saf: usize,
     qr_effect: usize,
     notify_frame: usize,
+    install_update_apk: usize,
 }
 
 static CALLBACKS: OnceLock<BridgeCallbacks> = OnceLock::new();
@@ -403,6 +405,39 @@ pub(super) fn host_notify_frame() {
     });
 }
 
+pub(super) fn host_install_update_apk(
+    apk_path: &str,
+    expected_cert_sha256: &str,
+    expected_channel: &str,
+) -> i32 {
+    with_attached_env(|env, cb| {
+        let j_path = unsafe { make_jstring(env, apk_path) };
+        let j_cert = unsafe { make_jstring(env, expected_cert_sha256) };
+        let j_channel = unsafe { make_jstring(env, expected_channel) };
+        let args = [
+            JValue { l: j_path },
+            JValue { l: j_cert },
+            JValue { l: j_channel },
+        ];
+        let call: unsafe extern "C" fn(JniEnv, JClass, JMethodId, *const JValue) -> JInt =
+            unsafe { env_fn(env, IDX_CALL_STATIC_INT_METHOD_A) };
+        let status = unsafe {
+            call(
+                env,
+                cb.bridge_class as JClass,
+                cb.install_update_apk as JMethodId,
+                args.as_ptr(),
+            )
+        };
+        if unsafe { clear_exception(env) } {
+            5
+        } else {
+            status
+        }
+    })
+    .unwrap_or(5)
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn JNI_OnLoad(vm: JavaVm, _reserved: *mut c_void) -> JInt {
     let get_env: unsafe extern "C" fn(JavaVm, *mut *mut c_void, JInt) -> JInt =
@@ -449,6 +484,7 @@ pub unsafe extern "C" fn JNI_OnLoad(vm: JavaVm, _reserved: *mut c_void) -> JInt 
         Some(launch_saf),
         Some(qr_effect),
         Some(notify_frame),
+        Some(install_update_apk),
     ) = (
         lookup(
             c"hostSecretAccess",
@@ -460,6 +496,10 @@ pub unsafe extern "C" fn JNI_OnLoad(vm: JavaVm, _reserved: *mut c_void) -> JInt 
         lookup(c"hostLaunchSaf", c"(ILjava/lang/String;)Z"),
         lookup(c"hostQrEffect", c"(IJ)V"),
         lookup(c"hostNotifyFrame", c"()V"),
+        lookup(
+            c"hostInstallUpdateApk",
+            c"(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
+        ),
     )
     else {
         return -1;
@@ -475,6 +515,7 @@ pub unsafe extern "C" fn JNI_OnLoad(vm: JavaVm, _reserved: *mut c_void) -> JInt 
         launch_saf,
         qr_effect,
         notify_frame,
+        install_update_apk,
     });
     JNI_VERSION_1_6
 }
@@ -484,15 +525,14 @@ pub unsafe extern "C" fn Java_app_zedone_local_NativeBridge_nativeOpenOrAttach(
     env: JniEnv,
     _class: JClass,
     files_dir: JString,
-    legacy_webview_dir: JString,
     app_title: JString,
+    system_dark: JBoolean,
 ) -> JByteArray {
     let Some(files) = (unsafe { read_jstring(env, files_dir) }) else {
         return ptr::null_mut();
     };
-    let legacy = unsafe { read_jstring(env, legacy_webview_dir) }.unwrap_or_default();
     let title = unsafe { read_jstring(env, app_title) }.unwrap_or_else(|| "ZeDone".to_owned());
-    let bytes = AndroidNativeHost::open_or_attach(files, legacy, title);
+    let bytes = AndroidNativeHost::open_or_attach(files, title, system_dark != 0);
     unsafe { make_jbyte_array(env, bytes.as_deref()) }
 }
 
@@ -598,6 +638,16 @@ pub unsafe extern "C" fn Java_app_zedone_local_NativeBridge_nativeSetTheme(
     dark: JBoolean,
 ) -> JByteArray {
     let bytes = AndroidNativeHost::with_live(|host| host.set_theme(dark != 0));
+    unsafe { make_jbyte_array(env, bytes.as_deref()) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_app_zedone_local_NativeBridge_nativeSetSystemTheme(
+    env: JniEnv,
+    _class: JClass,
+    dark: JBoolean,
+) -> JByteArray {
+    let bytes = AndroidNativeHost::with_live(|host| host.set_system_theme(dark != 0));
     unsafe { make_jbyte_array(env, bytes.as_deref()) }
 }
 
@@ -789,6 +839,26 @@ pub unsafe extern "C" fn Java_app_zedone_local_NativeBridge_nativeQrCameraStoppe
 ) -> JByteArray {
     let bytes =
         AndroidNativeHost::with_live(|host| host.qr_camera_stopped(generation as u64, ok != 0));
+    unsafe { make_jbyte_array(env, bytes.as_deref()) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_app_zedone_local_NativeBridge_nativeUpdateInstallPermissionResult(
+    env: JniEnv,
+    _class: JClass,
+    granted: JBoolean,
+) -> JByteArray {
+    let bytes = AndroidNativeHost::with_live(|host| host.update_install_permission(granted != 0));
+    unsafe { make_jbyte_array(env, bytes.as_deref()) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_app_zedone_local_NativeBridge_nativeUpdateInstallResult(
+    env: JniEnv,
+    _class: JClass,
+    status: JInt,
+) -> JByteArray {
+    let bytes = AndroidNativeHost::with_live(|host| host.update_install_result(status));
     unsafe { make_jbyte_array(env, bytes.as_deref()) }
 }
 

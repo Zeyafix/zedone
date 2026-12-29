@@ -8,6 +8,36 @@ fn release(version: &str, channel: UpdateChannel) -> UpdateRelease {
         version: version.into(),
         channel,
         url: "https://github.com/Zeyafix/zedone/releases".into(),
+        manifest_url: None,
+        signature_url: None,
+        package_url: None,
+        package_name: None,
+        package_bytes: None,
+    }
+}
+
+fn signed_release(version: &str, channel: UpdateChannel, target: UpdateTarget) -> UpdateRelease {
+    let tag = if channel == UpdateChannel::Stable {
+        format!("v{}", &version[..version.len() - 2])
+    } else {
+        format!("nightly-v{version}")
+    };
+    let name = target.package_filename(channel, version);
+    UpdateRelease {
+        version: version.into(),
+        channel,
+        url: format!("https://github.com/Zeyafix/zedone/releases/tag/{tag}"),
+        manifest_url: Some(format!(
+            "https://github.com/Zeyafix/zedone/releases/download/{tag}/update-manifest.json"
+        )),
+        signature_url: Some(format!(
+            "https://github.com/Zeyafix/zedone/releases/download/{tag}/update-manifest.sig"
+        )),
+        package_url: Some(format!(
+            "https://github.com/Zeyafix/zedone/releases/download/{tag}/{name}"
+        )),
+        package_name: Some(name),
+        package_bytes: Some(4096),
     }
 }
 
@@ -35,6 +65,7 @@ fn stable_nightly_and_return_never_offer_downgrade_or_hide_failure() {
     let build = UpdateBuild {
         version: "0.1.0.2".into(),
         channel: "nightly".into(),
+        ..UpdateBuild::default()
     };
     let mut s = State {
         stable: Some(release("0.1.0.1", UpdateChannel::Stable)),
@@ -280,9 +311,39 @@ async fn only_one_worker_claims_and_cached_success_survives_restart() {
 
 #[tokio::test]
 async fn space_only_expired_and_revoked_admin_cannot_read_change_or_replay() {
-    use std::{collections::BTreeMap, time::Duration};
+    use std::{
+        collections::BTreeMap,
+        sync::atomic::{AtomicU64, Ordering},
+        time::{Duration, UNIX_EPOCH},
+    };
     use zedone_core::access::{GrantScope, SpacePermission};
+    fn clock_source(
+        clock: Arc<AtomicU64>,
+    ) -> impl Fn() -> zedone_core::command::CommandResult<std::time::SystemTime> + Send + 'static
+    {
+        move || Ok(UNIX_EPOCH + Duration::from_millis(clock.load(Ordering::SeqCst)))
+    }
+    async fn run(
+        s: &Storage,
+        clock: &Arc<AtomicU64>,
+        a: &PendingAccess,
+        id: u8,
+        parameters: UpdateCommand,
+    ) -> StorageResult<Execution<UpdateView>> {
+        s.update_command_with_source(
+            clock_source(clock.clone()),
+            a.credential().0.to_vec(),
+            CommandRequest {
+                id: [id; 16],
+                operation: "updates.execute".into(),
+                parameters,
+            },
+            UpdateBuild::default(),
+        )
+        .await
+    }
     let (_dir, s, admin) = fixture().await;
+    let clock_ms = Arc::new(AtomicU64::new(2_000_000_000_000));
     let member = Arc::new(PendingAccess::generate().unwrap());
     let agent = Arc::new(PendingAccess::generate().unwrap());
     let expired = Arc::new(PendingAccess::generate().unwrap());
@@ -292,7 +353,8 @@ async fn space_only_expired_and_revoked_admin_cannot_read_change_or_replay() {
         agent.clone(),
         expired.clone(),
     );
-    s.timed_transact(move |ctx, clock| {
+    let expires_at = UNIX_EPOCH + Duration::from_millis(clock_ms.load(Ordering::SeqCst) + 1000);
+    s.timed_with_source(clock_source(clock_ms.clone()), move |ctx, clock| {
         ctx.create_document("a")?;
         ctx.issue_access(
             &a.credential(),
@@ -313,27 +375,17 @@ async fn space_only_expired_and_revoked_admin_cannot_read_change_or_replay() {
             clock,
             &e,
             &GrantScope::Administration,
-            Some(
-                std::time::UNIX_EPOCH
-                    + Duration::from_millis(
-                        clock
-                            .now()?
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap()
-                            .as_millis() as u64
-                            + 1000,
-                    ),
-            ),
+            Some(expires_at),
         )
     })
     .await
     .unwrap();
     assert!(
-        command(&s, &member, 1, UpdateCommand::Inspect {})
+        run(&s, &clock_ms, &member, 1, UpdateCommand::Inspect {})
             .await
             .is_err()
     );
-    let initial = command(&s, &agent, 2, UpdateCommand::Inspect {})
+    let initial = run(&s, &clock_ms, &agent, 2, UpdateCommand::Inspect {})
         .await
         .unwrap()
         .result;
@@ -342,25 +394,254 @@ async fn space_only_expired_and_revoked_admin_cannot_read_change_or_replay() {
         channel: UpdateChannel::Nightly,
         expected: initial.version,
     };
-    command(&s, &agent, 3, config.clone()).await.unwrap();
-    assert!(command(&s, &member, 4, config.clone()).await.is_err());
+    run(&s, &clock_ms, &agent, 3, config.clone()).await.unwrap();
+    assert!(
+        run(&s, &clock_ms, &member, 4, config.clone())
+            .await
+            .is_err()
+    );
     let (a, g) = (admin.clone(), agent.clone());
-    s.timed_transact(move |ctx, clock| ctx.revoke_access(&a.credential(), clock, g.subject()))
-        .await
-        .unwrap();
-    assert!(command(&s, &agent, 3, config).await.is_err());
+    s.timed_with_source(clock_source(clock_ms.clone()), move |ctx, clock| {
+        ctx.revoke_access(&a.credential(), clock, g.subject())
+    })
+    .await
+    .unwrap();
+    assert!(run(&s, &clock_ms, &agent, 3, config).await.is_err());
     assert!(
-        command(&s, &agent, 5, UpdateCommand::Check {})
+        run(&s, &clock_ms, &agent, 5, UpdateCommand::Check {})
             .await
             .is_err()
     );
-    tokio::task::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_millis(1100)))
-        .await
-        .unwrap();
+    clock_ms.fetch_add(1100, Ordering::SeqCst);
     assert!(
-        command(&s, &expired, 6, UpdateCommand::Inspect {})
+        run(&s, &clock_ms, &expired, 6, UpdateCommand::Inspect {})
             .await
             .is_err()
     );
+    s.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn download_progress_cancel_ready_install_and_reconcile_state_machine() {
+    let (_dir, s, a) = fixture().await;
+    let build = UpdateBuild {
+        version: "0.2.0.0".into(),
+        channel: "stable".into(),
+        target: Some(UpdateTarget::WindowsX64),
+        update_public_key: Some([7u8; 32]),
+        android_certificate_sha256: None,
+    };
+    let exec = |id: u8, parameters: UpdateCommand| {
+        let s = s.clone();
+        let secret = a.credential().0.to_vec();
+        let build = build.clone();
+        async move {
+            s.update_command(
+                secret,
+                CommandRequest {
+                    id: [id; 16],
+                    operation: "updates.execute".into(),
+                    parameters,
+                },
+                build,
+            )
+            .await
+        }
+    };
+
+    let attempt = s.update_tick().await.unwrap().unwrap();
+    s.update_finish(
+        attempt,
+        Ok(UpdateFeed {
+            stable: Some(signed_release(
+                "0.3.0.0",
+                UpdateChannel::Stable,
+                UpdateTarget::WindowsX64,
+            )),
+            nightly: Some(signed_release(
+                "0.4.0.1",
+                UpdateChannel::Nightly,
+                UpdateTarget::WindowsX64,
+            )),
+            etag: None,
+            unchanged: false,
+        }),
+    )
+    .await
+    .unwrap();
+
+    let available = exec(1, UpdateCommand::Inspect {}).await.unwrap().result;
+    assert!(available.can_download);
+    assert_eq!(available.download.status, UpdateDownloadStatus::Idle);
+
+    let started = exec(
+        2,
+        UpdateCommand::Download {
+            expected: available.version,
+        },
+    )
+    .await
+    .unwrap()
+    .result;
+    assert_eq!(started.download.status, UpdateDownloadStatus::Downloading);
+    assert!(s.update_in_progress().await.unwrap());
+    assert!(
+        exec(
+            3,
+            UpdateCommand::Configure {
+                automatic: false,
+                channel: UpdateChannel::Nightly,
+                expected: started.version,
+            },
+        )
+        .await
+        .is_err()
+    );
+
+    let job = s.update_download_claim().await.unwrap().unwrap();
+    assert!(s.update_download_claim().await.unwrap().is_none());
+    assert!(
+        s.update_download_progress(job.job_id, 2048, Some(4096), false)
+            .await
+            .unwrap()
+    );
+    let mid = exec(4, UpdateCommand::Inspect {}).await.unwrap().result;
+    assert_eq!(mid.download.downloaded_bytes, 2048);
+
+    let cancelled = exec(
+        5,
+        UpdateCommand::CancelDownload {
+            expected: mid.version,
+        },
+    )
+    .await
+    .unwrap()
+    .result;
+    assert_eq!(cancelled.download.status, UpdateDownloadStatus::Idle);
+    assert!(
+        !s.update_download_progress(job.job_id, 4096, Some(4096), true)
+            .await
+            .unwrap()
+    );
+
+    let redownload = exec(
+        6,
+        UpdateCommand::Download {
+            expected: cancelled.version,
+        },
+    )
+    .await
+    .unwrap()
+    .result;
+    let job2 = s.update_download_claim().await.unwrap().unwrap();
+    assert!(
+        s.update_download_progress(job2.job_id, 4096, Some(4096), true)
+            .await
+            .unwrap()
+    );
+    let verifying = exec(7, UpdateCommand::Inspect {}).await.unwrap().result;
+    assert_eq!(verifying.download.status, UpdateDownloadStatus::Verifying);
+
+    let sha = "a".repeat(64);
+    assert!(
+        s.update_download_finish(
+            job2.job_id,
+            Ok(VerifiedDownload {
+                version: "0.3.0.0".into(),
+                channel: UpdateChannel::Stable,
+                target: UpdateTarget::WindowsX64,
+                bytes: 4096,
+                sha256: sha.clone(),
+                certificate_sha256: None,
+                staged_file: "ZeDone-stable-0.3.0.0-windows-x64.exe".into(),
+            }),
+        )
+        .await
+        .unwrap()
+    );
+    let ready = exec(8, UpdateCommand::Inspect {}).await.unwrap().result;
+    assert_eq!(ready.download.status, UpdateDownloadStatus::Ready);
+    assert_eq!(ready.download.sha256.as_deref(), Some(sha.as_str()));
+
+    let installing = exec(
+        9,
+        UpdateCommand::Install {
+            expected: ready.version,
+        },
+    )
+    .await
+    .unwrap()
+    .result;
+    assert_eq!(installing.download.status, UpdateDownloadStatus::Installing);
+    let install_job = s.update_install_claim().await.unwrap().unwrap();
+    assert_eq!(install_job.sha256, sha);
+    assert!(s.update_install_claim().await.unwrap().is_none());
+
+    s.update_install_finish(
+        Some(install_job.job_id),
+        UpdateDownloadStatus::PermissionRequired,
+        Some(UpdateFailure::InstallPermissionDenied),
+    )
+    .await
+    .unwrap();
+    let perm = exec(10, UpdateCommand::Inspect {}).await.unwrap().result;
+    assert_eq!(
+        perm.download.status,
+        UpdateDownloadStatus::PermissionRequired
+    );
+
+    let retry_install = exec(
+        11,
+        UpdateCommand::Install {
+            expected: perm.version,
+        },
+    )
+    .await
+    .unwrap()
+    .result;
+    assert_eq!(
+        retry_install.download.status,
+        UpdateDownloadStatus::Installing
+    );
+
+    let upgraded_build = UpdateBuild {
+        version: "0.3.0.0".into(),
+        ..build.clone()
+    };
+    let cleanup = s.update_reconcile_startup(upgraded_build).await.unwrap();
+    assert_eq!(cleanup, vec!["ZeDone-stable-0.3.0.0-windows-x64.exe"]);
+
+    let cross_channel_cfg = exec(
+        12,
+        UpdateCommand::Configure {
+            automatic: true,
+            channel: UpdateChannel::Nightly,
+            expected: exec(13, UpdateCommand::Inspect {})
+                .await
+                .unwrap()
+                .result
+                .version,
+        },
+    )
+    .await
+    .unwrap()
+    .result;
+    assert!(!cross_channel_cfg.can_download);
+    let cross_dl = exec(
+        14,
+        UpdateCommand::Download {
+            expected: cross_channel_cfg.version,
+        },
+    )
+    .await
+    .unwrap()
+    .result;
+    assert_eq!(cross_dl.download.status, UpdateDownloadStatus::Failed);
+    assert_eq!(
+        cross_dl.download.failure,
+        Some(UpdateFailure::ChannelMismatch)
+    );
+
+    let _ = redownload;
     s.shutdown().await.unwrap();
 }

@@ -1176,6 +1176,9 @@ fn narrow_layout_font_scaling_focus_scroll_and_k1_virtualization() {
             }
         }
     }
+    assert_eq!(engine.idle_skips(), 12);
+    assert!(engine.move_focus(true));
+    assert!(engine.render_if_dirty().is_some());
 
     engine.set_viewport(411.0, 860.0);
     engine.set_font_scale(1.1);
@@ -1430,7 +1433,10 @@ async fn emit_native_ui_impact_json() {
         session.engine.show_hide_button = hide_btn;
         session.engine.set_viewport(vw, vh);
         session.engine.set_font_scale(1.0);
-        session.engine.set_theme(Theme::Light);
+        session.engine.set_system_theme(Theme::Light);
+        session
+            .engine
+            .set_theme_preference(zedone_ui::ThemePreference::System);
 
         session.engine.screen = ActiveScreen::SpacesList;
         let spaces_list = summarize_frame(&session.engine.render_now());
@@ -2107,6 +2113,11 @@ async fn cached_releases_follow_the_channel_selected_in_settings_and_the_command
         version: version.into(),
         channel,
         url: format!("https://github.com/Zeyafix/zedone/releases/tag/v{version}"),
+        manifest_url: None,
+        signature_url: None,
+        package_url: None,
+        package_name: None,
+        package_bytes: None,
     };
     let stable = release("1.2.0.1", UpdateChannel::Stable);
     let nightly = release("1.3.0.1", UpdateChannel::Nightly);
@@ -2657,4 +2668,408 @@ mod workflow_guards {
             panic!("{diagnostic}");
         }
     }
+}
+
+#[tokio::test]
+async fn system_theme_default_live_updates_manual_override_and_return_to_system() {
+    use zedone_ui::ThemePreference;
+
+    let env = setup_env().await;
+    let space = fixed_id(0xbc, 1);
+    let mut session = admin_board(&env, &space).await;
+
+    assert_eq!(session.engine.theme_preference, ThemePreference::System);
+    assert_eq!(session.engine.system_theme, Theme::Light);
+    let initial = session.engine.render_now();
+    assert_eq!(initial.theme, Theme::Light);
+    assert!(
+        initial
+            .semantics
+            .iter()
+            .any(|n| n.label == "Переключить тему: Тёмная")
+    );
+    assert!(
+        initial
+            .semantics
+            .iter()
+            .any(|n| n.role == SemanticRole::Window && n.value == "Системная тема (светлая)")
+    );
+
+    assert!(session.set_system_theme(Theme::Dark));
+    let dark_sys = session.engine.render_now();
+    assert_eq!(dark_sys.theme, Theme::Dark);
+    assert_eq!(session.engine.theme_preference, ThemePreference::System);
+    assert!(
+        dark_sys
+            .semantics
+            .iter()
+            .any(|n| n.label == "Переключить тему: Светлая")
+    );
+    assert!(
+        dark_sys
+            .semantics
+            .iter()
+            .any(|n| n.role == SemanticRole::Window && n.value == "Системная тема (тёмная)")
+    );
+
+    session
+        .apply_action(UiAction::ToggleTheme, env.bridge.as_ref())
+        .await
+        .expect("override to light");
+    assert_eq!(session.engine.theme_preference, ThemePreference::Light);
+    assert_eq!(session.engine.render_now().theme, Theme::Light);
+
+    assert!(session.set_system_theme(Theme::Light));
+    assert_eq!(session.engine.theme_preference, ThemePreference::Light);
+    assert_eq!(session.engine.render_now().theme, Theme::Light);
+    assert!(session.set_system_theme(Theme::Dark));
+    assert_eq!(session.engine.theme_preference, ThemePreference::Light);
+    assert_eq!(session.engine.render_now().theme, Theme::Light);
+
+    session
+        .apply_action(UiAction::ToggleTheme, env.bridge.as_ref())
+        .await
+        .expect("override to dark");
+    assert_eq!(session.engine.theme_preference, ThemePreference::Dark);
+    let dark_manual = session.engine.render_now();
+    assert_eq!(dark_manual.theme, Theme::Dark);
+    assert!(
+        dark_manual
+            .semantics
+            .iter()
+            .any(|n| n.label == "Переключить тему: Системная")
+    );
+
+    assert!(session.set_system_theme(Theme::Light));
+    assert_eq!(session.engine.theme_preference, ThemePreference::Dark);
+    assert_eq!(session.engine.render_now().theme, Theme::Dark);
+
+    session
+        .apply_action(UiAction::ToggleTheme, env.bridge.as_ref())
+        .await
+        .expect("override light before system");
+    assert_eq!(session.engine.theme_preference, ThemePreference::Light);
+    assert!(
+        session
+            .engine
+            .render_now()
+            .semantics
+            .iter()
+            .any(|n| n.label == "Переключить тему: Системная")
+    );
+
+    session
+        .apply_action(UiAction::ToggleTheme, env.bridge.as_ref())
+        .await
+        .expect("return to system");
+    assert_eq!(session.engine.theme_preference, ThemePreference::System);
+    assert_eq!(session.engine.render_now().theme, Theme::Light);
+
+    assert!(session.set_system_theme(Theme::Dark));
+    assert_eq!(session.engine.render_now().theme, Theme::Dark);
+
+    session.shutdown().await;
+    env.maintenance.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn in_app_update_download_cancel_tamper_error_and_install_controls_match_command_api() {
+    use zedone_adapters::updates::{
+        InstallOutcome, PreparedInstall, UpdateDownloader, UpdateInstaller,
+    };
+    use zedone_core::updates::{
+        UpdateChannel, UpdateCommand, UpdateDownloadStatus, UpdateFailure, UpdateRelease,
+        UpdateTarget,
+    };
+    use zedone_storage::updates::{UpdateBuild, UpdateFeed, VerifiedDownload};
+
+    let target = UpdateTarget::current_platform().unwrap_or(UpdateTarget::WindowsX64);
+    let pkg_name = target.package_filename(UpdateChannel::Stable, "0.3.0.0");
+    let build = UpdateBuild {
+        version: "0.2.0.0".into(),
+        channel: "stable".into(),
+        target: Some(target),
+        update_public_key: Some([9u8; 32]),
+        android_certificate_sha256: target.is_android().then(|| "a".repeat(64)),
+    };
+
+    struct StaticSource(UpdateRelease);
+    impl zedone_adapters::updates::UpdateSource for StaticSource {
+        fn fetch(
+            &self,
+            _: Option<String>,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = zedone_adapters::updates::FeedResult> + Send + '_>,
+        > {
+            let release = self.0.clone();
+            Box::pin(async move {
+                Ok(UpdateFeed {
+                    stable: Some(release),
+                    nightly: None,
+                    etag: None,
+                    unchanged: false,
+                })
+            })
+        }
+    }
+    struct IdleDownloader;
+    impl UpdateDownloader for IdleDownloader {
+        fn fetch_bytes(
+            &self,
+            _: String,
+            _: usize,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<Vec<u8>, UpdateFailure>> + Send + '_>,
+        > {
+            Box::pin(async { std::future::pending().await })
+        }
+        fn download_to_file(
+            &self,
+            _: String,
+            _: std::path::PathBuf,
+            _: u64,
+            _: tokio::sync::watch::Receiver<u64>,
+            _: u64,
+            _: std::sync::Arc<dyn Fn(u64, Option<u64>) + Send + Sync>,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<Output = zedone_adapters::updates::DownloadResult>
+                    + Send
+                    + '_,
+            >,
+        > {
+            Box::pin(async { std::future::pending().await })
+        }
+    }
+    struct NoopInstaller;
+    impl UpdateInstaller for NoopInstaller {
+        fn install(
+            &self,
+            _: PreparedInstall,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = InstallOutcome> + Send + '_>>
+        {
+            Box::pin(async { InstallOutcome::Started })
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("zedone.sqlite");
+    let storage = Storage::open(&db_path).await.unwrap();
+    let access = std::sync::Arc::new(zedone_storage::access::PendingAccess::generate().unwrap());
+    let subject = access.subject().to_owned();
+    let key: String = access
+        .credential()
+        .0
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let a = access.clone();
+    storage
+        .transact(move |ctx| ctx.bootstrap_access(&a))
+        .await
+        .unwrap();
+    let release = UpdateRelease {
+        version: "0.3.0.0".into(),
+        channel: UpdateChannel::Stable,
+        url: "https://github.com/Zeyafix/zedone/releases/tag/v0.3.0".into(),
+        manifest_url: Some(
+            "https://github.com/Zeyafix/zedone/releases/download/v0.3.0/update-manifest.json"
+                .into(),
+        ),
+        signature_url: Some(
+            "https://github.com/Zeyafix/zedone/releases/download/v0.3.0/update-manifest.sig".into(),
+        ),
+        package_url: Some(format!(
+            "https://github.com/Zeyafix/zedone/releases/download/v0.3.0/{pkg_name}"
+        )),
+        package_name: Some(pkg_name.clone()),
+        package_bytes: Some(2 * 1024 * 1024),
+    };
+    let service = zedone_adapters::Service::new(storage.clone()).with_update_runtime(
+        build.clone(),
+        std::sync::Arc::new(StaticSource(release)),
+        std::sync::Arc::new(IdleDownloader),
+        std::sync::Arc::new(NoopInstaller),
+        Some(dir.path().join("updates-staging")),
+    );
+    let maintenance = zedone_adapters::maintenance::Maintenance::open(
+        db_path.clone(),
+        Some(service.clone()),
+        None,
+    )
+    .await
+    .unwrap();
+    let installation = maintenance.installation_identity().unwrap();
+    let store =
+        zedone_storage::client_state::ClientStateStore::open_for_database(&db_path).unwrap();
+    let scope = zedone_storage::client_state::ClientScope {
+        installation,
+        channel: "stable".into(),
+        subject: subject.clone(),
+    };
+    let client = zedone_adapters::CommandClient::new(Some(service), Some(maintenance.clone()));
+    let bridge = std::sync::Arc::new(TestBridge::configured(
+        subject,
+        key.clone(),
+        scope,
+        store.clone(),
+    ));
+
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            if let CommandResponse::Ok(r) = client
+                .execute(fixed_cmd_id(98), UpdateCommand::Inspect {}, &key)
+                .await
+                && r.result.status == zedone_core::updates::UpdateStatus::Available
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let mut session = NativeSession::new("ZeDone", client.clone(), Some(store));
+    session.refresh(bridge.as_ref()).await.unwrap();
+    let click = |session: &mut NativeSession, label: &str| {
+        let frame = session.engine.render_now();
+        frame
+            .semantics
+            .iter()
+            .find(|n| n.role == SemanticRole::Button && n.label.starts_with(label))
+            .unwrap_or_else(|| panic!("missing button {label}"))
+            .action
+            .clone()
+    };
+
+    for label in ["Настройки", "Обновления"] {
+        let action = click(&mut session, label);
+        session.apply_action(action, bridge.as_ref()).await.unwrap();
+    }
+    let frame = session.engine.render_now();
+    assert!(
+        frame
+            .semantics
+            .iter()
+            .any(|n| n.label == "Скачать обновление 0.3.0.0")
+    );
+    assert!(
+        frame
+            .semantics
+            .iter()
+            .any(|n| n.label == "Открыть выпуск 0.3.0.0")
+    );
+
+    let dl_action = click(&mut session, "Скачать обновление 0.3.0.0");
+    session
+        .apply_action(dl_action, bridge.as_ref())
+        .await
+        .unwrap();
+    let dl_frame = session.engine.render_now();
+    assert!(
+        dl_frame
+            .semantics
+            .iter()
+            .any(|n| n.label == "Отменить загрузку")
+    );
+
+    let cancel_action = click(&mut session, "Отменить загрузку");
+    session
+        .apply_action(cancel_action, bridge.as_ref())
+        .await
+        .unwrap();
+    assert!(
+        session
+            .engine
+            .render_now()
+            .semantics
+            .iter()
+            .any(|n| n.label == "Скачать обновление 0.3.0.0")
+    );
+
+    let redl_action = click(&mut session, "Скачать обновление 0.3.0.0");
+    session
+        .apply_action(redl_action, bridge.as_ref())
+        .await
+        .unwrap();
+    let active_job = storage.update_download_active_job().await.unwrap().unwrap();
+    storage
+        .update_download_finish(active_job, Err(UpdateFailure::UntrustedSignature))
+        .await
+        .unwrap();
+    let inspect_action = click(&mut session, "Обновить сведения");
+    session
+        .apply_action(inspect_action, bridge.as_ref())
+        .await
+        .unwrap();
+    let err_frame = session.engine.render_now();
+    assert!(
+        err_frame
+            .semantics
+            .iter()
+            .any(|n| n.label.contains("Подпись обновления не прошла проверку"))
+    );
+    assert!(
+        err_frame
+            .semantics
+            .iter()
+            .any(|n| n.label == "Открыть выпуск 0.3.0.0")
+    );
+
+    let reset_action = click(&mut session, "Сбросить ошибку");
+    session
+        .apply_action(reset_action, bridge.as_ref())
+        .await
+        .unwrap();
+    let start_good = click(&mut session, "Скачать обновление 0.3.0.0");
+    session
+        .apply_action(start_good, bridge.as_ref())
+        .await
+        .unwrap();
+    let good_job = storage.update_download_active_job().await.unwrap().unwrap();
+    storage
+        .update_download_finish(
+            good_job,
+            Ok(VerifiedDownload {
+                version: "0.3.0.0".into(),
+                channel: UpdateChannel::Stable,
+                target,
+                bytes: 2 * 1024 * 1024,
+                sha256: "b".repeat(64),
+                certificate_sha256: target.is_android().then(|| "a".repeat(64)),
+                staged_file: pkg_name,
+            }),
+        )
+        .await
+        .unwrap();
+    let refresh_ready = click(&mut session, "Обновить сведения");
+    session
+        .apply_action(refresh_ready, bridge.as_ref())
+        .await
+        .unwrap();
+    let ready_frame = session.engine.render_now();
+    assert!(
+        ready_frame
+            .semantics
+            .iter()
+            .any(|n| n.label == "Установить обновление 0.3.0.0")
+    );
+    assert!(
+        ready_frame
+            .semantics
+            .iter()
+            .any(|n| n.label == "Удалить загруженное обновление")
+    );
+
+    let CommandResponse::Ok(api_view) = client
+        .execute(fixed_cmd_id(99), UpdateCommand::Inspect {}, &key)
+        .await
+    else {
+        panic!("inspect api");
+    };
+    assert_eq!(api_view.result.download.status, UpdateDownloadStatus::Ready);
+
+    session.shutdown().await;
+    maintenance.shutdown().await.unwrap();
 }

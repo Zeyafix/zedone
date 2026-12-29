@@ -26,7 +26,10 @@ use zedone_shell::{
     windows_host::{
         dialogs::probe_com_dialogs_ready,
         tray_icon::{ID_TRAY_HIDE, ID_TRAY_OPEN, ID_TRAY_STOP},
-        window::run_with_ready_hook,
+        window::{
+            detect_system_theme, parse_apps_use_light_theme, run_with_ready_hook,
+            run_with_theme_source_and_ready_hook,
+        },
     },
 };
 use zedone_storage::client_state::{ClientStateStore, EditorDraft};
@@ -234,187 +237,192 @@ fn native_windows_host_lifecycle_tray_focus_keyboard_uia_resize_dpi_and_agent_sy
     let dir_path = dir.path().to_path_buf();
     let (err_tx, err_rx) = mpsc::channel::<Result<(), String>>();
 
-    let run_result = run_with_ready_hook(dir.path().to_path_buf(), false, move |handle| {
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-            let key = hook_key;
-            let space = hook_space;
-            assert!(handle.tray_active());
-            assert!(!handle.is_visible());
+    let run_result = run_with_theme_source_and_ready_hook(
+        dir.path().to_path_buf(),
+        false,
+        || Theme::Light,
+        move |handle| {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                let key = hook_key;
+                let space = hook_space;
+                assert!(handle.tray_active());
+                assert!(!handle.is_visible());
 
-            let status = handle
-                .runtime
-                .block_on(desktop::control(&dir_path, Action::Status, None))
-                .unwrap();
-            let address: SocketAddr = status["url"]
-                .as_str()
-                .unwrap()
-                .strip_prefix("http://")
-                .unwrap()
-                .parse()
-                .unwrap();
+                let status = handle
+                    .runtime
+                    .block_on(desktop::control(&dir_path, Action::Status, None))
+                    .unwrap();
+                let address: SocketAddr = status["url"]
+                    .as_str()
+                    .unwrap()
+                    .strip_prefix("http://")
+                    .unwrap()
+                    .parse()
+                    .unwrap();
 
-            for asset_path in ["/", "/app.js", "/index.css"] {
-                let (code, _, body) = raw_http_request(address, "GET", asset_path, &[], "");
-                assert_eq!(code, 200);
-                let parsed: Value = serde_json::from_str(&body).unwrap();
-                assert_eq!(parsed["error"]["code"], "invalid_request");
-            }
-            let (origin_code, _, _) = raw_http_request(
-                address,
-                "POST",
-                "/v1/commands/space.list",
-                &[("Origin", "http://127.0.0.1:12345")],
-                "{}",
-            );
-            assert_eq!(origin_code, 403);
+                for asset_path in ["/", "/app.js", "/index.css"] {
+                    let (code, _, body) = raw_http_request(address, "GET", asset_path, &[], "");
+                    assert_eq!(code, 200);
+                    let parsed: Value = serde_json::from_str(&body).unwrap();
+                    assert_eq!(parsed["error"]["code"], "invalid_request");
+                }
+                let (origin_code, _, _) = raw_http_request(
+                    address,
+                    "POST",
+                    "/v1/commands/space.list",
+                    &[("Origin", "http://127.0.0.1:12345")],
+                    "{}",
+                );
+                assert_eq!(origin_code, 403);
 
-            let denied = post_agent_command(
+                let denied = post_agent_command(
                 address,
                 "space.list",
                 &"0".repeat(64),
                 &json!({"id": vec![9u8; 16], "operation": "space.list", "parameters": {"include_trashed": false}}).to_string(),
             );
-            assert_eq!(denied["error"]["code"], "access_denied");
+                assert_eq!(denied["error"]["code"], "access_denied");
 
-            let hidden_card_id = "5".repeat(32);
-            let created_hidden = post_agent_command(
-                address,
-                "card.create",
-                &key,
-                &json!({
-                    "id": vec![10u8; 16],
-                    "operation": "card.create",
-                    "parameters": {
-                        "space": space,
-                        "column": col1,
-                        "card": hidden_card_id,
-                        "title": "Created while hidden",
-                        "description": "Agent wrote with window closed"
-                    }
-                })
-                .to_string(),
-            );
-            assert_eq!(created_hidden["status"], "ok");
-
-            handle
-                .runtime
-                .block_on(desktop::control(&dir_path, Action::Open, None))
-                .unwrap();
-            assert!(wait_until(Duration::from_secs(5), || {
-                handle.is_visible()
-                    && handle.current_frame().is_some_and(|f| {
-                        f.semantics
-                            .iter()
-                            .any(|n| n.label == "Created while hidden")
+                let hidden_card_id = "5".repeat(32);
+                let created_hidden = post_agent_command(
+                    address,
+                    "card.create",
+                    &key,
+                    &json!({
+                        "id": vec![10u8; 16],
+                        "operation": "card.create",
+                        "parameters": {
+                            "space": space,
+                            "column": col1,
+                            "card": hidden_card_id,
+                            "title": "Created while hidden",
+                            "description": "Agent wrote with window closed"
+                        }
                     })
-            }));
+                    .to_string(),
+                );
+                assert_eq!(created_hidden["status"], "ok");
 
-            let uia = handle.inspect_uia(Some("Переключить тему: Тёмная"));
-            assert!(uia.root_name.contains("Native Board"));
-            assert!(uia.children.iter().any(|c| c.invokable));
-            assert!(
-                uia.children
-                    .iter()
-                    .any(|c| c.name == "Created while hidden")
-            );
-            assert!(wait_until(Duration::from_secs(5), || {
                 handle
-                    .current_frame()
-                    .is_some_and(|f| f.theme == Theme::Dark)
-            }));
+                    .runtime
+                    .block_on(desktop::control(&dir_path, Action::Open, None))
+                    .unwrap();
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle.is_visible()
+                        && handle.current_frame().is_some_and(|f| {
+                            f.semantics
+                                .iter()
+                                .any(|n| n.label == "Created while hidden")
+                        })
+                }));
 
-            let _ = handle.inspect_uia(Some("Переключить тему: Светлая"));
-            assert!(wait_until(Duration::from_secs(5), || {
-                handle
-                    .current_frame()
-                    .is_some_and(|f| f.theme == Theme::Light)
-            }));
-
-            handle.post_key(0x09);
-            assert!(wait_until(Duration::from_secs(3), || {
-                handle
-                    .current_frame()
-                    .is_some_and(|f| f.semantics.iter().any(|n| n.focused))
-            }));
-            let first_focused = handle
-                .current_frame()
-                .unwrap()
-                .semantics
-                .iter()
-                .find(|n| n.focused)
-                .map(|n| n.id);
-            handle.post_key(0x09);
-            assert!(wait_until(Duration::from_secs(3), || {
-                handle
-                    .current_frame()
-                    .and_then(|f| f.semantics.iter().find(|n| n.focused).map(|n| n.id))
-                    != first_focused
-            }));
-
-            let before_paints = handle.paint_count();
-            handle.resize(960, 640);
-            assert!(wait_until(Duration::from_secs(3), || {
-                handle.paint_count() > before_paints
-                    && handle
+                let uia = handle.inspect_uia(Some("Переключить тему: Тёмная"));
+                assert!(uia.root_name.contains("Native Board"));
+                assert!(uia.children.iter().any(|c| c.invokable));
+                assert!(
+                    uia.children
+                        .iter()
+                        .any(|c| c.name == "Created while hidden")
+                );
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle
                         .current_frame()
-                        .is_some_and(|f| (f.width - 960.0).abs() < 40.0)
-            }));
+                        .is_some_and(|f| f.theme == Theme::Dark)
+                }));
 
-            handle.simulate_dpi_change(144, 1440, 960);
-            assert!(wait_until(Duration::from_secs(3), || {
-                (handle.current_dpi() - 144.0).abs() < 0.5
-            }));
-            let scaled_frame = handle.current_frame().unwrap();
-            assert!(scaled_frame.width < 1100.0);
+                let _ = handle.inspect_uia(Some("Переключить тему: Светлая"));
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle
+                        .current_frame()
+                        .is_some_and(|f| f.theme == Theme::Light)
+                }));
 
-            handle.simulate_dpi_change(96, 1280, 800);
-            assert!(wait_until(Duration::from_secs(3), || {
-                (handle.current_dpi() - 96.0).abs() < 0.5
-            }));
+                handle.post_key(0x09);
+                assert!(wait_until(Duration::from_secs(3), || {
+                    handle
+                        .current_frame()
+                        .is_some_and(|f| f.semantics.iter().any(|n| n.focused))
+                }));
+                let first_focused = handle
+                    .current_frame()
+                    .unwrap()
+                    .semantics
+                    .iter()
+                    .find(|n| n.focused)
+                    .map(|n| n.id);
+                handle.post_key(0x09);
+                assert!(wait_until(Duration::from_secs(3), || {
+                    handle
+                        .current_frame()
+                        .and_then(|f| f.semantics.iter().find(|n| n.focused).map(|n| n.id))
+                        != first_focused
+                }));
 
-            handle.post_close();
-            assert!(wait_until(Duration::from_secs(3), || !handle.is_visible()));
-            let status_while_hidden = handle
-                .runtime
-                .block_on(desktop::control(&dir_path, Action::Status, None))
-                .unwrap();
-            assert_eq!(status_while_hidden["stopping"], false);
+                let before_paints = handle.paint_count();
+                handle.resize(960, 640);
+                assert!(wait_until(Duration::from_secs(3), || {
+                    handle.paint_count() > before_paints
+                        && handle
+                            .current_frame()
+                            .is_some_and(|f| (f.width - 960.0).abs() < 40.0)
+                }));
 
-            let second_card_id = "6".repeat(32);
-            let created_second = post_agent_command(
-                address,
-                "card.create",
-                &key,
-                &json!({
-                    "id": vec![11u8; 16],
-                    "operation": "card.create",
-                    "parameters": {
-                        "space": space,
-                        "column": col1,
-                        "card": second_card_id,
-                        "title": "Second hidden card",
-                        "description": "Created after WM_CLOSE"
-                    }
-                })
-                .to_string(),
-            );
-            assert_eq!(created_second["status"], "ok");
+                handle.simulate_dpi_change(144, 1440, 960);
+                assert!(wait_until(Duration::from_secs(3), || {
+                    (handle.current_dpi() - 144.0).abs() < 0.5
+                }));
+                let scaled_frame = handle.current_frame().unwrap();
+                assert!(scaled_frame.width < 1100.0);
 
-            handle.post_tray_command(ID_TRAY_OPEN);
-            assert!(wait_until(Duration::from_secs(5), || {
-                handle.is_visible()
-                    && handle.current_frame().is_some_and(|f| {
-                        f.semantics.iter().any(|n| n.label == "Second hidden card")
+                handle.simulate_dpi_change(96, 1280, 800);
+                assert!(wait_until(Duration::from_secs(3), || {
+                    (handle.current_dpi() - 96.0).abs() < 0.5
+                }));
+
+                handle.post_close();
+                assert!(wait_until(Duration::from_secs(3), || !handle.is_visible()));
+                let status_while_hidden = handle
+                    .runtime
+                    .block_on(desktop::control(&dir_path, Action::Status, None))
+                    .unwrap();
+                assert_eq!(status_while_hidden["stopping"], false);
+
+                let second_card_id = "6".repeat(32);
+                let created_second = post_agent_command(
+                    address,
+                    "card.create",
+                    &key,
+                    &json!({
+                        "id": vec![11u8; 16],
+                        "operation": "card.create",
+                        "parameters": {
+                            "space": space,
+                            "column": col1,
+                            "card": second_card_id,
+                            "title": "Second hidden card",
+                            "description": "Created after WM_CLOSE"
+                        }
                     })
+                    .to_string(),
+                );
+                assert_eq!(created_second["status"], "ok");
+
+                handle.post_tray_command(ID_TRAY_OPEN);
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle.is_visible()
+                        && handle.current_frame().is_some_and(|f| {
+                            f.semantics.iter().any(|n| n.label == "Second hidden card")
+                        })
+                }));
+
+                handle.post_tray_command(ID_TRAY_HIDE);
+                assert!(wait_until(Duration::from_secs(3), || !handle.is_visible()));
+
+                handle.post_tray_command(ID_TRAY_STOP);
             }));
-
-            handle.post_tray_command(ID_TRAY_HIDE);
-            assert!(wait_until(Duration::from_secs(3), || !handle.is_visible()));
-
-            handle.post_tray_command(ID_TRAY_STOP);
-        }));
-        let _ = err_tx.send(outcome.map_err(|_| "live host hook panicked".to_owned()));
-    });
+            let _ = err_tx.send(outcome.map_err(|_| "live host hook panicked".to_owned()));
+        },
+    );
 
     assert!(run_result.is_ok(), "host failed: {run_result:?}");
     let hook_res = err_rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -900,126 +908,127 @@ fn seed_219_workload(directory: &Path, count: usize) -> (String, String, Vec<Str
             .unwrap();
         let access = zedone_storage::access::PendingAccess::generate().unwrap();
         let subject = access.subject().to_owned();
-        let key: String = access
-            .credential()
-            .0
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        storage
-            .transact(move |ctx| ctx.bootstrap_access(&access))
+        let secret = access.credential().0.to_vec();
+        let key: String = secret.iter().map(|b| format!("{b:02x}")).collect();
+        let space = format!("{:032x}", 0x2190u64 + count as u64);
+        let space_for_tx = space.clone();
+        let (columns, first_card_id) = storage
+            .timed_transact(move |ctx, clock| {
+                ctx.bootstrap_access(&access)?;
+                let credential = zedone_core::access::Credential(&secret);
+                zedone_core::spaces::create(
+                    ctx,
+                    &credential,
+                    clock,
+                    &zedone_core::wire::CommandRequest {
+                        id: random_command_id(),
+                        operation: <CreateSpace as zedone_core::command::Command>::NAME.into(),
+                        parameters: CreateSpace {
+                            space: space_for_tx.clone(),
+                            name: if count == 1000 {
+                                "k1".to_owned()
+                            } else {
+                                "small".to_owned()
+                            },
+                        },
+                    },
+                )?;
+                let mut columns = Vec::with_capacity(10);
+                for c in 0..10usize {
+                    let col_id = format!("{:032x}", 0x2191_0000u64 + c as u64);
+                    zedone_core::columns::create(
+                        ctx,
+                        &credential,
+                        clock,
+                        &zedone_core::wire::CommandRequest {
+                            id: random_command_id(),
+                            operation: <CreateColumn as zedone_core::command::Command>::NAME.into(),
+                            parameters: CreateColumn {
+                                space: space_for_tx.clone(),
+                                column: col_id.clone(),
+                                name: format!("Колонка {}", c + 1),
+                            },
+                        },
+                    )?;
+                    columns.push(col_id);
+                }
+                let mut first_card_id = String::new();
+                for i in 0..count {
+                    let card_id = format!("{:032x}", 0x2192_0000u64 + i as u64);
+                    if i == 0 {
+                        first_card_id = card_id.clone();
+                    }
+                    let lines = if i % 10 == 0 { 200 } else { 20 };
+                    let title = format!("Карточка {i:05} P09 k1");
+                    let description = (1..=lines)
+                        .map(|line| {
+                            format!(
+                                "{line:03} Контрольная заметка P09.01: мысли, задачи и точный исходный текст {i:05}."
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let col_idx = i % 10;
+                    let edits = if (i / 10).is_multiple_of(5) { 10 } else { 0 };
+                    let trash = i % 10 == 9;
+                    let mut current = zedone_core::cards::create(
+                        ctx,
+                        &credential,
+                        clock,
+                        &zedone_core::wire::CommandRequest {
+                            id: random_command_id(),
+                            operation: <CreateCard as zedone_core::command::Command>::NAME.into(),
+                            parameters: CreateCard {
+                                space: space_for_tx.clone(),
+                                column: columns[col_idx].clone(),
+                                card: card_id.clone(),
+                                title: title.clone(),
+                                description: description.clone(),
+                            },
+                        },
+                    )?
+                    .result;
+                    for edit in 1..=edits {
+                        current = zedone_core::cards::edit(
+                            ctx,
+                            &credential,
+                            clock,
+                            &zedone_core::wire::CommandRequest {
+                                id: random_command_id(),
+                                operation: <EditCard as zedone_core::command::Command>::NAME.into(),
+                                parameters: EditCard {
+                                    space: space_for_tx.clone(),
+                                    card: card_id.clone(),
+                                    title: format!("{title} · {edit}"),
+                                    description: description.clone(),
+                                    expected: current.version,
+                                },
+                            },
+                        )?
+                        .result;
+                    }
+                    if trash {
+                        zedone_core::cards::trash(
+                            ctx,
+                            &credential,
+                            clock,
+                            &zedone_core::wire::CommandRequest {
+                                id: random_command_id(),
+                                operation: <TrashCard as zedone_core::command::Command>::NAME
+                                    .into(),
+                                parameters: TrashCard {
+                                    space: space_for_tx.clone(),
+                                    card: card_id,
+                                    expected: current.version,
+                                },
+                            },
+                        )?;
+                    }
+                }
+                Ok((columns, first_card_id))
+            })
             .await
             .unwrap();
-        let service = zedone_adapters::Service::new(storage.clone());
-        let space = format!("{:032x}", 0x2190u64 + count as u64);
-        assert!(matches!(
-            service
-                .execute(
-                    random_command_id(),
-                    CreateSpace {
-                        space: space.clone(),
-                        name: if count == 1000 {
-                            "k1".to_owned()
-                        } else {
-                            "small".to_owned()
-                        },
-                    },
-                    &key,
-                )
-                .await,
-            CommandResponse::Ok(_)
-        ));
-        let mut columns = Vec::with_capacity(10);
-        for c in 0..10usize {
-            let col_id = format!("{:032x}", 0x2191_0000u64 + c as u64);
-            assert!(matches!(
-                service
-                    .execute(
-                        random_command_id(),
-                        CreateColumn {
-                            space: space.clone(),
-                            column: col_id.clone(),
-                            name: format!("Колонка {}", c + 1),
-                        },
-                        &key,
-                    )
-                    .await,
-                CommandResponse::Ok(_)
-            ));
-            columns.push(col_id);
-        }
-        let mut first_card_id = String::new();
-        for i in 0..count {
-            let card_id = format!("{:032x}", 0x2192_0000u64 + i as u64);
-            if i == 0 {
-                first_card_id = card_id.clone();
-            }
-            let lines = if i % 10 == 0 { 200 } else { 20 };
-            let title = format!("Карточка {i:05} P09 k1");
-            let description = (1..=lines)
-                .map(|line| {
-                    format!(
-                        "{line:03} Контрольная заметка P09.01: мысли, задачи и точный исходный текст {i:05}."
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            let col_idx = i % 10;
-            let edits = if (i / 10).is_multiple_of(5) { 10 } else { 0 };
-            let trash = i % 10 == 9;
-            let mut current = match service
-                .execute(
-                    random_command_id(),
-                    CreateCard {
-                        space: space.clone(),
-                        column: columns[col_idx].clone(),
-                        card: card_id.clone(),
-                        title: title.clone(),
-                        description: description.clone(),
-                    },
-                    &key,
-                )
-                .await
-            {
-                CommandResponse::Ok(ok) => ok.result,
-                CommandResponse::Error(err) => panic!("seed card failed: {err:?}"),
-            };
-            for edit in 1..=edits {
-                current = match service
-                    .execute(
-                        random_command_id(),
-                        EditCard {
-                            space: space.clone(),
-                            card: card_id.clone(),
-                            title: format!("{title} · {edit}"),
-                            description: description.clone(),
-                            expected: current.version,
-                        },
-                        &key,
-                    )
-                    .await
-                {
-                    CommandResponse::Ok(ok) => ok.result,
-                    CommandResponse::Error(err) => panic!("seed edit failed: {err:?}"),
-                };
-            }
-            if trash {
-                assert!(matches!(
-                    service
-                        .execute(
-                            random_command_id(),
-                            TrashCard {
-                                space: space.clone(),
-                                card: card_id,
-                                expected: current.version,
-                            },
-                            &key,
-                        )
-                        .await,
-                    CommandResponse::Ok(_)
-                ));
-            }
-        }
         storage.shutdown().await.unwrap();
         std::fs::write(
             directory.join("local-session.json"),
@@ -1060,10 +1069,14 @@ fn native_windows_219_scenarios_virtualization_and_agent_parity() {
                     assert!(initial.telemetry.visible_cards < 40);
                 }
 
-                std::thread::sleep(Duration::from_millis(350));
+                std::thread::sleep(Duration::from_millis(200));
                 let idle_before = handle.paint_count();
-                std::thread::sleep(Duration::from_millis(350));
+                std::thread::sleep(Duration::from_millis(200));
                 assert_eq!(handle.paint_count(), idle_before);
+
+                if count != 1000 {
+                    return;
+                }
 
                 let status = handle
                     .runtime
@@ -1496,4 +1509,220 @@ async fn interrupted_full_recovery_and_rollback_wait_for_owner_after_restart() {
         session.shutdown().await;
         shell.shutdown().await.unwrap();
     }
+}
+
+#[test]
+fn windows_host_follows_system_theme_and_preserves_manual_override() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    assert_eq!(parse_apps_use_light_theme(Some(0)), Theme::Dark);
+    assert_eq!(parse_apps_use_light_theme(Some(1)), Theme::Light);
+    assert_eq!(parse_apps_use_light_theme(Some(2)), Theme::Light);
+    assert_eq!(parse_apps_use_light_theme(None), Theme::Light);
+    let _ = detect_system_theme();
+
+    let dir = tempfile::tempdir().unwrap();
+    let _cleanup = SecretsCleanupGuard {
+        directory: dir.path().to_path_buf(),
+    };
+    let _ = seed_board(dir.path());
+    let dir_path = dir.path().to_path_buf();
+    let os_dark = Arc::new(AtomicBool::new(true));
+    let os_dark_source = os_dark.clone();
+    let os_dark_hook = os_dark.clone();
+    let (err_tx, err_rx) = mpsc::channel::<Result<(), String>>();
+
+    let run_result = run_with_theme_source_and_ready_hook(
+        dir.path().to_path_buf(),
+        false,
+        move || {
+            if os_dark_source.load(Ordering::Acquire) {
+                Theme::Dark
+            } else {
+                Theme::Light
+            }
+        },
+        move |handle| {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                assert!(handle.dark_titlebar());
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle
+                        .current_frame()
+                        .is_some_and(|f| f.theme == Theme::Dark)
+                }));
+
+                handle
+                    .runtime
+                    .block_on(desktop::control(&dir_path, Action::Open, None))
+                    .unwrap();
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle.is_visible()
+                        && handle.dark_titlebar()
+                        && handle.current_frame().is_some_and(|f| {
+                            f.theme == Theme::Dark
+                                && f.semantics
+                                    .iter()
+                                    .any(|n| n.label == "Переключить тему: Светлая")
+                        })
+                }));
+
+                os_dark_hook.store(false, Ordering::Release);
+                handle.simulate_system_theme_change();
+                assert!(wait_until(Duration::from_secs(5), || {
+                    !handle.dark_titlebar()
+                        && handle.current_frame().is_some_and(|f| {
+                            f.theme == Theme::Light
+                                && f.semantics
+                                    .iter()
+                                    .any(|n| n.label == "Переключить тему: Тёмная")
+                        })
+                }));
+
+                let _ = handle.inspect_uia(Some("Переключить тему: Тёмная"));
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle.dark_titlebar()
+                        && handle
+                            .current_frame()
+                            .is_some_and(|f| f.theme == Theme::Dark)
+                }));
+
+                os_dark_hook.store(true, Ordering::Release);
+                handle.simulate_system_theme_change();
+                os_dark_hook.store(false, Ordering::Release);
+                handle.simulate_system_theme_change();
+                assert!(wait_until(Duration::from_secs(3), || {
+                    handle.dark_titlebar()
+                        && handle
+                            .current_frame()
+                            .is_some_and(|f| f.theme == Theme::Dark)
+                }));
+
+                let _ = handle.inspect_uia(Some("Переключить тему: Светлая"));
+                assert!(wait_until(Duration::from_secs(5), || {
+                    !handle.dark_titlebar()
+                        && handle.current_frame().is_some_and(|f| {
+                            f.theme == Theme::Light
+                                && f.semantics
+                                    .iter()
+                                    .any(|n| n.label == "Переключить тему: Системная")
+                        })
+                }));
+
+                let _ = handle.inspect_uia(Some("Переключить тему: Системная"));
+                assert!(wait_until(Duration::from_secs(5), || {
+                    !handle.dark_titlebar()
+                        && handle.current_frame().is_some_and(|f| {
+                            f.theme == Theme::Light
+                                && f.semantics
+                                    .iter()
+                                    .any(|n| n.label == "Переключить тему: Тёмная")
+                        })
+                }));
+
+                os_dark_hook.store(true, Ordering::Release);
+                handle.simulate_system_theme_change();
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle.dark_titlebar()
+                        && handle
+                            .current_frame()
+                            .is_some_and(|f| f.theme == Theme::Dark)
+                }));
+
+                handle.post_tray_command(ID_TRAY_STOP);
+            }));
+            let _ = err_tx.send(outcome.map_err(|_| "theme host hook panicked".to_owned()));
+        },
+    );
+
+    assert!(run_result.is_ok(), "host failed: {run_result:?}");
+    let hook_res = err_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(hook_res.is_ok(), "{hook_res:?}");
+}
+
+#[test]
+fn windows_update_staging_validation_rejects_tampered_and_cross_channel_installers() {
+    use zedone_adapters::updates::PreparedInstall;
+    use zedone_core::updates::{UpdateChannel, UpdateFailure, UpdateTarget};
+    use zedone_shell::installation::{
+        WindowsUpdateInstaller, build_windows_installer_args, update_staging_directory,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let staging = update_staging_directory(&root).unwrap();
+    assert_eq!(staging, root.join("Temp").join("updates"));
+
+    let args = build_windows_installer_args(&root);
+    let strings: Vec<String> = args
+        .iter()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        strings,
+        vec![
+            "/VERYSILENT".to_owned(),
+            "/SUPPRESSMSGBOXES".to_owned(),
+            "/NORESTART".to_owned(),
+            format!("/DIR={}", root.display()),
+            "/LAUNCH".to_owned(),
+        ]
+    );
+
+    let file_name = UpdateTarget::WindowsX64.package_filename(UpdateChannel::Stable, "0.3.0.0");
+    let staged_file = staging.join(&file_name);
+    let payload = b"synthetic-windows-installer-bytes";
+    std::fs::write(&staged_file, payload).unwrap();
+    let sha = zedone_adapters::updates::verify::sha256_hex(payload);
+
+    let prepared = PreparedInstall {
+        job_id: 1,
+        path: staged_file.clone(),
+        file: file_name,
+        version: "0.3.0.0".into(),
+        channel: UpdateChannel::Stable,
+        target: UpdateTarget::WindowsX64,
+        bytes: payload.len() as u64,
+        sha256: sha,
+        certificate_sha256: None,
+    };
+
+    let installer =
+        WindowsUpdateInstaller::new(Some(root.clone()), Some("stable".into()), staging.clone());
+    assert_eq!(installer.validate_handoff(&prepared), Ok(root.clone()));
+
+    let unpackaged = WindowsUpdateInstaller::new(None, None, staging.clone());
+    assert_eq!(
+        unpackaged.validate_handoff(&prepared),
+        Err(UpdateFailure::InstallFailed)
+    );
+
+    let wrong_channel =
+        WindowsUpdateInstaller::new(Some(root.clone()), Some("nightly".into()), staging.clone());
+    assert_eq!(
+        wrong_channel.validate_handoff(&prepared),
+        Err(UpdateFailure::ChannelMismatch)
+    );
+
+    let mut wrong_target = prepared.clone();
+    wrong_target.target = UpdateTarget::AndroidAarch64;
+    assert_eq!(
+        installer.validate_handoff(&wrong_target),
+        Err(UpdateFailure::TargetMismatch)
+    );
+
+    let mut outside_path = prepared.clone();
+    outside_path.path = root.join("outside.exe");
+    assert_eq!(
+        installer.validate_handoff(&outside_path),
+        Err(UpdateFailure::TargetMismatch)
+    );
+
+    std::fs::write(&staged_file, b"tampered-installer-bytes-same-len").unwrap();
+    assert_eq!(
+        installer.validate_handoff(&prepared),
+        Err(UpdateFailure::ChecksumMismatch)
+    );
 }

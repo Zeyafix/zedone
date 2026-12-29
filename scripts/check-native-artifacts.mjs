@@ -152,7 +152,7 @@ export function locateWindowsDumpbin() {
 export function verifyWindowsNativeBinary(binaryPath, { root = defaultRoot } = {}) {
   const full = resolve(binaryPath);
   assert.ok(existsSync(full), `Windows native binary not found: ${full}`);
-  const tree = inspectCargoTree({ manifestPath: "ui/src-tauri/Cargo.toml", target: "x86_64-pc-windows-msvc", root });
+  const tree = inspectCargoTree({ manifestPath: "shell/Cargo.toml", target: "x86_64-pc-windows-msvc", root });
   assertNoForbiddenCrates(tree, "Windows native zedone-desktop");
   const dumpbin = locateWindowsDumpbin();
   const deps = Bun.spawnSync([dumpbin, "/DEPENDENTS", full], { cwd: root, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
@@ -166,7 +166,7 @@ export function verifyAndroidNativeApk(apkPath, expectedAbi, { root = defaultRoo
   const full = resolve(apkPath);
   assert.ok(existsSync(full), `Android native APK not found: ${full}`);
   const targetTriple = expectedAbi === "arm64-v8a" ? "aarch64-linux-android" : "x86_64-linux-android";
-  const tree = inspectCargoTree({ manifestPath: "ui/src-tauri/Cargo.toml", target: targetTriple, root });
+  const tree = inspectCargoTree({ manifestPath: "shell/Cargo.toml", target: targetTriple, root });
   assertNoForbiddenCrates(tree, `Android native ${targetTriple}`);
   assertKotlinSystemApisOnly(root);
   assert.ok(process.env.ANDROID_HOME, "ANDROID_HOME required");
@@ -195,14 +195,14 @@ async function main() {
   });
   const report = {};
   if (values["windows-graph"]) {
-    const tree = inspectCargoTree({ manifestPath: "ui/src-tauri/Cargo.toml", target: "x86_64-pc-windows-msvc" });
+    const tree = inspectCargoTree({ manifestPath: "shell/Cargo.toml", target: "x86_64-pc-windows-msvc" });
     assertNoForbiddenCrates(tree, "Windows native zedone-desktop");
     report.windows_graph = { forbidden_crates: 0 };
   }
   if (values["android-graph"]) {
     assert.ok(["x86_64", "aarch64"].includes(values["android-graph"]), "Expected --android-graph x86_64|aarch64");
     const triple = values["android-graph"] === "aarch64" ? "aarch64-linux-android" : "x86_64-linux-android";
-    const tree = inspectCargoTree({ manifestPath: "ui/src-tauri/Cargo.toml", target: triple });
+    const tree = inspectCargoTree({ manifestPath: "shell/Cargo.toml", target: triple });
     assertNoForbiddenCrates(tree, `Android native ${triple}`);
     assertKotlinSystemApisOnly();
     report.android_graph = { target: triple, forbidden_crates: 0 };

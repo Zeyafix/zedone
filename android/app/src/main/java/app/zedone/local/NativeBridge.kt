@@ -162,7 +162,19 @@ object NativeBridge {
     }
 
     @JvmStatic
-    external fun nativeOpenOrAttach(filesDir: String, legacyWebViewDir: String, appTitle: String): ByteArray?
+    fun hostInstallUpdateApk(apkPath: String, expectedCertSha256: String, expectedChannel: String): Int {
+        val context = appContext ?: return AppUpdateInstaller.RESULT_FAILED
+        return AppUpdateInstaller.installVerifiedApk(
+            context,
+            activeActivity,
+            apkPath,
+            expectedCertSha256,
+            expectedChannel,
+        )
+    }
+
+    @JvmStatic
+    external fun nativeOpenOrAttach(filesDir: String, appTitle: String, systemDark: Boolean): ByteArray?
 
     @JvmStatic
     external fun nativeSetViewport(widthDp: Float, heightDp: Float): ByteArray?
@@ -193,6 +205,9 @@ object NativeBridge {
 
     @JvmStatic
     external fun nativeSetTheme(dark: Boolean): ByteArray?
+
+    @JvmStatic
+    external fun nativeSetSystemTheme(dark: Boolean): ByteArray?
 
     @JvmStatic
     external fun nativeSetFontScale(scale: Float): ByteArray?
@@ -238,6 +253,12 @@ object NativeBridge {
 
     @JvmStatic
     external fun nativeQrCameraStopped(generation: Long, ok: Boolean): ByteArray?
+
+    @JvmStatic
+    external fun nativeUpdateInstallPermissionResult(granted: Boolean): ByteArray?
+
+    @JvmStatic
+    external fun nativeUpdateInstallResult(status: Int): ByteArray?
 
     @JvmStatic
     external fun nativeDebugSnapshot(): String

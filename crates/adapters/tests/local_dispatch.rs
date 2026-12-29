@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 
+mod common;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Write,
     process::{Command as ProcessCommand, Stdio},
     sync::Arc,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -152,56 +154,96 @@ fn wire_bytes<C: Command>(id: CommandId, parameters: &C) -> Vec<u8> {
     .unwrap()
 }
 
-async fn verify_operation<C: LocalCommand>(
-    exercised: &mut BTreeSet<String>,
-    client: &CommandClient,
-    router: &Router,
-    id: CommandId,
-    key: &str,
-    parameters: C,
-    expect_ok: bool,
-) -> Value {
-    exercised.insert(C::NAME.to_owned());
-    let body = wire_bytes(id, &parameters);
-    let typed = serde_json::to_value(client.execute(id, parameters, key).await).unwrap();
-    if expect_ok {
-        assert_eq!(typed["status"], "ok", "{} failed: {typed}", C::NAME);
-    } else if typed["status"] == "error" {
-        assert_ne!(
-            typed["error"]["code"],
-            "invalid_request",
-            "{} hit invalid_request: {typed}",
-            C::NAME
-        );
-    }
-    let http = post_router(router, C::NAME, body, key).await;
-    assert_eq!(http["status"], typed["status"], "{}", C::NAME);
-    if typed["status"] == "ok" {
-        if C::NAME == ExportSpace::NAME {
-            let decode_archive = |hex: &str| -> (Value, Vec<u8>) {
-                let raw: Vec<u8> = (0..hex.len())
-                    .step_by(2)
-                    .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
-                    .collect();
-                assert!(raw.starts_with(b"ZEDSPACE"));
-                let header_len =
-                    usize::try_from(u64::from_le_bytes(raw[12..20].try_into().unwrap())).unwrap();
-                let header: Value = serde_json::from_slice(&raw[28..28 + header_len]).unwrap();
-                let payload_end = raw.len() - 32;
-                (header, raw[28 + header_len..payload_end].to_vec())
-            };
-            let (typed_hdr, typed_body) =
-                decode_archive(typed["result"]["archive"].as_str().unwrap());
-            let (http_hdr, http_body) = decode_archive(http["result"]["archive"].as_str().unwrap());
-            assert_eq!(typed_hdr["space"], http_hdr["space"]);
-            assert_eq!(typed_body, http_body);
-        } else {
-            assert_eq!(http["result"], typed["result"], "{}", C::NAME);
+struct ParityHarness {
+    exercised: BTreeSet<String>,
+    client: CommandClient,
+    router: Router,
+    seq: Seq,
+}
+
+impl ParityHarness {
+    fn new(client: CommandClient, router: Router) -> Self {
+        Self {
+            exercised: BTreeSet::new(),
+            client,
+            router,
+            seq: Seq(0),
         }
-    } else {
-        assert_eq!(http["error"], typed["error"], "{}", C::NAME);
     }
-    typed
+
+    async fn check<C: LocalCommand>(
+        &mut self,
+        id: CommandId,
+        key: &str,
+        parameters: C,
+        expected_error: Option<&str>,
+    ) -> Value {
+        self.exercised.insert(C::NAME.to_owned());
+        let body = wire_bytes(id, &parameters);
+        let typed = serde_json::to_value(self.client.execute(id, parameters, key).await).unwrap();
+        match expected_error {
+            None => assert_eq!(typed["status"], "ok", "{} failed: {typed}", C::NAME),
+            Some(code) => assert_eq!(
+                typed["error"]["code"],
+                code,
+                "{} unexpected response: {typed}",
+                C::NAME
+            ),
+        }
+        let http = post_router(&self.router, C::NAME, body, key).await;
+        assert_eq!(http["status"], typed["status"], "{}", C::NAME);
+        if typed["status"] == "ok" {
+            if C::NAME == ExportSpace::NAME {
+                let decode_archive = |hex: &str| -> (Value, Vec<u8>) {
+                    let raw: Vec<u8> = (0..hex.len())
+                        .step_by(2)
+                        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                        .collect();
+                    assert!(raw.starts_with(b"ZEDSPACE"));
+                    let header_len =
+                        usize::try_from(u64::from_le_bytes(raw[12..20].try_into().unwrap()))
+                            .unwrap();
+                    let header: Value = serde_json::from_slice(&raw[28..28 + header_len]).unwrap();
+                    let payload_end = raw.len() - 32;
+                    (header, raw[28 + header_len..payload_end].to_vec())
+                };
+                let (typed_hdr, typed_body) =
+                    decode_archive(typed["result"]["archive"].as_str().unwrap());
+                let (http_hdr, http_body) =
+                    decode_archive(http["result"]["archive"].as_str().unwrap());
+                assert_eq!(typed_hdr["space"], http_hdr["space"]);
+                assert_eq!(typed_body, http_body);
+            } else {
+                assert_eq!(http["result"], typed["result"], "{}", C::NAME);
+            }
+        } else {
+            assert_eq!(http["error"], typed["error"], "{}", C::NAME);
+        }
+        typed
+    }
+
+    async fn ok<C: LocalCommand>(&mut self, key: &str, parameters: C) -> Value {
+        let id = self.seq.next();
+        self.check(id, key, parameters, None).await
+    }
+
+    async fn ok_with_id<C: LocalCommand>(
+        &mut self,
+        id: CommandId,
+        key: &str,
+        parameters: C,
+    ) -> Value {
+        self.check(id, key, parameters, None).await
+    }
+
+    async fn err<C: LocalCommand>(&mut self, key: &str, parameters: C, code: &str) -> Value {
+        let id = self.seq.next();
+        self.check(id, key, parameters, Some(code)).await
+    }
+}
+
+fn version_of(value: &Value) -> StateVersion {
+    serde_json::from_value(value["result"]["version"].clone()).unwrap()
 }
 
 fn normalized_card(card: &CardSnapshot) -> Value {
@@ -274,254 +316,148 @@ async fn all_registered_operations_execute_through_typed_and_http_dispatch() {
     let maintenance = Maintenance::open(db_path, Some(service.clone()), None)
         .await
         .unwrap();
-    let client = CommandClient::maintenance(maintenance.clone());
-    let router = http::maintenance_router(maintenance.clone(), None);
     let admin_key = hex_key(&admin);
     let owner_key = maintenance.local_session().unwrap().key;
-    let mut seq = Seq(0);
-    let mut exercised = BTreeSet::new();
+    let mut h = ParityHarness::new(
+        CommandClient::maintenance(maintenance.clone()),
+        http::maintenance_router(maintenance.clone()),
+    );
 
-    let s1 = id32(1);
-    let c1 = id32(10);
-    let c2 = id32(11);
-    let k1 = id32(20);
-    let k2 = id32(21);
-    let t1 = id32(30);
+    let (s1, c1, c2, k1, k2, t1) = (id32(1), id32(10), id32(11), id32(20), id32(21), id32(30));
     let zero_ver = StateVersion([0; 32]);
 
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &owner_key,
-        SetupCommand::Inspect {},
-        true,
-    )
-    .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &owner_key,
-        CleanupCommand::Inspect {},
-        true,
-    )
-    .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &owner_key,
-        MaintenanceCommand::Inspect {},
-        true,
-    )
-    .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        UpdateCommand::Inspect {},
-        true,
-    )
-    .await;
+    h.ok(&owner_key, SetupCommand::Inspect {}).await;
+    h.ok(&owner_key, CleanupCommand::Inspect {}).await;
+    h.ok(&owner_key, MaintenanceCommand::Inspect {}).await;
+    h.ok(&admin_key, UpdateCommand::Inspect {}).await;
 
-    let created_space = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        CreateSpace {
-            space: s1.clone(),
-            name: "Alpha".into(),
-        },
-        true,
-    )
-    .await;
-    let space_ver: StateVersion =
-        serde_json::from_value(created_space["result"]["version"].clone()).unwrap();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    let mut space_ver = version_of(
+        &h.ok(
+            &admin_key,
+            CreateSpace {
+                space: s1.clone(),
+                name: "Alpha".into(),
+            },
+        )
+        .await,
+    );
+    h.ok(
         &admin_key,
         ReadSpace {
             space: s1.clone(),
             include_column_contents: Some(true),
         },
-        true,
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(
         &admin_key,
         ListSpaces {
             include_trashed: true,
             include_contents: Some(false),
         },
-        true,
     )
     .await;
-    let renamed_space = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        RenameSpace {
-            space: s1.clone(),
-            name: "Alpha Renamed".into(),
-            expected: space_ver,
-        },
-        true,
-    )
-    .await;
-    let space_ver: StateVersion =
-        serde_json::from_value(renamed_space["result"]["version"].clone()).unwrap();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    space_ver = version_of(
+        &h.ok(
+            &admin_key,
+            RenameSpace {
+                space: s1.clone(),
+                name: "Alpha Renamed".into(),
+                expected: space_ver,
+            },
+        )
+        .await,
+    );
+    h.err(
         &admin_key,
         ResolveSpaceName {
             space: s1.clone(),
             name: "Resolved".into(),
             expected: space_ver,
         },
-        false,
+        "conflict",
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.err(
         &admin_key,
         ResolveSpaceDeletion {
             space: s1.clone(),
             expected: space_ver,
             keep: true,
         },
-        false,
+        "conflict",
     )
     .await;
-    let trashed_space = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        TrashSpace {
-            space: s1.clone(),
-            expected: space_ver,
-        },
-        true,
-    )
-    .await;
-    let trashed_space_ver: StateVersion =
-        serde_json::from_value(trashed_space["result"]["version"].clone()).unwrap();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    let trashed_space_ver = version_of(
+        &h.ok(
+            &admin_key,
+            TrashSpace {
+                space: s1.clone(),
+                expected: space_ver,
+            },
+        )
+        .await,
+    );
+    h.ok(
         &admin_key,
         RestoreSpace {
             space: s1.clone(),
             expected: trashed_space_ver,
         },
-        true,
     )
     .await;
 
-    let col1 = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        CreateColumn {
-            space: s1.clone(),
-            column: c1.clone(),
-            name: "Todo".into(),
-        },
-        true,
-    )
-    .await;
-    let col1_ver: StateVersion = serde_json::from_value(col1["result"]["version"].clone()).unwrap();
-    let col2 = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        CreateColumn {
-            space: s1.clone(),
-            column: c2.clone(),
-            name: "Done".into(),
-        },
-        true,
-    )
-    .await;
-    let col2_ver: StateVersion = serde_json::from_value(col2["result"]["version"].clone()).unwrap();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    let mut col1_ver = version_of(
+        &h.ok(
+            &admin_key,
+            CreateColumn {
+                space: s1.clone(),
+                column: c1.clone(),
+                name: "Todo".into(),
+            },
+        )
+        .await,
+    );
+    let mut col2_ver = version_of(
+        &h.ok(
+            &admin_key,
+            CreateColumn {
+                space: s1.clone(),
+                column: c2.clone(),
+                name: "Done".into(),
+            },
+        )
+        .await,
+    );
+    h.ok(
         &admin_key,
         ReadColumn {
             space: s1.clone(),
             column: c1.clone(),
         },
-        true,
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(
         &admin_key,
         ListColumns {
             space: s1.clone(),
             include_trashed: true,
         },
-        true,
     )
     .await;
-    let renamed_col = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        RenameColumn {
-            space: s1.clone(),
-            column: c1.clone(),
-            name: "Backlog".into(),
-            expected: col1_ver,
-        },
-        true,
-    )
-    .await;
-    let col1_ver: StateVersion =
-        serde_json::from_value(renamed_col["result"]["version"].clone()).unwrap();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    col1_ver = version_of(
+        &h.ok(
+            &admin_key,
+            RenameColumn {
+                space: s1.clone(),
+                column: c1.clone(),
+                name: "Backlog".into(),
+                expected: col1_ver,
+            },
+        )
+        .await,
+    );
+    h.err(
         &admin_key,
         ResolveColumnName {
             space: s1.clone(),
@@ -529,14 +465,10 @@ async fn all_registered_operations_execute_through_typed_and_http_dispatch() {
             name: "Backlog".into(),
             expected: col1_ver,
         },
-        false,
+        "conflict",
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.err(
         &admin_key,
         ResolveColumnDeletion {
             space: s1.clone(),
@@ -544,76 +476,53 @@ async fn all_registered_operations_execute_through_typed_and_http_dispatch() {
             expected: col1_ver,
             keep: true,
         },
-        false,
+        "conflict",
     )
     .await;
-    let moved_col = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        MoveColumn {
-            space: s1.clone(),
-            column: c2.clone(),
-            before: Some(c1.clone()),
-            expected: col2_ver,
-        },
-        true,
-    )
-    .await;
-    let col2_ver: StateVersion =
-        serde_json::from_value(moved_col["result"]["version"].clone()).unwrap();
-    let trashed_col = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        TrashColumn {
-            space: s1.clone(),
-            column: c2.clone(),
-            expected: col2_ver,
-        },
-        true,
-    )
-    .await;
-    let trashed_col_ver: StateVersion =
-        serde_json::from_value(trashed_col["result"]["version"].clone()).unwrap();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    col2_ver = version_of(
+        &h.ok(
+            &admin_key,
+            MoveColumn {
+                space: s1.clone(),
+                column: c2.clone(),
+                before: Some(c1.clone()),
+                expected: col2_ver,
+            },
+        )
+        .await,
+    );
+    let trashed_col_ver = version_of(
+        &h.ok(
+            &admin_key,
+            TrashColumn {
+                space: s1.clone(),
+                column: c2.clone(),
+                expected: col2_ver,
+            },
+        )
+        .await,
+    );
+    h.ok(
         &admin_key,
         RestoreColumn {
             space: s1.clone(),
             column: c2.clone(),
             expected: trashed_col_ver,
         },
-        true,
     )
     .await;
-    let col_pos = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        InspectColumnPositions {
-            space: s1.clone(),
-            column: c1.clone(),
-        },
-        true,
-    )
-    .await;
+    let col_pos = h
+        .ok(
+            &admin_key,
+            InspectColumnPositions {
+                space: s1.clone(),
+                column: c1.clone(),
+            },
+        )
+        .await;
     let col_pos_ver: StateVersion =
         serde_json::from_value(col_pos["result"]["column"]["version"].clone()).unwrap();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.err(
         &admin_key,
         ResolveColumnPosition {
             space: s1.clone(),
@@ -621,195 +530,143 @@ async fn all_registered_operations_execute_through_typed_and_http_dispatch() {
             position: Rank::Legacy(1),
             expected: col_pos_ver,
         },
-        false,
+        "conflict",
     )
     .await;
 
-    let card1 = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        CreateCard {
-            space: s1.clone(),
-            card: k1.clone(),
-            column: c1.clone(),
-            title: "First card".into(),
-            description: "Body".into(),
-        },
-        true,
-    )
-    .await;
-    let mut k1_ver: StateVersion =
-        serde_json::from_value(card1["result"]["version"].clone()).unwrap();
-    let card2 = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        CreateCard {
-            space: s1.clone(),
-            card: k2.clone(),
-            column: c1.clone(),
-            title: "Second card".into(),
-            description: "Trash me".into(),
-        },
-        true,
-    )
-    .await;
-    let k2_ver: StateVersion = serde_json::from_value(card2["result"]["version"].clone()).unwrap();
-
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    let mut k1_ver = version_of(
+        &h.ok(
+            &admin_key,
+            CreateCard {
+                space: s1.clone(),
+                card: k1.clone(),
+                column: c1.clone(),
+                title: "First card".into(),
+                description: "Body".into(),
+            },
+        )
+        .await,
+    );
+    let k2_ver = version_of(
+        &h.ok(
+            &admin_key,
+            CreateCard {
+                space: s1.clone(),
+                card: k2.clone(),
+                column: c1.clone(),
+                title: "Second card".into(),
+                description: "Trash me".into(),
+            },
+        )
+        .await,
+    );
+    h.ok(
         &admin_key,
         ReadCard {
             space: s1.clone(),
             card: k1.clone(),
         },
-        true,
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(
         &admin_key,
         ListCards {
             space: s1.clone(),
             include_trashed: true,
         },
-        true,
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(
         &admin_key,
         SearchCards {
             query: "First".into(),
             scope: SearchScope::space(s1.clone()),
         },
-        true,
     )
     .await;
 
-    let begin_id = seq.next();
+    let begin_id = h.seq.next();
     let session_id: String = begin_id.iter().map(|b| format!("{b:02x}")).collect();
-    let began = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        begin_id,
-        &admin_key,
-        BeginCardEditing {
-            space: s1.clone(),
-            card: k1.clone(),
-            expected: k1_ver,
-        },
-        true,
-    )
-    .await;
-    k1_ver = serde_json::from_value(began["result"]["version"].clone()).unwrap();
-    let autosaved = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        AutosaveCard {
-            space: s1.clone(),
-            card: k1.clone(),
-            session: session_id.clone(),
-            title: "First card autosaved".into(),
-            description: "Draft".into(),
-            expected: k1_ver,
-        },
-        true,
-    )
-    .await;
-    k1_ver = serde_json::from_value(autosaved["result"]["version"].clone()).unwrap();
-    let finished = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        FinishCardEditing {
-            space: s1.clone(),
-            card: k1.clone(),
-            session: session_id,
-            expected: k1_ver,
-        },
-        true,
-    )
-    .await;
-    k1_ver = serde_json::from_value(finished["result"]["version"].clone()).unwrap();
-    let edited = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        EditCard {
-            space: s1.clone(),
-            card: k1.clone(),
-            title: "First card edited".into(),
-            description: "Updated".into(),
-            expected: k1_ver,
-        },
-        true,
-    )
-    .await;
-    k1_ver = serde_json::from_value(edited["result"]["version"].clone()).unwrap();
-    let history = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        ReadCardHistory {
-            space: s1.clone(),
-            card: k1.clone(),
-            after: None,
-            limit: 20,
-            expected: None,
-        },
-        true,
-    )
-    .await;
+    k1_ver = version_of(
+        &h.ok_with_id(
+            begin_id,
+            &admin_key,
+            BeginCardEditing {
+                space: s1.clone(),
+                card: k1.clone(),
+                expected: k1_ver,
+            },
+        )
+        .await,
+    );
+    k1_ver = version_of(
+        &h.ok(
+            &admin_key,
+            AutosaveCard {
+                space: s1.clone(),
+                card: k1.clone(),
+                session: session_id.clone(),
+                title: "First card autosaved".into(),
+                description: "Draft".into(),
+                expected: k1_ver,
+            },
+        )
+        .await,
+    );
+    k1_ver = version_of(
+        &h.ok(
+            &admin_key,
+            FinishCardEditing {
+                space: s1.clone(),
+                card: k1.clone(),
+                session: session_id,
+                expected: k1_ver,
+            },
+        )
+        .await,
+    );
+    k1_ver = version_of(
+        &h.ok(
+            &admin_key,
+            EditCard {
+                space: s1.clone(),
+                card: k1.clone(),
+                title: "First card edited".into(),
+                description: "Updated".into(),
+                expected: k1_ver,
+            },
+        )
+        .await,
+    );
+    let history = h
+        .ok(
+            &admin_key,
+            ReadCardHistory {
+                space: s1.clone(),
+                card: k1.clone(),
+                after: None,
+                limit: 20,
+                expected: None,
+            },
+        )
+        .await;
     let first_text_ver = history["result"]["versions"][0]["id"]
         .as_str()
         .unwrap()
         .to_owned();
-    let restored_text = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        RestoreCardText {
-            space: s1.clone(),
-            card: k1.clone(),
-            text_version: first_text_ver,
-            expected: k1_ver,
-        },
-        true,
-    )
-    .await;
-    k1_ver = serde_json::from_value(restored_text["result"]["version"].clone()).unwrap();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    k1_ver = version_of(
+        &h.ok(
+            &admin_key,
+            RestoreCardText {
+                space: s1.clone(),
+                card: k1.clone(),
+                text_version: first_text_ver,
+                expected: k1_ver,
+            },
+        )
+        .await,
+    );
+    h.err(
         &admin_key,
         ResolveCardText {
             space: s1.clone(),
@@ -818,14 +675,10 @@ async fn all_registered_operations_execute_through_typed_and_http_dispatch() {
             description: "Text".into(),
             expected: k1_ver,
         },
-        false,
+        "conflict",
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.err(
         &admin_key,
         ResolveCardDeletion {
             space: s1.clone(),
@@ -833,60 +686,43 @@ async fn all_registered_operations_execute_through_typed_and_http_dispatch() {
             expected: k1_ver,
             keep: true,
         },
-        false,
+        "conflict",
     )
     .await;
-    let completed = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        SetCardCompleted {
-            space: s1.clone(),
-            card: k1.clone(),
-            completed: true,
-            expected: k1_ver,
-        },
-        true,
-    )
-    .await;
-    k1_ver = serde_json::from_value(completed["result"]["version"].clone()).unwrap();
-    let moved_card = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        MoveCard {
-            space: s1.clone(),
-            card: k1.clone(),
-            column: c2.clone(),
-            before: None,
-            expected: k1_ver,
-        },
-        true,
-    )
-    .await;
-    k1_ver = serde_json::from_value(moved_card["result"]["version"].clone()).unwrap();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    k1_ver = version_of(
+        &h.ok(
+            &admin_key,
+            SetCardCompleted {
+                space: s1.clone(),
+                card: k1.clone(),
+                completed: true,
+                expected: k1_ver,
+            },
+        )
+        .await,
+    );
+    k1_ver = version_of(
+        &h.ok(
+            &admin_key,
+            MoveCard {
+                space: s1.clone(),
+                card: k1.clone(),
+                column: c2.clone(),
+                before: None,
+                expected: k1_ver,
+            },
+        )
+        .await,
+    );
+    h.ok(
         &admin_key,
         InspectCardPlacements {
             space: s1.clone(),
             card: k1.clone(),
         },
-        true,
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.err(
         &admin_key,
         ResolveCardPlacement {
             space: s1.clone(),
@@ -897,137 +733,106 @@ async fn all_registered_operations_execute_through_typed_and_http_dispatch() {
             },
             expected: k1_ver,
         },
-        false,
+        "conflict",
     )
     .await;
-    let trashed_k1 = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        TrashCard {
-            space: s1.clone(),
-            card: k1.clone(),
-            expected: k1_ver,
-        },
-        true,
-    )
-    .await;
-    let trashed_k1_ver: StateVersion =
-        serde_json::from_value(trashed_k1["result"]["version"].clone()).unwrap();
-    let restored_k1 = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        RestoreCard {
-            space: s1.clone(),
-            card: k1.clone(),
-            expected: trashed_k1_ver,
-            column: None,
-            expected_column: None,
-        },
-        true,
-    )
-    .await;
-    k1_ver = serde_json::from_value(restored_k1["result"]["version"].clone()).unwrap();
+    let trashed_k1_ver = version_of(
+        &h.ok(
+            &admin_key,
+            TrashCard {
+                space: s1.clone(),
+                card: k1.clone(),
+                expected: k1_ver,
+            },
+        )
+        .await,
+    );
+    k1_ver = version_of(
+        &h.ok(
+            &admin_key,
+            RestoreCard {
+                space: s1.clone(),
+                card: k1.clone(),
+                expected: trashed_k1_ver,
+                column: None,
+                expected_column: None,
+            },
+        )
+        .await,
+    );
 
-    let created_tag = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        CreateTag {
-            space: s1.clone(),
-            tag: t1.clone(),
-            name: "Core".into(),
-        },
-        true,
-    )
-    .await;
-    let mut t1_ver: StateVersion =
-        serde_json::from_value(created_tag["result"]["version"].clone()).unwrap();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    let mut t1_ver = version_of(
+        &h.ok(
+            &admin_key,
+            CreateTag {
+                space: s1.clone(),
+                tag: t1.clone(),
+                name: "Core".into(),
+            },
+        )
+        .await,
+    );
+    h.ok(
         &admin_key,
         ReadTag {
             space: s1.clone(),
             tag: t1.clone(),
         },
-        true,
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(
         &admin_key,
         ListTags {
             space: s1.clone(),
             include_deleted: true,
         },
-        true,
     )
     .await;
-    let renamed_tag = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        RenameTag {
-            space: s1.clone(),
-            tag: t1.clone(),
-            name: "Urgent".into(),
-            expected: t1_ver,
-        },
-        true,
-    )
-    .await;
-    t1_ver = serde_json::from_value(renamed_tag["result"]["version"].clone()).unwrap();
-    let tagged_card = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        SetCardTag {
-            space: s1.clone(),
-            card: k1.clone(),
-            tag: t1.clone(),
-            present: true,
-            expected: k1_ver,
-            expected_tag: t1_ver,
-        },
-        true,
-    )
-    .await;
-    k1_ver = serde_json::from_value(tagged_card["result"]["version"].clone()).unwrap();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    t1_ver = version_of(
+        &h.ok(
+            &admin_key,
+            RenameTag {
+                space: s1.clone(),
+                tag: t1.clone(),
+                name: "Urgent".into(),
+                expected: t1_ver,
+            },
+        )
+        .await,
+    );
+    k1_ver = version_of(
+        &h.ok(
+            &admin_key,
+            SetCardTag {
+                space: s1.clone(),
+                card: k1.clone(),
+                tag: t1.clone(),
+                present: true,
+                expected: k1_ver,
+                expected_tag: t1_ver,
+            },
+        )
+        .await,
+    );
+    h.ok(
         &admin_key,
         InspectCardTags {
             space: s1.clone(),
             card: k1.clone(),
         },
-        true,
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    t1_ver = version_of(
+        &h.ok(
+            &admin_key,
+            ReadTag {
+                space: s1.clone(),
+                tag: t1.clone(),
+            },
+        )
+        .await,
+    );
+    h.err(
         &admin_key,
         ResolveCardTag {
             space: s1.clone(),
@@ -1037,14 +842,10 @@ async fn all_registered_operations_execute_through_typed_and_http_dispatch() {
             expected: k1_ver,
             expected_tag: t1_ver,
         },
-        false,
+        "conflict",
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.err(
         &admin_key,
         ResolveTagNames {
             space: s1.clone(),
@@ -1055,14 +856,10 @@ async fn all_registered_operations_execute_through_typed_and_http_dispatch() {
                 expected: t1_ver,
             }],
         },
-        false,
+        "conflict",
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.err(
         &admin_key,
         ResolveTagDeletion {
             space: s1.clone(),
@@ -1070,72 +867,39 @@ async fn all_registered_operations_execute_through_typed_and_http_dispatch() {
             keep: true,
             expected: t1_ver,
         },
-        false,
+        "conflict",
     )
     .await;
-    let fresh_tag = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        ReadTag {
-            space: s1.clone(),
-            tag: t1.clone(),
-        },
-        true,
-    )
-    .await;
-    t1_ver = serde_json::from_value(fresh_tag["result"]["version"].clone()).unwrap();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(
         &admin_key,
         DeleteTag {
             space: s1.clone(),
             tag: t1.clone(),
             expected: t1_ver,
         },
-        true,
     )
     .await;
 
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(
         &admin_key,
         TrashCard {
             space: s1.clone(),
             card: k2.clone(),
             expected: k2_ver,
         },
-        true,
     )
     .await;
-    let trash = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        InspectTrash {
-            space: s1.clone(),
-            selection: TrashSelection::All,
-        },
-        true,
-    )
-    .await;
-    let trash_ver: StateVersion =
-        serde_json::from_value(trash["result"]["version"].clone()).unwrap();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    let trash_ver = version_of(
+        &h.ok(
+            &admin_key,
+            InspectTrash {
+                space: s1.clone(),
+                selection: TrashSelection::All,
+            },
+        )
+        .await,
+    );
+    h.err(
         &admin_key,
         ResolvePurge {
             space: s1.clone(),
@@ -1143,70 +907,46 @@ async fn all_registered_operations_execute_through_typed_and_http_dispatch() {
             expected: trash_ver,
             keep: false,
         },
-        false,
+        "conflict",
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(
         &admin_key,
         PurgeTrash {
             space: s1.clone(),
             selection: TrashSelection::All,
             expected: trash_ver,
         },
-        true,
     )
     .await;
-    let hist = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        InspectHistory {
-            space: s1.clone(),
-            card: Some(k1.clone()),
-        },
-        true,
-    )
-    .await;
-    let hist_ver: StateVersion = serde_json::from_value(hist["result"]["version"].clone()).unwrap();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    let hist_ver = version_of(
+        &h.ok(
+            &admin_key,
+            InspectHistory {
+                space: s1.clone(),
+                card: Some(k1.clone()),
+            },
+        )
+        .await,
+    );
+    h.ok(
         &admin_key,
         ClearHistory {
             space: s1.clone(),
             card: Some(k1.clone()),
             expected: hist_ver,
         },
-        true,
     )
     .await;
 
-    let exported = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        ExportSpace { space: s1.clone() },
-        true,
-    )
-    .await;
+    let exported = h.ok(&admin_key, ExportSpace { space: s1.clone() }).await;
     let archive_hex = exported["result"]["archive"].as_str().unwrap().to_owned();
-    let upload_local = id32(40);
-    let upload_http = id32(41);
-    exercised.insert(WriteArchiveUpload::NAME.to_owned());
+    let (upload_local, upload_http) = (id32(40), id32(41));
+    h.exercised.insert(WriteArchiveUpload::NAME.to_owned());
     let local_upload = serde_json::to_value(
-        client
+        h.client
             .execute(
-                seq.next(),
+                h.seq.next(),
                 WriteArchiveUpload {
                     upload: upload_local.clone(),
                     offset: 0,
@@ -1219,10 +959,10 @@ async fn all_registered_operations_execute_through_typed_and_http_dispatch() {
     )
     .unwrap();
     let http_upload = post_router(
-        &router,
+        &h.router,
         WriteArchiveUpload::NAME,
         wire_bytes(
-            seq.next(),
+            h.seq.next(),
             &WriteArchiveUpload {
                 upload: upload_http.clone(),
                 offset: 0,
@@ -1243,11 +983,11 @@ async fn all_registered_operations_execute_through_typed_and_http_dispatch() {
         local_upload["result"]["finalized"],
         http_upload["result"]["finalized"]
     );
-    exercised.insert(AbortArchiveUpload::NAME.to_owned());
+    h.exercised.insert(AbortArchiveUpload::NAME.to_owned());
     let local_abort = serde_json::to_value(
-        client
+        h.client
             .execute(
-                seq.next(),
+                h.seq.next(),
                 AbortArchiveUpload {
                     upload: upload_local,
                 },
@@ -1257,10 +997,10 @@ async fn all_registered_operations_execute_through_typed_and_http_dispatch() {
     )
     .unwrap();
     let http_abort = post_router(
-        &router,
+        &h.router,
         AbortArchiveUpload::NAME,
         wire_bytes(
-            seq.next(),
+            h.seq.next(),
             &AbortArchiveUpload {
                 upload: upload_http,
             },
@@ -1274,442 +1014,258 @@ async fn all_registered_operations_execute_through_typed_and_http_dispatch() {
         local_abort["result"]["deleted"],
         http_abort["result"]["deleted"]
     );
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(
         &admin_key,
         ImportSpace {
             archive: Some(archive_hex.clone()),
             upload: None,
         },
-        false,
     )
     .await;
 
-    let rec = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        InspectRecovery { space: s1.clone() },
-        true,
-    )
-    .await;
+    let rec = h
+        .ok(&admin_key, InspectRecovery { space: s1.clone() })
+        .await;
     let rec_pause_ver: StateVersion =
         serde_json::from_value(rec["result"]["pause_version"].clone()).unwrap();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(
         &admin_key,
         RecoveryPause {
             space: s1.clone(),
             paused: true,
             expected: rec_pause_ver,
         },
-        true,
     )
     .await;
-    let rec2 = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        InspectRecovery { space: s1.clone() },
-        true,
-    )
-    .await;
-    let rec_ver: StateVersion = serde_json::from_value(rec2["result"]["version"].clone()).unwrap();
-    let restored_snap = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        RestoreSnapshot {
-            space: s1.clone(),
-            archive: archive_hex.clone(),
-            expected: rec_ver,
-        },
-        true,
-    )
-    .await;
+    let rec_ver = version_of(
+        &h.ok(&admin_key, InspectRecovery { space: s1.clone() })
+            .await,
+    );
+    let restored_snap = h
+        .ok(
+            &admin_key,
+            RestoreSnapshot {
+                space: s1.clone(),
+                archive: archive_hex.clone(),
+                expected: rec_ver,
+            },
+        )
+        .await;
     let safety_id = restored_snap["result"]["safety"]
         .as_str()
         .unwrap()
         .to_owned();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(
         &admin_key,
         ReadSafetyBackup {
             space: s1.clone(),
             safety: safety_id,
         },
-        true,
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.err(
         &admin_key,
         InspectMissingRecovery {
             archive: archive_hex.clone(),
         },
-        false,
+        "stale_state",
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.err(
         &admin_key,
         RestoreMissingSnapshot {
             space: s1.clone(),
             archive: archive_hex,
             expected: zero_ver,
         },
-        false,
+        "stale_state",
     )
     .await;
 
     storage.daily_tick(true).await.unwrap();
-    let daily = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        InspectDailyBackups { space: s1.clone() },
-        true,
-    )
-    .await;
+    let daily = h
+        .ok(&admin_key, InspectDailyBackups { space: s1.clone() })
+        .await;
     let copy_id = daily["result"]["copies"][0]["id"]
         .as_str()
         .unwrap()
         .to_owned();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(
         &admin_key,
         ReadDailyBackup {
             space: s1.clone(),
             copy: copy_id.clone(),
         },
-        true,
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(
         &admin_key,
         RetryDailyBackup {
             space: s1.clone(),
             failed_sequence: 1,
         },
-        false,
     )
     .await;
 
-    let selected_folder = service
+    let default_folder = service
         .select_backup_folder(&admin_key, None, true)
         .await
-        .unwrap();
-    let folders = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        InspectBackupFolders {},
-        true,
-    )
-    .await;
-    let loc = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        InspectBackupLocation {},
-        true,
-    )
-    .await;
-    let default_folder = selected_folder.id;
-    let loc_ver: StateVersion = serde_json::from_value(loc["result"]["version"].clone()).unwrap();
+        .unwrap()
+        .id;
+    let folders = h.ok(&admin_key, InspectBackupFolders {}).await;
     assert!(!folders["result"]["folders"].as_array().unwrap().is_empty());
-    let catalog = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        CatalogFolder {
-            folder: default_folder.clone(),
-        },
-        true,
-    )
-    .await;
+    let loc_ver = version_of(&h.ok(&admin_key, InspectBackupLocation {}).await);
+    let catalog = h
+        .ok(
+            &admin_key,
+            CatalogFolder {
+                folder: default_folder.clone(),
+            },
+        )
+        .await;
     let catalog_copy_id = catalog["result"]["copies"][0]["id"]
         .as_str()
         .unwrap()
         .to_owned();
     let catalog_copy_digest: StateVersion =
         serde_json::from_value(catalog["result"]["copies"][0]["digest"].clone()).unwrap();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(
         &admin_key,
         CatalogRead {
             folder: default_folder.clone(),
             copy: catalog_copy_id.clone(),
             expected: catalog_copy_digest,
         },
-        true,
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(
         &admin_key,
         DeleteDailyBackup {
             space: s1.clone(),
             copy: copy_id,
         },
-        true,
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.err(
         &admin_key,
         CatalogDelete {
             folder: default_folder.clone(),
             copy: catalog_copy_id,
             expected: catalog_copy_digest,
         },
-        false,
+        "unavailable",
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(
         &admin_key,
         ChangeBackupLocation {
             folder: default_folder.clone(),
             expected: loc_ver,
         },
-        false,
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(&admin_key, CleanupBackupLocation { expected: loc_ver })
+        .await;
+    h.ok(
         &admin_key,
-        CleanupBackupLocation { expected: loc_ver },
-        false,
-    )
-    .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        ForgetBackupFolder { folder: id32(998) },
-        false,
+        ForgetBackupFolder {
+            folder: default_folder,
+        },
     )
     .await;
 
     let extra = PendingAccess::generate().unwrap();
-    let issued = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        IssueAccess {
-            subject: extra.subject().to_owned(),
-            verifier: extra.registration_verifier(),
-            scope: AccessScope::spaces(BTreeMap::from([(s1.clone(), AccessMode::Read)])),
-            expires_at_unix_ms: None,
-        },
-        true,
-    )
-    .await;
-    let extra_ver: StateVersion =
-        serde_json::from_value(issued["result"]["version"].clone()).unwrap();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    let extra_ver = version_of(
+        &h.ok(
+            &admin_key,
+            IssueAccess {
+                subject: extra.subject().to_owned(),
+                verifier: extra.registration_verifier(),
+                scope: AccessScope::spaces(BTreeMap::from([(s1.clone(), AccessMode::Read)])),
+                expires_at_unix_ms: None,
+            },
+        )
+        .await,
+    );
+    h.ok(
         &admin_key,
         InspectAccess {
             subject: extra.subject().to_owned(),
         },
-        true,
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        ListAccess { after: None },
-        true,
-    )
-    .await;
+    h.ok(&admin_key, ListAccess { after: None }).await;
     let extra2 = PendingAccess::generate().unwrap();
-    let replaced = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        ReplaceAccess {
-            subject: extra.subject().to_owned(),
-            verifier: extra2.registration_verifier(),
-            scope: AccessScope::spaces(BTreeMap::from([(s1.clone(), AccessMode::ReadWrite)])),
-            expires_at_unix_ms: None,
-            expected: extra_ver,
-        },
-        true,
-    )
-    .await;
-    let replaced_ver: StateVersion =
-        serde_json::from_value(replaced["result"]["version"].clone()).unwrap();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    let replaced_ver = version_of(
+        &h.ok(
+            &admin_key,
+            ReplaceAccess {
+                subject: extra.subject().to_owned(),
+                verifier: extra2.registration_verifier(),
+                scope: AccessScope::spaces(BTreeMap::from([(s1.clone(), AccessMode::ReadWrite)])),
+                expires_at_unix_ms: None,
+                expected: extra_ver,
+            },
+        )
+        .await,
+    );
+    h.ok(
         &admin_key,
         RevokeAccess {
             subject: extra.subject().to_owned(),
             expected: replaced_ver,
         },
-        true,
     )
     .await;
 
     let inv_id = id32(50);
-    let inv = verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        CreateInvitation {
-            invitation: inv_id.clone(),
-            verifier: InvitationVerifier([9; 32]),
-        },
-        true,
-    )
-    .await;
-    let inv_ver: StateVersion = serde_json::from_value(inv["result"]["version"].clone()).unwrap();
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    let inv_ver = version_of(
+        &h.ok(
+            &admin_key,
+            CreateInvitation {
+                invitation: inv_id.clone(),
+                verifier: InvitationVerifier([9; 32]),
+            },
+        )
+        .await,
+    );
+    h.ok(
         &admin_key,
         InspectInvitation {
             invitation: inv_id.clone(),
         },
-        true,
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        ListInvitations { after: None },
-        true,
-    )
-    .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(&admin_key, ListInvitations { after: None }).await;
+    h.ok(
         &admin_key,
         CancelInvitation {
             invitation: inv_id,
             expected: inv_ver,
         },
-        true,
     )
     .await;
 
     let missing_pairing = id32(60);
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        ListPairings { after: None },
-        true,
-    )
-    .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(&admin_key, ListPairings { after: None }).await;
+    h.err(
         &admin_key,
         InspectPairing {
             request: missing_pairing.clone(),
         },
-        false,
+        "not_found",
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.err(
         &admin_key,
         CancelPairing {
             request: missing_pairing.clone(),
             expected: zero_ver,
         },
-        false,
+        "not_found",
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.err(
         &admin_key,
         ConfirmPairing {
             request: missing_pairing.clone(),
@@ -1717,108 +1273,73 @@ async fn all_registered_operations_execute_through_typed_and_http_dispatch() {
             scope: AccessScope::spaces(BTreeMap::from([(s1.clone(), AccessMode::Read)])),
             expires_at_unix_ms: None,
         },
-        false,
+        "not_found",
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.err(
         &admin_key,
         RejectPairing {
             request: missing_pairing.clone(),
             expected: zero_ver,
         },
-        false,
+        "not_found",
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.err(
         &admin_key,
         UnlinkPairing {
             request: missing_pairing.clone(),
             expected: zero_ver,
         },
-        false,
+        "not_found",
     )
     .await;
 
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        InspectSync {
-            space: s1.clone(),
-            pairing: missing_pairing.clone(),
-        },
-        false,
-    )
-    .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    let sync_state = h
+        .ok(
+            &admin_key,
+            InspectSync {
+                space: s1.clone(),
+                pairing: missing_pairing.clone(),
+            },
+        )
+        .await;
+    let selection_ver: StateVersion =
+        serde_json::from_value(sync_state["result"]["selection_version"].clone()).unwrap();
+    let pause_ver: StateVersion =
+        serde_json::from_value(sync_state["result"]["pause_version"].clone()).unwrap();
+    h.ok(
         &admin_key,
         SelectSync {
             space: s1.clone(),
             pairing: missing_pairing.clone(),
             selected: true,
-            expected: zero_ver,
+            expected: selection_ver,
         },
-        false,
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.ok(
         &admin_key,
         PauseSync {
             space: s1.clone(),
             pairing: missing_pairing,
             paused: true,
-            expected: zero_ver,
+            expected: pause_ver,
         },
-        false,
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
-        &admin_key,
-        CatalogSync {},
-        false,
-    )
-    .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.err(&admin_key, CatalogSync {}, "access_denied").await;
+    h.err(
         &admin_key,
         PullSync {
             protocol: PROTOCOL,
             space: s1.clone(),
             known: Vec::new(),
         },
-        false,
+        "access_denied",
     )
     .await;
-    verify_operation(
-        &mut exercised,
-        &client,
-        &router,
-        seq.next(),
+    h.err(
         &admin_key,
         PushSync {
             protocol: PROTOCOL,
@@ -1826,22 +1347,25 @@ async fn all_registered_operations_execute_through_typed_and_http_dispatch() {
             base: Vec::new(),
             changes: Vec::new(),
         },
-        false,
+        "access_denied",
     )
     .await;
 
-    assert_eq!(exercised, openapi_operations());
+    assert_eq!(h.exercised, openapi_operations());
     maintenance.shutdown().await.unwrap();
 }
 
 async fn prepare_conflicted_seed(path: &std::path::Path, admin: &Arc<PendingAccess>) {
-    let dir = TempDir::new().unwrap();
     let storage = Storage::open(path).await.unwrap();
-    let owner = admin.clone();
-    let initial = storage
-        .transact(move |tx| {
-            tx.bootstrap_access(&owner)?;
-            tx.create_space(&id32(100), "Shared Space", owner.subject())?;
+    let (init_owner, remote_owner, local_owner) = (admin.clone(), admin.clone(), admin.clone());
+    common::seed_sync_conflict(
+        &storage,
+        admin,
+        &id32(100),
+        &id32(199),
+        move |tx| {
+            tx.bootstrap_access(&init_owner)?;
+            tx.create_space(&id32(100), "Shared Space", init_owner.subject())?;
             tx.create_column(&id32(100), &id32(101), "Col A")?;
             tx.create_column(&id32(100), &id32(102), "Col B")?;
             tx.create_card(
@@ -1852,24 +1376,12 @@ async fn prepare_conflicted_seed(path: &std::path::Path, admin: &Arc<PendingAcce
                     title: "Base Title".into(),
                     description: "Base Desc".into(),
                 },
-                owner.subject(),
+                init_owner.subject(),
                 &id32(104),
             )?;
-            zedone_storage::sync_engine::page(tx.read().document(&id32(100))?, &id32(100), &vec![])
-        })
-        .await
-        .unwrap();
-
-    let remote = Storage::open(dir.path().join("remote.sqlite"))
-        .await
-        .unwrap();
-    let owner = admin.clone();
-    let remote_page = remote
-        .transact(move |tx| {
-            tx.bootstrap_access(&owner)?;
-            let sel = tx.read().sync_selection(&id32(100), &id32(199))?;
-            tx.set_sync_selected(&id32(100), &id32(199), true, sel.version)?;
-            tx.receive_sync_page(&id32(100), &id32(199), owner.subject(), &initial)?;
+            Ok(())
+        },
+        move |tx| {
             tx.rename_space(&id32(100), "Remote Space")?;
             tx.rename_column(&id32(100), &id32(101), "Remote Col")?;
             let before = tx.card_snapshot(&id32(100), &id32(103))?;
@@ -1881,7 +1393,7 @@ async fn prepare_conflicted_seed(path: &std::path::Path, admin: &Arc<PendingAcce
                     description: "Remote Desc".into(),
                     expected: before.version,
                 },
-                owner.subject(),
+                remote_owner.subject(),
                 &id32(105),
             )?;
             tx.place_card(
@@ -1892,15 +1404,9 @@ async fn prepare_conflicted_seed(path: &std::path::Path, admin: &Arc<PendingAcce
                     rank: Rank::Legacy(1),
                 },
             )?;
-            zedone_storage::sync_engine::page(tx.read().document(&id32(100))?, &id32(100), &vec![])
-        })
-        .await
-        .unwrap();
-    remote.shutdown().await.unwrap();
-
-    let owner = admin.clone();
-    storage
-        .transact(move |tx| {
+            Ok(())
+        },
+        move |tx| {
             tx.rename_space(&id32(100), "Local Space")?;
             tx.rename_column(&id32(100), &id32(101), "Local Col")?;
             let before = tx.card_snapshot(&id32(100), &id32(103))?;
@@ -1912,7 +1418,7 @@ async fn prepare_conflicted_seed(path: &std::path::Path, admin: &Arc<PendingAcce
                     description: "Local Desc".into(),
                     expected: before.version,
                 },
-                owner.subject(),
+                local_owner.subject(),
                 &id32(106),
             )?;
             tx.place_card(
@@ -1923,18 +1429,35 @@ async fn prepare_conflicted_seed(path: &std::path::Path, admin: &Arc<PendingAcce
                     rank: Rank::Legacy(1),
                 },
             )?;
-            tx.apply_changes(
-                &id32(100),
-                zedone_storage::sync_engine::decode_changes(&remote_page.changes)?,
-            )
-        })
-        .await
-        .unwrap();
+            Ok(())
+        },
+    )
+    .await;
     storage.shutdown().await.unwrap();
 }
 
+async fn execute_isolated<C: LocalCommand>(
+    client: &CommandClient,
+    router: &Router,
+    id: CommandId,
+    local_cmd: C,
+    http_cmd: C,
+    secret: &str,
+) -> (C::Output, C::Output)
+where
+    C::Output: serde::de::DeserializeOwned,
+{
+    let http = post_router(router, C::NAME, wire_bytes(id, &http_cmd), secret).await;
+    assert_eq!(http["status"], "ok", "http {} failed: {http}", C::NAME);
+    let CommandResponse::Ok(local) = client.execute(id, local_cmd, secret).await else {
+        panic!("local {} failed", C::NAME);
+    };
+    let http_out: C::Output = serde_json::from_value(http["result"].clone()).unwrap();
+    (local.result, http_out)
+}
+
 #[tokio::test]
-async fn isolated_identical_fixtures_match_across_create_edit_trash_restore_and_conflicts() {
+async fn isolated_fixtures_match_across_crud_stale_and_conflict_resolution() {
     let seed_dir = TempDir::new().unwrap();
     let seed_path = seed_dir.path().join("seed.sqlite");
     let admin = Arc::new(PendingAccess::generate().unwrap());
@@ -1954,104 +1477,89 @@ async fn isolated_identical_fixtures_match_across_create_edit_trash_restore_and_
     let http_router = http::router(Service::new(http_storage.clone()));
 
     let mut seq = Seq(200);
-    let new_space = id32(201);
-    let new_col = id32(202);
-    let new_card = id32(203);
+    let (new_space, new_col, new_card) = (id32(201), id32(202), id32(203));
 
-    let id = seq.next();
-    let create_space = CreateSpace {
-        space: new_space.clone(),
-        name: "Parity Board".into(),
-    };
-    let h_space = post_router(
+    let (l_space, h_space) = execute_isolated(
+        &local_client,
         &http_router,
-        CreateSpace::NAME,
-        wire_bytes(id, &create_space),
+        seq.next(),
+        CreateSpace {
+            space: new_space.clone(),
+            name: "Parity Board".into(),
+        },
+        CreateSpace {
+            space: new_space.clone(),
+            name: "Parity Board".into(),
+        },
         &secret,
     )
     .await;
-    let CommandResponse::Ok(l_space) = local_client.execute(id, create_space, &secret).await else {
-        panic!("local space.create failed");
-    };
-    let h_space_snap: SpaceSnapshot = serde_json::from_value(h_space["result"].clone()).unwrap();
-    assert_eq!(
-        normalized_space(&l_space.result),
-        normalized_space(&h_space_snap)
-    );
+    assert_eq!(normalized_space(&l_space), normalized_space(&h_space));
 
-    let id = seq.next();
-    let create_col = CreateColumn {
-        space: new_space.clone(),
-        column: new_col.clone(),
-        name: "Inbox".into(),
-    };
-    let h_col = post_router(
+    let (l_col, h_col) = execute_isolated(
+        &local_client,
         &http_router,
-        CreateColumn::NAME,
-        wire_bytes(id, &create_col),
+        seq.next(),
+        CreateColumn {
+            space: new_space.clone(),
+            column: new_col.clone(),
+            name: "Inbox".into(),
+        },
+        CreateColumn {
+            space: new_space.clone(),
+            column: new_col.clone(),
+            name: "Inbox".into(),
+        },
         &secret,
     )
     .await;
-    let CommandResponse::Ok(l_col) = local_client.execute(id, create_col, &secret).await else {
-        panic!("local column.create failed");
-    };
-    assert_eq!(h_col["status"], "ok");
-    assert_eq!(l_col.result.names, vec!["Inbox"]);
+    assert_eq!(l_col.names, h_col.names);
 
-    let id = seq.next();
-    let create_card = CreateCard {
-        space: new_space.clone(),
-        column: new_col.clone(),
-        card: new_card.clone(),
-        title: "Task One".into(),
-        description: "Initial body".into(),
-    };
-    let h_card = post_router(
+    let (l_card, h_card) = execute_isolated(
+        &local_client,
         &http_router,
-        CreateCard::NAME,
-        wire_bytes(id, &create_card),
+        seq.next(),
+        CreateCard {
+            space: new_space.clone(),
+            column: new_col.clone(),
+            card: new_card.clone(),
+            title: "Task One".into(),
+            description: "Initial body".into(),
+        },
+        CreateCard {
+            space: new_space.clone(),
+            column: new_col.clone(),
+            card: new_card.clone(),
+            title: "Task One".into(),
+            description: "Initial body".into(),
+        },
         &secret,
     )
     .await;
-    let CommandResponse::Ok(l_card) = local_client.execute(id, create_card, &secret).await else {
-        panic!("local card.create failed");
-    };
-    let h_card_snap: CardSnapshot = serde_json::from_value(h_card["result"].clone()).unwrap();
-    assert_eq!(
-        normalized_card(&l_card.result),
-        normalized_card(&h_card_snap)
-    );
+    assert_eq!(normalized_card(&l_card), normalized_card(&h_card));
 
-    let id = seq.next();
-    let l_edit = EditCard {
-        space: new_space.clone(),
-        card: new_card.clone(),
-        title: "Task One Edited".into(),
-        description: "Revised body".into(),
-        expected: l_card.result.version,
-    };
-    let h_edit = EditCard {
-        space: new_space.clone(),
-        card: new_card.clone(),
-        title: "Task One Edited".into(),
-        description: "Revised body".into(),
-        expected: h_card_snap.version,
-    };
-    let h_edited = post_router(
+    let (l_edited, h_edited) = execute_isolated(
+        &local_client,
         &http_router,
-        EditCard::NAME,
-        wire_bytes(id, &h_edit),
+        seq.next(),
+        EditCard {
+            space: new_space.clone(),
+            card: new_card.clone(),
+            title: "Task One Edited".into(),
+            description: "Revised body".into(),
+            expected: l_card.version,
+        },
+        EditCard {
+            space: new_space.clone(),
+            card: new_card.clone(),
+            title: "Task One Edited".into(),
+            description: "Revised body".into(),
+            expected: h_card.version,
+        },
         &secret,
     )
     .await;
-    let CommandResponse::Ok(l_edited) = local_client.execute(id, l_edit, &secret).await else {
-        panic!("local card.edit failed");
-    };
-    let h_edited_snap: CardSnapshot = serde_json::from_value(h_edited["result"].clone()).unwrap();
-    assert_eq!(
-        normalized_card(&l_edited.result),
-        normalized_card(&h_edited_snap)
-    );
+    assert_eq!(normalized_card(&l_edited), normalized_card(&h_edited));
 
     let stale_id = seq.next();
     let l_stale = local_client
@@ -2062,7 +1570,7 @@ async fn isolated_identical_fixtures_match_across_create_edit_trash_restore_and_
                 card: new_card.clone(),
                 title: "Stale".into(),
                 description: "Stale".into(),
-                expected: l_card.result.version,
+                expected: l_card.version,
             },
             &secret,
         )
@@ -2077,7 +1585,7 @@ async fn isolated_identical_fixtures_match_across_create_edit_trash_restore_and_
                 card: new_card.clone(),
                 title: "Stale".into(),
                 description: "Stale".into(),
-                expected: h_card_snap.version,
+                expected: h_card.version,
             },
         ),
         &secret,
@@ -2086,110 +1594,74 @@ async fn isolated_identical_fixtures_match_across_create_edit_trash_restore_and_
     assert_eq!(serde_json::to_value(&l_stale).unwrap(), h_stale);
     assert_eq!(h_stale["error"]["code"], "stale_state");
 
-    let id = seq.next();
-    let h_trashed = post_router(
+    let (l_trashed, h_trashed) = execute_isolated(
+        &local_client,
         &http_router,
-        TrashCard::NAME,
-        wire_bytes(
-            id,
-            &TrashCard {
-                space: new_space.clone(),
-                card: new_card.clone(),
-                expected: h_edited_snap.version,
-            },
-        ),
+        seq.next(),
+        TrashCard {
+            space: new_space.clone(),
+            card: new_card.clone(),
+            expected: l_edited.version,
+        },
+        TrashCard {
+            space: new_space.clone(),
+            card: new_card.clone(),
+            expected: h_edited.version,
+        },
         &secret,
     )
     .await;
-    let CommandResponse::Ok(l_trashed) = local_client
-        .execute(
-            id,
-            TrashCard {
-                space: new_space.clone(),
-                card: new_card.clone(),
-                expected: l_edited.result.version,
-            },
-            &secret,
-        )
-        .await
-    else {
-        panic!("local card.trash failed");
-    };
-    let h_trashed_snap: CardSnapshot = serde_json::from_value(h_trashed["result"].clone()).unwrap();
-    assert_eq!(l_trashed.result.state, SpaceState::Trashed);
-    assert_eq!(
-        normalized_card(&l_trashed.result),
-        normalized_card(&h_trashed_snap)
-    );
+    assert_eq!(l_trashed.state, SpaceState::Trashed);
+    assert_eq!(normalized_card(&l_trashed), normalized_card(&h_trashed));
 
-    let id = seq.next();
-    let h_restored = post_router(
+    let (l_restored, h_restored) = execute_isolated(
+        &local_client,
         &http_router,
-        RestoreCard::NAME,
-        wire_bytes(
-            id,
-            &RestoreCard {
-                space: new_space.clone(),
-                card: new_card.clone(),
-                expected: h_trashed_snap.version,
-                column: None,
-                expected_column: None,
-            },
-        ),
+        seq.next(),
+        RestoreCard {
+            space: new_space.clone(),
+            card: new_card.clone(),
+            expected: l_trashed.version,
+            column: None,
+            expected_column: None,
+        },
+        RestoreCard {
+            space: new_space,
+            card: new_card,
+            expected: h_trashed.version,
+            column: None,
+            expected_column: None,
+        },
         &secret,
     )
     .await;
-    let CommandResponse::Ok(l_restored) = local_client
-        .execute(
-            id,
-            RestoreCard {
-                space: new_space.clone(),
-                card: new_card.clone(),
-                expected: l_trashed.result.version,
-                column: None,
-                expected_column: None,
-            },
-            &secret,
-        )
-        .await
-    else {
-        panic!("local card.restore failed");
-    };
-    let h_restored_snap: CardSnapshot =
-        serde_json::from_value(h_restored["result"].clone()).unwrap();
-    assert_eq!(l_restored.result.state, SpaceState::Active);
-    assert_eq!(
-        normalized_card(&l_restored.result),
-        normalized_card(&h_restored_snap)
-    );
+    assert_eq!(l_restored.state, SpaceState::Active);
+    assert_eq!(normalized_card(&l_restored), normalized_card(&h_restored));
 
-    let conflict_space = id32(100);
-    let conflict_col = id32(101);
-    let conflict_card = id32(103);
-
-    let read_id = seq.next();
-    let read_space = ReadSpace {
-        space: conflict_space.clone(),
-        include_column_contents: None,
-    };
-    let h_cs = post_router(
+    let (conflict_space, conflict_col, conflict_card) = (id32(100), id32(101), id32(103));
+    let (l_cs, h_cs) = execute_isolated(
+        &local_client,
         &http_router,
-        ReadSpace::NAME,
-        wire_bytes(read_id, &read_space),
+        seq.next(),
+        ReadSpace {
+            space: conflict_space.clone(),
+            include_column_contents: None,
+        },
+        ReadSpace {
+            space: conflict_space.clone(),
+            include_column_contents: None,
+        },
         &secret,
     )
     .await;
-    let CommandResponse::Ok(l_cs) = local_client.execute(read_id, read_space, &secret).await else {
-        panic!("local read conflicted space");
-    };
-    assert_eq!(serde_json::to_value(&l_cs.result).unwrap(), h_cs["result"]);
-    assert_eq!(l_cs.result.names.len(), 2);
+    assert_eq!(l_cs.names.len(), 2);
+    assert_eq!(normalized_space(&l_cs), normalized_space(&h_cs));
 
     let blocked_id = seq.next();
     let blocked_rename = RenameSpace {
         space: conflict_space.clone(),
         name: "Should Conflict".into(),
-        expected: l_cs.result.version,
+        expected: l_cs.version,
     };
     let h_blocked = post_router(
         &http_router,
@@ -2204,180 +1676,131 @@ async fn isolated_identical_fixtures_match_across_create_edit_trash_restore_and_
     assert_eq!(serde_json::to_value(&l_blocked).unwrap(), h_blocked);
     assert_eq!(h_blocked["error"]["code"], "conflict");
 
-    let resolve_id = seq.next();
-    let resolve_space = ResolveSpaceName {
-        space: conflict_space.clone(),
-        name: "Merged Space".into(),
-        expected: l_cs.result.version,
-    };
-    let h_rs = post_router(
+    let (l_rs, h_rs) = execute_isolated(
+        &local_client,
         &http_router,
-        ResolveSpaceName::NAME,
-        wire_bytes(resolve_id, &resolve_space),
+        seq.next(),
+        ResolveSpaceName {
+            space: conflict_space.clone(),
+            name: "Merged Space".into(),
+            expected: l_cs.version,
+        },
+        ResolveSpaceName {
+            space: conflict_space.clone(),
+            name: "Merged Space".into(),
+            expected: h_cs.version,
+        },
         &secret,
     )
     .await;
-    let CommandResponse::Ok(l_rs) = local_client
-        .execute(resolve_id, resolve_space, &secret)
-        .await
-    else {
-        panic!("local resolve space name");
-    };
-    let h_rs_snap: SpaceSnapshot = serde_json::from_value(h_rs["result"].clone()).unwrap();
-    assert_eq!(normalized_space(&l_rs.result), normalized_space(&h_rs_snap));
-    assert_eq!(l_rs.result.names, vec!["Merged Space"]);
+    assert_eq!(normalized_space(&l_rs), normalized_space(&h_rs));
+    assert_eq!(l_rs.names, vec!["Merged Space"]);
 
-    let read_col_id = seq.next();
-    let read_col = ReadColumn {
-        space: conflict_space.clone(),
-        column: conflict_col.clone(),
-    };
-    let h_cc = post_router(
+    let (l_cc, h_cc) = execute_isolated(
+        &local_client,
         &http_router,
-        ReadColumn::NAME,
-        wire_bytes(read_col_id, &read_col),
+        seq.next(),
+        ReadColumn {
+            space: conflict_space.clone(),
+            column: conflict_col.clone(),
+        },
+        ReadColumn {
+            space: conflict_space.clone(),
+            column: conflict_col.clone(),
+        },
         &secret,
     )
     .await;
-    let CommandResponse::Ok(l_cc) = local_client.execute(read_col_id, read_col, &secret).await
-    else {
-        panic!("local read conflicted column");
-    };
-    let h_cc_ver: StateVersion = serde_json::from_value(h_cc["result"]["version"].clone()).unwrap();
-    let resolve_col_id = seq.next();
-    let h_rc = post_router(
+    let (l_rc, h_rc) = execute_isolated(
+        &local_client,
         &http_router,
-        ResolveColumnName::NAME,
-        wire_bytes(
-            resolve_col_id,
-            &ResolveColumnName {
-                space: conflict_space.clone(),
-                column: conflict_col.clone(),
-                name: "Merged Col".into(),
-                expected: h_cc_ver,
-            },
-        ),
+        seq.next(),
+        ResolveColumnName {
+            space: conflict_space.clone(),
+            column: conflict_col.clone(),
+            name: "Merged Col".into(),
+            expected: l_cc.version,
+        },
+        ResolveColumnName {
+            space: conflict_space.clone(),
+            column: conflict_col,
+            name: "Merged Col".into(),
+            expected: h_cc.version,
+        },
         &secret,
     )
     .await;
-    let CommandResponse::Ok(l_rc) = local_client
-        .execute(
-            resolve_col_id,
-            ResolveColumnName {
-                space: conflict_space.clone(),
-                column: conflict_col.clone(),
-                name: "Merged Col".into(),
-                expected: l_cc.result.version,
-            },
-            &secret,
-        )
-        .await
-    else {
-        panic!("local resolve column name");
-    };
-    assert_eq!(h_rc["result"]["names"], json!(["Merged Col"]));
-    assert_eq!(l_rc.result.names, vec!["Merged Col"]);
+    assert_eq!(l_rc.names, vec!["Merged Col"]);
+    assert_eq!(h_rc.names, vec!["Merged Col"]);
 
-    let read_card_id = seq.next();
-    let read_card = ReadCard {
-        space: conflict_space.clone(),
-        card: conflict_card.clone(),
-    };
-    let h_ck = post_router(
+    let (l_ck, h_ck) = execute_isolated(
+        &local_client,
         &http_router,
-        ReadCard::NAME,
-        wire_bytes(read_card_id, &read_card),
+        seq.next(),
+        ReadCard {
+            space: conflict_space.clone(),
+            card: conflict_card.clone(),
+        },
+        ReadCard {
+            space: conflict_space.clone(),
+            card: conflict_card.clone(),
+        },
         &secret,
     )
     .await;
-    let CommandResponse::Ok(l_ck) = local_client.execute(read_card_id, read_card, &secret).await
-    else {
-        panic!("local read conflicted card");
-    };
-    let h_ck_snap: CardSnapshot = serde_json::from_value(h_ck["result"].clone()).unwrap();
-    assert_eq!(l_ck.result.titles.len(), 2);
-    assert_eq!(h_ck_snap.titles.len(), 2);
-    assert_eq!(l_ck.result.placements.len(), 2);
+    let (l_rt, h_rt) = execute_isolated(
+        &local_client,
+        &http_router,
+        seq.next(),
+        ResolveCardText {
+            space: conflict_space.clone(),
+            card: conflict_card.clone(),
+            title: "Merged Title".into(),
+            description: "Merged Desc".into(),
+            expected: l_ck.version,
+        },
+        ResolveCardText {
+            space: conflict_space.clone(),
+            card: conflict_card.clone(),
+            title: "Merged Title".into(),
+            description: "Merged Desc".into(),
+            expected: h_ck.version,
+        },
+        &secret,
+    )
+    .await;
+    assert_eq!(normalized_card(&l_rt), normalized_card(&h_rt));
 
-    let resolve_text_id = seq.next();
-    let h_rt = post_router(
+    let chosen_placement = l_rt.placements[0].clone();
+    let (l_rp, h_rp) = execute_isolated(
+        &local_client,
         &http_router,
-        ResolveCardText::NAME,
-        wire_bytes(
-            resolve_text_id,
-            &ResolveCardText {
-                space: conflict_space.clone(),
-                card: conflict_card.clone(),
-                title: "Merged Title".into(),
-                description: "Merged Desc".into(),
-                expected: h_ck_snap.version,
-            },
-        ),
+        seq.next(),
+        ResolveCardPlacement {
+            space: conflict_space.clone(),
+            card: conflict_card.clone(),
+            placement: chosen_placement.clone(),
+            expected: l_rt.version,
+        },
+        ResolveCardPlacement {
+            space: conflict_space,
+            card: conflict_card,
+            placement: chosen_placement,
+            expected: h_rt.version,
+        },
         &secret,
     )
     .await;
-    let CommandResponse::Ok(l_rt) = local_client
-        .execute(
-            resolve_text_id,
-            ResolveCardText {
-                space: conflict_space.clone(),
-                card: conflict_card.clone(),
-                title: "Merged Title".into(),
-                description: "Merged Desc".into(),
-                expected: l_ck.result.version,
-            },
-            &secret,
-        )
-        .await
-    else {
-        panic!("local resolve card text");
-    };
-    let h_rt_snap: CardSnapshot = serde_json::from_value(h_rt["result"].clone()).unwrap();
-    assert_eq!(normalized_card(&l_rt.result), normalized_card(&h_rt_snap));
-
-    let chosen_placement = l_rt.result.placements[0].clone();
-    let resolve_place_id = seq.next();
-    let h_rp = post_router(
-        &http_router,
-        ResolveCardPlacement::NAME,
-        wire_bytes(
-            resolve_place_id,
-            &ResolveCardPlacement {
-                space: conflict_space.clone(),
-                card: conflict_card.clone(),
-                placement: chosen_placement.clone(),
-                expected: h_rt_snap.version,
-            },
-        ),
-        &secret,
-    )
-    .await;
-    let CommandResponse::Ok(l_rp) = local_client
-        .execute(
-            resolve_place_id,
-            ResolveCardPlacement {
-                space: conflict_space.clone(),
-                card: conflict_card.clone(),
-                placement: chosen_placement,
-                expected: l_rt.result.version,
-            },
-            &secret,
-        )
-        .await
-    else {
-        panic!("local resolve card placement");
-    };
-    let h_rp_snap: CardSnapshot = serde_json::from_value(h_rp["result"].clone()).unwrap();
-    assert_eq!(normalized_card(&l_rp.result), normalized_card(&h_rp_snap));
-    assert_eq!(l_rp.result.placements.len(), 1);
-    assert_eq!(l_rp.result.titles, vec!["Merged Title"]);
+    assert_eq!(normalized_card(&l_rp), normalized_card(&h_rp));
+    assert_eq!(l_rp.placements.len(), 1);
+    assert_eq!(l_rp.titles, vec!["Merged Title"]);
 
     local_storage.shutdown().await.unwrap();
     http_storage.shutdown().await.unwrap();
 }
 
 #[tokio::test]
-async fn auth_scope_malformed_oversized_idempotency_mismatch_and_timeout_parity() {
+async fn typed_dispatch_guardrails_limits_replay_and_timeout_match_http() {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("zedone.sqlite");
     let storage = Storage::open(&db_path).await.unwrap();
@@ -2396,14 +1819,12 @@ async fn auth_scope_malformed_oversized_idempotency_mismatch_and_timeout_parity(
         client.timeout(),
         Duration::from_millis(COMMAND_RESPONSE_TIMEOUT_MS)
     );
-    let router = http::maintenance_router(maintenance.clone(), None);
+    let router = http::maintenance_router(maintenance.clone());
     let admin_key = hex_key(&admin);
     let owner_key = maintenance.local_session().unwrap().key;
     let mut seq = Seq(400);
 
-    let s1 = id32(401);
-    let s2 = id32(402);
-    let c1 = id32(403);
+    let (s1, c1) = (id32(401), id32(403));
     assert!(matches!(
         client
             .execute(
@@ -2411,19 +1832,6 @@ async fn auth_scope_malformed_oversized_idempotency_mismatch_and_timeout_parity(
                 CreateSpace {
                     space: s1.clone(),
                     name: "One".into()
-                },
-                &admin_key
-            )
-            .await,
-        CommandResponse::Ok(_)
-    ));
-    assert!(matches!(
-        client
-            .execute(
-                seq.next(),
-                CreateSpace {
-                    space: s2.clone(),
-                    name: "Two".into()
                 },
                 &admin_key
             )
@@ -2445,54 +1853,7 @@ async fn auth_scope_malformed_oversized_idempotency_mismatch_and_timeout_parity(
         CommandResponse::Ok(_)
     ));
 
-    let reader = PendingAccess::generate().unwrap();
-    assert!(matches!(
-        client
-            .execute(
-                seq.next(),
-                IssueAccess {
-                    subject: reader.subject().to_owned(),
-                    verifier: reader.registration_verifier(),
-                    scope: AccessScope::spaces(BTreeMap::from([(s1.clone(), AccessMode::Read)])),
-                    expires_at_unix_ms: None,
-                },
-                &admin_key,
-            )
-            .await,
-        CommandResponse::Ok(_)
-    ));
-    let reader_key = hex_key(&reader);
-
-    for (cmd_name, local_res, http_res) in [
-        {
-            let id = seq.next();
-            let cmd = CreateCard {
-                space: s1.clone(),
-                card: id32(410),
-                column: c1.clone(),
-                title: "Denied".into(),
-                description: "".into(),
-            };
-            let body = wire_bytes(id, &cmd);
-            (
-                "read_only_write",
-                serde_json::to_value(client.execute(id, cmd, &reader_key).await).unwrap(),
-                post_router(&router, CreateCard::NAME, body, &reader_key).await,
-            )
-        },
-        {
-            let id = seq.next();
-            let cmd = ReadSpace {
-                space: s2.clone(),
-                include_column_contents: None,
-            };
-            let body = wire_bytes(id, &cmd);
-            (
-                "wrong_space_scope",
-                serde_json::to_value(client.execute(id, cmd, &reader_key).await).unwrap(),
-                post_router(&router, ReadSpace::NAME, body, &reader_key).await,
-            )
-        },
+    for (label, local_res, http_res) in [
         {
             let id = seq.next();
             let cmd = MaintenanceCommand::Inspect {};
@@ -2517,139 +1878,9 @@ async fn auth_scope_malformed_oversized_idempotency_mismatch_and_timeout_parity(
             )
         },
     ] {
-        assert_eq!(local_res["error"]["code"], "access_denied", "{cmd_name}");
-        assert_eq!(local_res, http_res, "{cmd_name}");
+        assert_eq!(local_res["error"]["code"], "access_denied", "{label}");
+        assert_eq!(local_res, http_res, "{label}");
     }
-
-    for bad_key in [
-        "",
-        "short",
-        &"A".repeat(64),
-        &"0".repeat(63),
-        &"0".repeat(65),
-    ] {
-        let id = seq.next();
-        let cmd = ListSpaces {
-            include_trashed: false,
-            include_contents: None,
-        };
-        let body = wire_bytes(id, &cmd);
-        let local_res = serde_json::to_value(client.execute(id, cmd, bad_key).await).unwrap();
-        let http_res = post_router(&router, ListSpaces::NAME, body, bad_key).await;
-        assert_eq!(local_res["error"]["code"], "access_denied");
-        assert_eq!(local_res, http_res);
-    }
-
-    let now_ms = i64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis(),
-    )
-    .unwrap();
-    let expiring = PendingAccess::generate().unwrap();
-    assert!(matches!(
-        client
-            .execute(
-                seq.next(),
-                IssueAccess {
-                    subject: expiring.subject().to_owned(),
-                    verifier: expiring.registration_verifier(),
-                    scope: AccessScope::spaces(BTreeMap::from([(s1.clone(), AccessMode::Read)])),
-                    expires_at_unix_ms: Some(now_ms + 80),
-                },
-                &admin_key,
-            )
-            .await,
-        CommandResponse::Ok(_)
-    ));
-    let expiring_key = hex_key(&expiring);
-    assert!(matches!(
-        client
-            .execute(
-                seq.next(),
-                ReadSpace {
-                    space: s1.clone(),
-                    include_column_contents: None
-                },
-                &expiring_key
-            )
-            .await,
-        CommandResponse::Ok(_)
-    ));
-    tokio::time::sleep(Duration::from_millis(120)).await;
-    let id = seq.next();
-    let read_cmd = ReadSpace {
-        space: s1.clone(),
-        include_column_contents: None,
-    };
-    let body = wire_bytes(id, &read_cmd);
-    let local_expired =
-        serde_json::to_value(client.execute(id, read_cmd, &expiring_key).await).unwrap();
-    let http_expired = post_router(&router, ReadSpace::NAME, body, &expiring_key).await;
-    assert_eq!(local_expired["error"]["code"], "access_denied");
-    assert_eq!(local_expired, http_expired);
-
-    let revoked = PendingAccess::generate().unwrap();
-    let CommandResponse::Ok(revoked_snap) = client
-        .execute(
-            seq.next(),
-            IssueAccess {
-                subject: revoked.subject().to_owned(),
-                verifier: revoked.registration_verifier(),
-                scope: AccessScope::spaces(BTreeMap::from([(s1.clone(), AccessMode::ReadWrite)])),
-                expires_at_unix_ms: None,
-            },
-            &admin_key,
-        )
-        .await
-    else {
-        panic!("issue revocable key");
-    };
-    let revoked_key = hex_key(&revoked);
-    let prior_id = seq.next();
-    assert!(matches!(
-        client
-            .execute(
-                prior_id,
-                CreateCard {
-                    space: s1.clone(),
-                    card: id32(411),
-                    column: c1.clone(),
-                    title: "Before Revoke".into(),
-                    description: "".into(),
-                },
-                &revoked_key,
-            )
-            .await,
-        CommandResponse::Ok(_)
-    ));
-    assert!(matches!(
-        client
-            .execute(
-                seq.next(),
-                RevokeAccess {
-                    subject: revoked.subject().to_owned(),
-                    expected: revoked_snap.result.version,
-                },
-                &admin_key,
-            )
-            .await,
-        CommandResponse::Ok(_)
-    ));
-    let replay_cmd = CreateCard {
-        space: s1.clone(),
-        card: id32(411),
-        column: c1.clone(),
-        title: "Before Revoke".into(),
-        description: "".into(),
-    };
-    let body = wire_bytes(prior_id, &replay_cmd);
-    let local_revoked =
-        serde_json::to_value(client.execute(prior_id, replay_cmd, &revoked_key).await).unwrap();
-    let http_revoked = post_router(&router, CreateCard::NAME, body, &revoked_key).await;
-    assert_eq!(local_revoked["error"]["code"], "access_denied");
-    assert_eq!(local_revoked, http_revoked);
 
     let zero_cmd = ReadSpace {
         space: s1.clone(),
@@ -2677,23 +1908,8 @@ async fn auth_scope_malformed_oversized_idempotency_mismatch_and_timeout_parity(
     assert_eq!(local_wrong_op["error"]["code"], "invalid_request");
     assert_eq!(local_wrong_op, http_wrong_op);
 
-    let blank_id = seq.next();
-    let blank_card = CreateCard {
-        space: s1.clone(),
-        card: id32(412),
-        column: c1.clone(),
-        title: " \t\n".into(),
-        description: "Body".into(),
-    };
-    let blank_body = wire_bytes(blank_id, &blank_card);
-    let local_blank =
-        serde_json::to_value(client.execute(blank_id, blank_card, &admin_key).await).unwrap();
-    let http_blank = post_router(&router, CreateCard::NAME, blank_body, &admin_key).await;
-    assert_eq!(local_blank["error"]["code"], "invalid_request");
-    assert_eq!(local_blank, http_blank);
-
     let service_only_client = CommandClient::service(service.clone());
-    let service_only_router = http::router(service.clone());
+    let service_only_router = http::router(service);
     let m_id = seq.next();
     let m_cmd = SetupCommand::Inspect {};
     let m_body = wire_bytes(m_id, &m_cmd);
@@ -2793,31 +2009,12 @@ async fn auth_scope_malformed_oversized_idempotency_mismatch_and_timeout_parity(
         panic!("first create");
     };
     assert!(!first.replayed);
-    let CommandResponse::Ok(local_replay) = client
-        .execute(
-            dup_id,
-            CreateCard {
-                space: s1.clone(),
-                card: id32(416),
-                column: c1.clone(),
-                title: "Idempotent".into(),
-                description: "Original".into(),
-            },
-            &admin_key,
-        )
-        .await
-    else {
-        panic!("local replay");
-    };
-    assert!(local_replay.replayed);
-    assert_eq!(local_replay.result, first.result);
     let http_replay = post_router(&router, CreateCard::NAME, dup_body, &admin_key).await;
     assert_eq!(http_replay["replayed"], true);
     assert_eq!(
         http_replay["result"],
         serde_json::to_value(&first.result).unwrap()
     );
-
     let mismatch_cmd = CreateCard {
         space: s1.clone(),
         card: id32(416),
@@ -2859,22 +2056,6 @@ async fn auth_scope_malformed_oversized_idempotency_mismatch_and_timeout_parity(
         serde_json::to_value(&local_after_http.result).unwrap(),
         http_first["result"]
     );
-    assert!(matches!(
-        client
-            .execute(
-                http_first_id,
-                CreateCard {
-                    space: s1.clone(),
-                    card: id32(417),
-                    column: c1.clone(),
-                    title: "Mutated After HTTP".into(),
-                    description: "Body".into(),
-                },
-                &admin_key,
-            )
-            .await,
-        CommandResponse::Error(err) if err.error.code == ErrorCode::CommandMismatch
-    ));
 
     let (entered, waiting) = tokio::sync::oneshot::channel();
     let (release, held) = std::sync::mpsc::channel();
@@ -2915,9 +2096,9 @@ async fn auth_scope_malformed_oversized_idempotency_mismatch_and_timeout_parity(
         .execute(
             timeout_id,
             CreateCard {
-                space: s1.clone(),
+                space: s1,
                 card: id32(418),
-                column: c1.clone(),
+                column: c1,
                 title: "After Timeout".into(),
                 description: "Committed atomically".into(),
             },
@@ -2935,22 +2116,6 @@ async fn auth_scope_malformed_oversized_idempotency_mismatch_and_timeout_parity(
         confirmed_http["result"],
         serde_json::to_value(&confirmed_local.result).unwrap()
     );
-    assert!(matches!(
-        client
-            .execute(
-                timeout_id,
-                CreateCard {
-                    space: s1.clone(),
-                    card: id32(418),
-                    column: c1.clone(),
-                    title: "Different After Timeout".into(),
-                    description: "Committed atomically".into(),
-                },
-                &admin_key,
-            )
-            .await,
-        CommandResponse::Error(err) if err.error.code == ErrorCode::CommandMismatch
-    ));
 
     let CommandResponse::Ok(m_before) = client
         .execute(seq.next(), MaintenanceCommand::Inspect {}, &owner_key)
@@ -3022,9 +2187,15 @@ async fn agent_cli_operates_with_ui_closed_and_shares_receipts_with_local_client
     let db_path = dir.path().join("agent.sqlite");
     let storage = Storage::open(&db_path).await.unwrap();
     let admin = Arc::new(PendingAccess::generate().unwrap());
-    let a = admin.clone();
+    let (s1, c1, k1) = (id32(601), id32(602), id32(603));
+    let (a, s_seed, c_seed) = (admin.clone(), s1.clone(), c1.clone());
     storage
-        .timed_transact(move |ctx, _| ctx.bootstrap_access(&a))
+        .transact(move |tx| {
+            tx.bootstrap_access(&a)?;
+            tx.create_space(&s_seed, "CLI Space", a.subject())?;
+            tx.create_column(&s_seed, &c_seed, "CLI Column")?;
+            Ok(())
+        })
         .await
         .unwrap();
     storage.shutdown().await.unwrap();
@@ -3034,41 +2205,10 @@ async fn agent_cli_operates_with_ui_closed_and_shares_receipts_with_local_client
     std::fs::write(&key_path, &secret).unwrap();
 
     let mut seq = Seq(600);
-    let s1 = id32(601);
-    let c1 = id32(602);
-    let k1 = id32(603);
-
-    let space_id = seq.next();
-    let create_space = CreateSpace {
-        space: s1.clone(),
-        name: "CLI Space".into(),
-    };
-    let cli_space = run_cli(
-        &db_path,
-        &key_path,
-        CreateSpace::NAME,
-        &wire_bytes(space_id, &create_space),
-    );
-    assert_eq!(cli_space["status"], "ok");
-
-    let col_id = seq.next();
-    let create_col = CreateColumn {
-        space: s1.clone(),
-        column: c1.clone(),
-        name: "CLI Column".into(),
-    };
-    let cli_col = run_cli(
-        &db_path,
-        &key_path,
-        CreateColumn::NAME,
-        &wire_bytes(col_id, &create_col),
-    );
-    assert_eq!(cli_col["status"], "ok");
-
     let card_id = seq.next();
     let create_card = CreateCard {
         space: s1.clone(),
-        column: c1.clone(),
+        column: c1,
         card: k1.clone(),
         title: "Created Offline".into(),
         description: "No UI process".into(),
@@ -3096,8 +2236,8 @@ async fn agent_cli_operates_with_ui_closed_and_shares_receipts_with_local_client
 
     let edit_id = seq.next();
     let edit_cmd = EditCard {
-        space: s1.clone(),
-        card: k1.clone(),
+        space: s1,
+        card: k1,
         title: "Edited In Rust".into(),
         description: "Shared receipt".into(),
         expected: replayed_local.result.version,

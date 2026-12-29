@@ -6,7 +6,6 @@ pub mod device_control;
 pub mod device_host;
 mod exchange;
 pub mod http;
-pub mod ipc;
 pub mod maintenance;
 pub mod network;
 pub mod pairing;
@@ -60,6 +59,9 @@ impl Service {
     pub fn updates_enabled(&self) -> bool {
         self.updates.is_some()
     }
+    pub fn updates_handle(&self) -> Option<std::sync::Arc<updates::Updates>> {
+        self.updates.clone()
+    }
     pub async fn settle_updates(&self) {
         if let Some(worker) = &self.updates {
             worker.notify();
@@ -105,6 +107,25 @@ impl Service {
         self
     }
 
+    pub fn with_update_runtime(
+        mut self,
+        build: zedone_storage::updates::UpdateBuild,
+        source: std::sync::Arc<dyn updates::UpdateSource>,
+        downloader: std::sync::Arc<dyn updates::UpdateDownloader>,
+        installer: std::sync::Arc<dyn updates::UpdateInstaller>,
+        staging_dir: Option<std::path::PathBuf>,
+    ) -> Self {
+        self.updates = Some(std::sync::Arc::new(updates::Updates::start_with_runtime(
+            self.storage.clone(),
+            build,
+            source,
+            downloader,
+            installer,
+            staging_dir,
+        )));
+        self
+    }
+
     pub fn with_github_updates(self) -> Self {
         self.with_updates(
             updates::package_build(),
@@ -112,9 +133,28 @@ impl Service {
         )
     }
 
-    pub fn with_daily_backups(mut self) -> Self {
+    pub fn with_github_updates_in(
+        self,
+        staging_dir: Option<std::path::PathBuf>,
+        installer: std::sync::Arc<dyn updates::UpdateInstaller>,
+    ) -> Self {
+        self.with_update_runtime(
+            updates::package_build(),
+            std::sync::Arc::new(updates::GitHub),
+            std::sync::Arc::new(updates::GitHub),
+            installer,
+            staging_dir,
+        )
+    }
+
+    pub fn with_daily_backups(self) -> Self {
+        self.with_daily_backups_delay(std::time::Duration::from_secs(2))
+    }
+
+    pub fn with_daily_backups_delay(mut self, startup_delay: std::time::Duration) -> Self {
         self.backups = Some(std::sync::Arc::new(backups::Worker::new(
             self.storage.clone(),
+            startup_delay,
         )));
         self
     }
@@ -329,6 +369,24 @@ mod archive_encode_tests {
 
     #[tokio::test]
     async fn with_daily_backups_does_not_enable_github_updates_implicitly() {
+        struct NoopSource;
+        impl super::updates::UpdateSource for NoopSource {
+            fn fetch(
+                &self,
+                _etag: Option<String>,
+            ) -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = super::updates::FeedResult> + Send + '_>,
+            > {
+                Box::pin(async {
+                    Ok(zedone_storage::updates::UpdateFeed {
+                        stable: None,
+                        nightly: None,
+                        etag: None,
+                        unchanged: true,
+                    })
+                })
+            }
+        }
         let dir = tempfile::tempdir().unwrap();
         let db = zedone_storage::Storage::open(dir.path().join("service.db"))
             .await
@@ -336,7 +394,10 @@ mod archive_encode_tests {
         let backups_only = super::Service::new(db.clone()).with_daily_backups();
         assert!(backups_only.background_enabled());
         assert!(!backups_only.updates_enabled());
-        let with_updates = backups_only.with_github_updates();
+        let with_updates = backups_only.with_updates(
+            super::updates::package_build(),
+            std::sync::Arc::new(NoopSource),
+        );
         assert!(with_updates.background_enabled());
         assert!(with_updates.updates_enabled());
         with_updates.storage_shutdown().await.unwrap();

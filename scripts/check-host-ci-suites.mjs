@@ -84,6 +84,7 @@ export async function checkHostCiSuites() {
         readFileText(path) {
           return path.endsWith("source.properties") ? Promise.resolve(versions.android.ndk) : Bun.file(path).text();
         },
+        readFileBytes: async () => generated,
         spawn() { clients++; return { exited: Promise.resolve(0) }; },
         spawnSync(command) {
           calls.push(command);
@@ -101,7 +102,7 @@ export async function checkHostCiSuites() {
           else if (command.includes("shell") && command.some(arg => arg.includes("/test-"))) stdout = Buffer.from("test result: ok. 1 passed");
           return { exitCode: 0, stdout, ...(command.includes(mode === "--host-tests" ? "clippy" : "build") ? failure : {}), ...(command.includes(SEARCH_PROBE) ? searchFailure : {}) };
         },
-        checkUnsafe: async (targets = []) => { probes.push(targets); },
+        checkUnsafe: async (targets = [], _extraEnv = {}, options = {}) => { probes.push({ targets, checkComments: options.checkComments !== false }); },
         checkContracts: async () => { contracts++; return generated; },
         checkChannelPair: async options => { paired.push(options.test || "channel::tests::cross_platform_probe"); },
         randomUUID: () => "00000000-0000-4000-8000-000000000001",
@@ -119,7 +120,7 @@ export async function checkHostCiSuites() {
     const result = await productDispatch(mode, { serial: noEmulator ? null : "emulator-5554" });
     assert.equal(result.error, undefined, mode);
     assert.equal(result.clients, [undefined, "--host-tests"].includes(mode) ? 1 : 0, "Android slices must not rerun host client tests");
-    assert.equal(result.contracts, ["--host-build", "--android-x86_64", "--android-arm64", "--android-abi"].includes(mode) ? 0 : 1, "Runtime/prepare slices own standalone Android contract checks");
+    assert.equal(result.contracts, ["--host-build", "--android-runtime", "--android-x86_64", "--android-arm64", "--android-abi"].includes(mode) ? 0 : 1, "Prepare slice owns standalone Android contract checks without duplicating them in runtime");
     const searchCalls = result.calls.filter(call => call.includes(SEARCH_PROBE));
     const hasSearch = [undefined, "--host-tests", "--android", "--android-native", "--android-runtime"].includes(mode);
     assert.equal(searchCalls.length, hasSearch ? 1 : 0, "Exactly one isolated probe in each runtime owner");
@@ -133,9 +134,9 @@ export async function checkHostCiSuites() {
       const targets = ["--android-native", "--android-prepare", "--android-runtime", "--android-x86_64"].includes(mode) ? ["x86_64-linux-android"]
         : ["--android-arm64", "--android-abi"].includes(mode) ? ["aarch64-linux-android"]
         : ["x86_64-linux-android", "aarch64-linux-android"];
-      const expectedProbes = mode === "--android-abi" ? [["--target", "aarch64-linux-android"], ["--target", "x86_64-linux-android"]]
+      const expectedProbes = mode === "--android-abi" ? [{ targets: ["--target", "aarch64-linux-android"], checkComments: false }]
         : ["--android-prepare", "--android-runtime"].includes(mode) ? []
-        : targets.map(target => ["--target", target]);
+        : targets.map(target => ({ targets: ["--target", target], checkComments: true }));
       assert.deepEqual(result.probes, expectedProbes);
       assert.deepEqual(result.calls.filter(command => command.includes("build")).map(command => command[command.indexOf("--target") + 1]), targets);
       if (noEmulator) {
@@ -167,6 +168,7 @@ export async function checkHostCiSuites() {
   assert.deepEqual(commands([...hostTests.calls, ...hostBuild.calls].filter(call => !call.includes("metadata"))),
     commands(hostFull.calls.filter(call => !call.includes("metadata"))), "Host slices retain every command exactly once except per-job metadata");
   assert.deepEqual([...hostTests.probes, ...hostBuild.probes], hostFull.probes);
+  assert.ok(hostTests.calls.some(call => call.includes(resolve(productRoot, "scripts/source-comments.mjs"))), "Host tests must enforce full-repo source comment policy");
   for (const guard of HOST_CI_GUARD_SCRIPTS) {
     assert.ok(hostTests.calls.some(call => call.includes(resolve(productRoot, guard))), `Host tests must explicitly run ${guard}`);
   }
@@ -183,7 +185,7 @@ export async function checkHostCiSuites() {
   assert.ok(nativeRuntime.calls.some(call => call.includes("--lib") && call.includes("--bins") && call.includes("--release")), "Runtime must execute release CLI/exporter");
   const nativeAbi = await productDispatch("--android-abi", { serial: null });
   assert.ok(nativeAbi.calls.some(call => call.includes("--lib") && call.includes("--bins") && call.includes("--release")));
-  assert.deepEqual(nativeAbi.probes, [["--target", "aarch64-linux-android"], ["--target", "x86_64-linux-android"]]);
+  assert.deepEqual(nativeAbi.probes, [{ targets: ["--target", "aarch64-linux-android"], checkComments: false }]);
 
   const workflow = Bun.YAML.parse(await Bun.file(resolve(productRoot, ".github/workflows/prototype-foundation.yml")).text());
   const suites = ["product", "product-build", "native"];
@@ -204,8 +206,12 @@ export async function checkHostCiSuites() {
     assert.equal(runSteps.length, 3);
     assert.equal(runSteps[0].run, "bun scripts/check-product.mjs --host-tests");
     assert.equal(runSteps[1].run, "bun scripts/check-product.mjs --host-build");
-    assert.ok(runSteps[2].run.includes("bun scripts/check-native-ui.mjs --suite host"));
-    if (os === "windows") assert.ok(runSteps[2].run.includes("bun scripts/build-windows-native.mjs --release"));
+    assert.ok(runSteps[2].run.includes("bun scripts/check-native-ui.mjs --suite impact"));
+    assert.ok(!runSteps[2].run.includes("--suite host"), "CI native suite must not duplicate shared zedone-ui tests already executed by product");
+    if (os === "windows") {
+      assert.ok(runSteps[2].run.includes("bun scripts/check-native-ui.mjs --suite windows"));
+      assert.ok(runSteps[2].run.includes("bun scripts/build-windows-native.mjs --release"));
+    }
     const gate = workflow.jobs[os];
     assert.equal(gate.name, `check (${runner})`);
     assert.deepEqual(gate.needs, ["routing", `${os}-checks`]);
@@ -219,18 +225,21 @@ export async function checkHostCiSuites() {
   assert.ok(!JSON.stringify(workflow).includes("playwright"));
 
   const preparation = Bun.YAML.parse(await Bun.file(resolve(productRoot, ".github/actions/prepare-host-check/action.yml")).text());
+  const versionStep = preparation.runs.steps[0];
+  assert.ok(versionStep.run.includes("@($registryPath, $cargoGitPath, $rootTarget, $rootTarget)"), "Native cache lookup must mirror rust-cache's two-workspace target path list");
   const restores = preparation.runs.steps.filter(step => step.uses?.startsWith("actions/cache/restore@"));
   assert.equal(restores.length, 2);
   assert.equal(restores[0].with["lookup-only"], true);
+  assert.equal(restores[0].with.path, "${{ steps.versions.outputs.lookup-paths }}");
   assert.equal(restores[0].with["restore-keys"], "zedone-rust-v2-host-${{ inputs.suite }}-${{ steps.versions.outputs.cache-platform }}-x64-");
-  assert.equal(restores[1].with.path, "${{ steps.versions.outputs.cache-paths }}");
-  assert.ok(restores[1].with["restore-keys"].includes("zedone-rust-v2-host-${{ steps.versions.outputs.cache-seed }}-${{ steps.versions.outputs.cache-platform }}-x64-"));
+  assert.equal(restores[1].with.path, "${{ steps.versions.outputs.seed-paths }}");
+  assert.equal(restores[1].with["restore-keys"], "zedone-rust-v2-host-${{ steps.versions.outputs.cache-seed }}-${{ steps.versions.outputs.cache-platform }}-x64-");
   for (const os of ["Windows", "Linux", "macOS"]) {
     for (const suite of ["all", ...suites]) {
       for (const matchedKey of ["", "existing-suite-key"]) {
         const context = { runner: { os }, inputs: { suite }, matchedKey };
         const seed = restores[1].if.replace("steps.suite-cache.outputs.cache-matched-key", "matchedKey");
-        assert.equal(runInNewContext(seed, context), os !== "macOS" && suite !== "all" && matchedKey === "");
+        assert.equal(runInNewContext(seed, context), os !== "macOS" && suite !== "all" && suite !== "product" && matchedKey === "");
         assert.equal(runInNewContext(restores[0].if, context), os !== "macOS" && suite !== "all");
       }
     }

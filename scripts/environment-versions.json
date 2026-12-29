@@ -1,5 +1,5 @@
 {
-  "rust": "1.99.1",
+  "rust": "1.101.0",
   "bun": "1.4.4",
   "windows": {
     "inno_setup": "6.7.4",
@@ -18,15 +18,15 @@
     "linux_emulator_sha256": "b08fc43d8608d2955f607f1b287beb525041e730086bdca3af152accac3af9c1",
     "ndk": "30.0.16248370",
     "image": "system-images/android-33/default/x86_64",
-    "packages": [
+    "build_packages": [
       "platform-tools@37.0.1",
-      "emulator@37.2.12",
       "platforms/android-37.0@2.0.0",
-      "platforms/android-36@2.0.0",
-      "platforms/android-33@3.0.0",
-      "build-tools/36.0.0@36.0.0",
       "build-tools/37.0.0@37.0.0",
-      "ndk/30.0.16248370@30.0.16248370",
+      "ndk/30.0.16248370@30.0.16248370"
+    ],
+    "emulator_packages": [
+      "emulator@37.2.12",
+      "platforms/android-33@3.0.0",
       "system-images/android-33/default/x86_64@2.0.0"
     ]
   }

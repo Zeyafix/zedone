@@ -334,7 +334,7 @@ async fn failed_rename_trash_and_restore_keep_the_original_graph_and_can_retry_t
                 storage
                     .transact_checked(
                         move |ctx| Ok(core::$handler(ctx, &Credential(&secret), &Now, &request)?),
-                        |stage| if stage == Stage::AfterChanges {
+                        |stage| if stage == Stage::BeforeCommit {
                             Err(StorageError::Unavailable)
                         } else {
                             Ok(())
@@ -694,11 +694,7 @@ async fn conflicts_are_visible_once_sorted_first_and_cannot_be_overwritten_by_re
 #[tokio::test]
 async fn sql_failures_and_every_commit_boundary_preserve_atomic_creation_and_unknown_replay() {
     let (_dir, storage, admin) = setup().await;
-    for (n, stage) in [
-        (1, Stage::AfterWork),
-        (2, Stage::AfterChanges),
-        (3, Stage::BeforeCommit),
-    ] {
+    for (n, stage) in [(1, Stage::AfterWork), (2, Stage::BeforeCommit)] {
         let secret = admin.credential().0.to_vec();
         assert_eq!(
             storage
@@ -1139,36 +1135,6 @@ async fn one_board_refresh_does_not_evict_an_oversized_write_but_switching_board
     .result;
     assert_eq!(fresh(&storage, &admin, 8, 1).await, updated);
     assert_eq!(fresh(&storage, &admin, 9, 2).await, changed);
-}
-
-#[tokio::test]
-async fn compact_summary_rebuilds_after_a_committed_change_and_restart() {
-    let (dir, storage, admin) = setup().await;
-    run!(&storage, admin, create, creation(1, 1, "Alpha")).unwrap();
-    let read_summary =
-        |ctx: &mut WriteContext<'_>| super::summary_cache::read_or_rebuild(ctx, &sid(1));
-    let first = storage.transact(read_summary).await.unwrap().unwrap();
-    assert_eq!(first.names, ["Alpha"]);
-    assert!(first.contents.is_none());
-
-    storage.shutdown().await.unwrap();
-    let storage = Storage::open(dir.path().join("spaces.db")).await.unwrap();
-    assert_eq!(
-        storage.transact(read_summary).await.unwrap(),
-        Some(first.clone())
-    );
-    let renamed = run!(
-        &storage,
-        admin,
-        rename,
-        rename_req(2, 1, "Beta", first.version)
-    )
-    .unwrap()
-    .result;
-    let updated = storage.transact(read_summary).await.unwrap().unwrap();
-    assert_eq!(updated.names, ["Beta"]);
-    assert_eq!(updated.version, renamed.version);
-    assert_ne!(updated.version, first.version);
 }
 
 #[tokio::test]

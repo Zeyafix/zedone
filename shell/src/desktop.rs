@@ -145,16 +145,54 @@ async fn run_host_internal<Fut>(
 where
     Fut: std::future::Future<Output = ()>,
 {
-    let backup_default = if let Some(package) = crate::installation::package()? {
-        crate::installation::check_http_port(directory, &package)?;
-        Some(crate::installation::backup_directory(
-            &std::env::current_exe()?,
-        )?)
-    } else {
-        None
-    };
+    let (backup_default, update_staging, update_installer_opt) =
+        if let Some(package) = crate::installation::package()? {
+            crate::installation::check_http_port(directory, &package)?;
+            let exe = std::env::current_exe()?;
+            let root = crate::installation::installation_root(&exe, &package)?;
+            let staging = crate::installation::update_staging_directory(&root)?;
+            #[cfg(windows)]
+            let installer = Some(Arc::new(crate::installation::WindowsUpdateInstaller::new(
+                Some(root),
+                Some(package.channel),
+                staging.clone(),
+            )));
+            #[cfg(not(windows))]
+            let installer: Option<Arc<dyn zedone_adapters::updates::UpdateInstaller>> = None;
+            (
+                Some(crate::installation::backup_directory(&exe)?),
+                Some(staging),
+                installer,
+            )
+        } else {
+            let staging = directory.join("updates-staging");
+            #[cfg(windows)]
+            let installer = Some(Arc::new(crate::installation::WindowsUpdateInstaller::new(
+                None,
+                None,
+                staging.clone(),
+            )));
+            #[cfg(not(windows))]
+            let installer: Option<Arc<dyn zedone_adapters::updates::UpdateInstaller>> = None;
+            (None, Some(staging), installer)
+        };
     let (listener, save_address) = crate::http_address::bind(directory).await?;
-    let shell = Arc::new(crate::open_shell_with_backup_default(directory, backup_default).await);
+    #[cfg(windows)]
+    let shell_installer = update_installer_opt
+        .as_ref()
+        .map(|i| i.clone() as Arc<dyn zedone_adapters::updates::UpdateInstaller>);
+    #[cfg(not(windows))]
+    let shell_installer = update_installer_opt;
+    let shell = Arc::new(
+        crate::open_shell_with_options(directory, backup_default, update_staging, shell_installer)
+            .await,
+    );
+    #[cfg(windows)]
+    if let (Some(installer), Some(service)) = (update_installer_opt, shell.current_service())
+        && let Some(updates) = service.updates_handle()
+    {
+        installer.bind_updates(&updates);
+    }
     let result: Result<()> = async {
         if shell.maintenance_session().is_none() { return Err("application owner session unavailable".into()); }
         let address = listener.local_addr()?;

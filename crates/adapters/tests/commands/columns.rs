@@ -62,10 +62,7 @@ async fn column_groups_preview_members_and_share_stale_rights_replay_and_restart
     );
     for result in [
         post(&service, "column.trash", &old_trash, &secret).await,
-        serde_json::from_str::<Value>(
-            &ipc::invoke(&service, "column.trash", &old_trash, &secret).await,
-        )
-        .unwrap(),
+        direct(&service, "column.trash", &old_trash, &secret).await,
         cli(&dir, &secret, "column.trash", &old_trash),
     ] {
         assert_eq!(result["error"]["code"], "stale_state");
@@ -130,9 +127,7 @@ async fn column_groups_preview_members_and_share_stale_rights_replay_and_restart
         "column.restore",
         json!({"space":sid(1),"column":sid(2),"expected":trashed["result"]["version"]}),
     );
-    let restored: Value =
-        serde_json::from_str(&ipc::invoke(&service, "column.restore", &restore, &secret).await)
-            .unwrap();
+    let restored = direct(&service, "column.restore", &restore, &secret).await;
     assert!(
         restored["result"]["contents"]
             .as_array()
@@ -168,7 +163,7 @@ async fn column_groups_preview_members_and_share_stale_rights_replay_and_restart
 }
 
 #[tokio::test]
-async fn columns_share_receipts_and_reverse_actions_across_http_cli_ipc_and_restart() {
+async fn columns_share_receipts_and_reverse_actions_across_http_cli_direct_and_restart() {
     let (dir, storage, service, admin) = setup_column_space().await;
     let secret = key(&admin);
     let creation = request(
@@ -179,11 +174,12 @@ async fn columns_share_receipts_and_reverse_actions_across_http_cli_ipc_and_rest
     let created = post(&service, "column.create", &creation, &secret).await;
     assert_eq!(created["status"], "ok");
     assert_eq!(created["result"]["names"], json!(["Ёж 空間 😀"]));
-    let ipc_repeat: Value =
-        serde_json::from_str(&ipc::invoke(&service, "column.create", &creation, &secret).await)
-            .unwrap();
-    assert_eq!(ipc_repeat["replayed"], true);
-    assert_eq!(ipc_repeat, cli(&dir, &secret, "column.create", &creation));
+    let direct_repeat = direct(&service, "column.create", &creation, &secret).await;
+    assert_eq!(direct_repeat["replayed"], true);
+    assert_eq!(
+        direct_repeat,
+        cli(&dir, &secret, "column.create", &creation)
+    );
     let rename = request(
         2,
         "column.rename",
@@ -215,9 +211,7 @@ async fn columns_share_receipts_and_reverse_actions_across_http_cli_ipc_and_rest
         "column.restore",
         json!({"space":sid(1),"column":sid(2),"expected":trashed["result"]["version"]}),
     );
-    let restored: Value =
-        serde_json::from_str(&ipc::invoke(&service, "column.restore", &restore, &secret).await)
-            .unwrap();
+    let restored = direct(&service, "column.restore", &restore, &secret).await;
     assert_eq!(restored["result"]["state"], "active");
     assert_eq!(
         cli(&dir, &secret, "column.trash", &trash)["result"],
@@ -278,15 +272,24 @@ async fn column_decoding_rights_and_receipt_authorization_are_identical_at_every
         let body = request(2, "column.create", params);
         let denied = post(&service, "column.create", &body, &secret).await;
         assert_eq!(denied["error"]["code"], "invalid_request");
-        assert_eq!(cli(&dir, &secret, "column.create", &body), denied);
         assert_eq!(
-            serde_json::from_str::<Value>(
-                &ipc::invoke(&service, "column.create", &body, &secret).await
-            )
-            .unwrap(),
+            direct(&service, "column.create", &body, &secret).await,
             denied
         );
     }
+    assert_eq!(
+        cli(
+            &dir,
+            &secret,
+            "column.create",
+            &request(
+                2,
+                "column.create",
+                json!({"space":sid(1),"column":"0".repeat(32),"name":"No"})
+            )
+        )["error"]["code"],
+        "invalid_request"
+    );
     let duplicate = creation.replace(
         "\"name\":\"Base\"",
         "\"name\":\"Base\",\"name\":\"Override\"",
@@ -327,10 +330,7 @@ async fn column_decoding_rights_and_receipt_authorization_are_identical_at_every
     assert_eq!(denied["error"]["code"], "access_denied");
     assert_eq!(cli(&dir, &key(&member), "column.read", &reading), denied);
     assert_eq!(
-        serde_json::from_str::<Value>(
-            &ipc::invoke(&service, "column.read", &reading, &key(&member)).await
-        )
-        .unwrap(),
+        direct(&service, "column.read", &reading, &key(&member)).await,
         denied
     );
     let backup = Arc::new(PendingAccess::generate().unwrap());

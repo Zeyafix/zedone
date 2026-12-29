@@ -103,7 +103,7 @@ api:
     "/v1/commands/trash.purge": trash_purge
     "/v1/commands/trash.resolve_purge": trash_resolve_purge
     "/v1/commands/updates.execute": updates_execute
-  schema_count: 383
+  schema_count: 385
   schemas:
     - AbortArchiveUpload
     - AbortedArchiveUpload
@@ -375,7 +375,6 @@ api:
     - InvitationSnapshot
     - InvitationStatus
     - InvitationVerifier
-    - IpcInvocation
     - IssueAccess
     - KeyVerifier
     - ListAccess
@@ -483,9 +482,12 @@ api:
     - UnlinkPairing
     - UpdateChannel
     - UpdateCommand
+    - UpdateDownload
+    - UpdateDownloadStatus
     - UpdateFailure
     - UpdateRelease
     - UpdateStatus
+    - UpdateTarget
     - UpdateView
     - WriteArchiveUpload
   error_codes:
@@ -513,7 +515,6 @@ workspace:
         - dispatch
         - exchange
         - http
-        - ipc
         - lib
         - maintenance
         - network
@@ -527,6 +528,7 @@ workspace:
         - hyper
         - hyper-util
         - rcgen
+        - ring
         - rustls
         - serde
         - serde_json
@@ -542,7 +544,7 @@ workspace:
           - keyring-core
           - windows-native-keyring-store
       integration_tests:
-        - client_state_handoff.rs
+        - client_state.rs
         - commands.rs
         - installation_cleanup.rs
         - installation_setup.rs
@@ -723,6 +725,7 @@ ui:
     - jni.rs
     - mod.rs
   android_kotlin_modules:
+    - app/zedone/local/AppUpdateInstaller.kt
     - app/zedone/local/BackupTrees.kt
     - app/zedone/local/BoardCanvasView.kt
     - app/zedone/local/MainActivity.kt
@@ -733,7 +736,7 @@ ui:
   client_modules:
     - commands.ts
 policies:
-  comment_policy_files: 363
+  comment_policy_files: 366
   comment_violations: 0
   third_party_components:
     total: 194
@@ -774,12 +777,16 @@ test_suites:
     - historical-large-archives
     - workflow-guards
     - qr-and-markdown-units
+    - system-theme
+    - in-app-updates
     - windows-lifecycle-uia
     - windows-desktop-cli
     - windows-dialogs-secrets
     - windows-219-workloads
     - windows-setup-cleanup
     - windows-full-recovery
+    - windows-system-theme
+    - windows-update-handoff
     - android-secrets-lifecycle
     - android-snapshot-streams
     - android-backup-trees

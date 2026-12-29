@@ -192,7 +192,7 @@ async fn pinned_certificate_still_requires_name_time_usage_and_signature() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn stalled_handshake_and_plaintext_fail_without_application_data() {
     let identity = Identity::generate().unwrap();
     let acceptor = identity.acceptor().unwrap();
@@ -357,7 +357,7 @@ async fn cross_platform_probe() {
 }
 
 #[cfg(windows)]
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn windows_native_store_persistence_isolation_no_overwrite_and_removal() {
     use crate::secrets::windows::WindowsSecrets;
     let directory = tempfile::tempdir().unwrap();

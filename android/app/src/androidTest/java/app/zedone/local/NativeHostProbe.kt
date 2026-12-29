@@ -383,6 +383,45 @@ fun verifyNativeHost(instrumentation: Instrumentation, folderProbe: String?) {
         check(snap.getInt("font_scale_pct") != 100) { "Font scale did not change: ${snap.getInt("font_scale_pct")}" }
         main { activity.applyEncoded(NativeBridge.nativeSetFontScale(1.0f), "reset_scale") }
 
+        stage = "system-theme-and-override"
+        val initialNight = main {
+            (activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+        }
+        snap = snapshot()
+        check(snap.getString("theme_preference") == "system") { "Expected system theme preference, got ${snap.getString("theme_preference")}" }
+        check(snap.getString("resolved_theme") == if (initialNight) "dark" else "light") {
+            "Initial resolved theme did not match OS uiMode"
+        }
+        main { activity.applyEncoded(NativeBridge.nativeSetSystemTheme(!initialNight), "sys_theme_flip") }
+        snap = snapshot()
+        check(snap.getString("theme_preference") == "system")
+        check(snap.getString("resolved_theme") == if (!initialNight) "dark" else "light") {
+            "Live system theme change did not update resolved theme"
+        }
+        check(main { activity.boardView.frame!!.isDark } == !initialNight)
+        clickSemantic(activity, "Переключить тему:")
+        snap = snapshot()
+        val manualTheme = snap.getString("resolved_theme")
+        check(snap.getString("theme_preference") == manualTheme) { "Manual toggle did not set explicit override" }
+        main { activity.applyEncoded(NativeBridge.nativeSetSystemTheme(initialNight), "sys_theme_under_override") }
+        snap = snapshot()
+        check(snap.getString("resolved_theme") == manualTheme) { "System theme change overwrote manual override" }
+        var returnedToSystem = false
+        repeat(3) {
+            if (!returnedToSystem) {
+                clickSemantic(activity, "Переключить тему:")
+                snap = snapshot()
+                if (snap.getString("theme_preference") == "system") {
+                    returnedToSystem = true
+                }
+            }
+        }
+        check(returnedToSystem) { "Could not reversibly return to system theme" }
+        check(snap.getString("resolved_theme") == if (initialNight) "dark" else "light") {
+            "Returning to system mode did not adopt latest system theme"
+        }
+
         stage = "saf-cancel-and-invalid-archive"
         main {
             activity.applyEncoded(NativeBridge.nativeSafFolderResult(1, null), "saf_folder_cancel")
@@ -420,6 +459,49 @@ fun verifyNativeHost(instrumentation: Instrumentation, folderProbe: String?) {
         clickSemantic(activity, "Назад")
         clickSemantic(activity, "Обновления")
         clickSemantic(activity, "Назад")
+        stage = "android-update-installer-guards"
+        check(AppUpdateInstaller.expectedPackageNameForChannel("stable") == "app.zedone.stable")
+        check(AppUpdateInstaller.expectedPackageNameForChannel("nightly") == "app.zedone.nightly")
+        check(AppUpdateInstaller.expectedPackageNameForChannel("development") == null)
+        val permIntent = AppUpdateInstaller.buildInstallPermissionIntent(activity)
+        check(permIntent.action == android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+        check(permIntent.data?.schemeSpecificPart == activity.packageName)
+        check(
+            AppUpdateInstaller.verifyApkForUpgrade(
+                activity,
+                java.io.File(directory, "missing.apk"),
+                "a".repeat(64),
+                "stable",
+                allowCurrentPackageOverride = true,
+            ) == AppUpdateInstaller.RESULT_FAILED,
+        )
+        check(
+            AppUpdateInstaller.verifyApkForUpgrade(
+                activity,
+                java.io.File(activity.applicationInfo.sourceDir),
+                "not-hex",
+                "stable",
+                allowCurrentPackageOverride = true,
+            ) == AppUpdateInstaller.RESULT_CERT_MISMATCH,
+        )
+        check(
+            AppUpdateInstaller.verifyApkForUpgrade(
+                activity,
+                java.io.File(activity.applicationInfo.sourceDir),
+                "a".repeat(64),
+                "stable",
+                allowCurrentPackageOverride = false,
+            ) == AppUpdateInstaller.RESULT_CHANNEL_MISMATCH,
+        )
+        check(
+            AppUpdateInstaller.verifyApkForUpgrade(
+                activity,
+                java.io.File(activity.applicationInfo.sourceDir),
+                "a".repeat(64),
+                "stable",
+                allowCurrentPackageOverride = true,
+            ) == AppUpdateInstaller.RESULT_DOWNGRADE,
+        )
         clickSemantic(activity, "Обслуживание базы")
         clickSemantic(activity, "Перейти в служебный режим")
         clickSemantic(activity, "Подтвердить")

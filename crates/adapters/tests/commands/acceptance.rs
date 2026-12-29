@@ -47,18 +47,23 @@ async fn competing_adapter_changes_require_a_new_intention_for_the_loser() {
         "card.set_completed",
         json!({"space":sid(1),"card":sid(3),"completed":true,"expected":original["version"]}),
     );
-    let (http, ipc) = tokio::join!(
+    let (http, direct_reply) = tokio::join!(
         post(&b.service, "card.edit", &edit, &b.secret),
-        ipc::invoke(&other, "card.set_completed", &complete, &b.secret)
+        direct(&other, "card.set_completed", &complete, &b.secret)
     );
-    let ipc: Value = serde_json::from_str(&ipc).unwrap();
     let (winner, win_op, win_body, lose_op, lose_body) = if http["status"] == "ok" {
-        assert_eq!(ipc["error"]["code"], "stale_state");
+        assert_eq!(direct_reply["error"]["code"], "stale_state");
         (http, "card.edit", edit, "card.set_completed", complete)
     } else {
         assert_eq!(http["error"]["code"], "stale_state");
-        assert_eq!(ipc["status"], "ok");
-        (ipc, "card.set_completed", complete, "card.edit", edit)
+        assert_eq!(direct_reply["status"], "ok");
+        (
+            direct_reply,
+            "card.set_completed",
+            complete,
+            "card.edit",
+            edit,
+        )
     };
     b.stale(
         lose_op,
@@ -77,13 +82,18 @@ async fn competing_adapter_changes_require_a_new_intention_for_the_loser() {
     b.restart().await;
     let mut expected = winner;
     expected["replayed"] = json!(true);
-    for entry in 0..3 {
+    for entry in 0..b.entries {
         assert_eq!(b.deliver(entry, win_op, &win_body).await, expected);
         assert_eq!(
             b.deliver(entry, lose_op, &lose_body).await["error"]["code"],
             "stale_state"
         );
     }
+    assert_eq!(cli(&b.dir, &b.secret, win_op, &win_body), expected);
+    assert_eq!(
+        cli(&b.dir, &b.secret, lose_op, &lose_body)["error"]["code"],
+        "stale_state"
+    );
     assert_eq!(b.read("card").await, latest);
     b.storage.shutdown().await.unwrap();
 }
@@ -132,7 +142,7 @@ impl Board {
 }
 
 async fn assert_card_field_invalidates(index: usize, field: &str) {
-    let mut b = Board::new(index % 3).await;
+    let mut b = Board::new(index % 2).await;
     b.call(
         "column.create",
         json!({"space":sid(1),"column":sid(6),"name":"Other"}),
@@ -273,7 +283,7 @@ async fn assert_card_field_invalidates(index: usize, field: &str) {
     let returned_space = b.read("space").await;
     b.restart().await;
     for (op, body) in rejected {
-        for entry in 0..3 {
+        for entry in 0..b.entries {
             assert_eq!(
                 b.deliver(entry, op, &body).await,
                 json!({"status":"error","error":{"code":"stale_state"}}),
@@ -322,7 +332,7 @@ card_field_invalidation_tests!(
 );
 
 async fn assert_container_change_rejects_old_deletions(index: usize, field: &str) {
-    let mut b = Board::new(index % 3).await;
+    let mut b = Board::new(index % 2).await;
     let other = b
         .call(
             "column.create",

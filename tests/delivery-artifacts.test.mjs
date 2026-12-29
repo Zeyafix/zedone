@@ -1,9 +1,15 @@
 import { test, expect } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { deliverySource, deliveryGates } from "../scripts/delivery-source.mjs";
 import { stageArtifact, verifyArtifact } from "../scripts/delivery-artifact.mjs";
+import {
+  publicKeyHexFromPrivateKey,
+  stageSignedUpdateManifest,
+  verifySignedUpdateDirectory,
+} from "../scripts/update-manifest.mjs";
 import { digest } from "../scripts/package-notices.mjs";
 import { githubRequest } from "../scripts/release-source.mjs";
 
@@ -105,6 +111,89 @@ test("packaging workflow never publishes or passes signing secrets to source che
     expect(upload.with.path.startsWith(".reports/delivery/")).toBe(true);
     expect(steps.some(step => step.run?.includes("delivery-artifact.mjs --verify"))).toBe(true);
   }
+  expect(workflow.jobs.manifest.needs).toEqual(["source", "windows", "android"]);
+  expect(
+    workflow.jobs.manifest.steps.some(step => step.run?.includes("update-manifest.mjs --verify")),
+  ).toBe(true);
   expect(JSON.stringify(workflow)).not.toContain("contents:write");
   expect(JSON.stringify(workflow)).not.toContain("gh release");
+});
+
+test("signed update manifests verify with pinned Ed25519 keys and reject tampering or wrong keys", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "zedone-update-manifest-"));
+  try {
+    const provenance = await deliverySource(input, api());
+    const stagedDirs = [];
+    for (const [platform, target] of [
+      ["windows", "x86_64-pc-windows-msvc"],
+      ["android", "aarch64"],
+      ["android", "x86_64"],
+    ]) {
+      const filename = `ZeDone-nightly-0.1.0.9-${platform}-${platform === "windows" ? "x64.exe" : `${target}.apk`}`;
+      const binary = join(directory, filename);
+      writeFileSync(binary, `synthetic-${platform}-${target}`);
+      const receipt = {
+        source: head,
+        source_tree: tree,
+        channel: "nightly",
+        version: input.version,
+        target,
+        dirty: false,
+        source_status: "",
+        installer_sha256: digest(readFileSync(binary)),
+        sha256: digest(readFileSync(binary)),
+        certificate_sha256: "c".repeat(64),
+      };
+      const out = join(directory, `${platform}-${target}`);
+      stageArtifact({ provenance, receipt, binary, platform, target, output: out });
+      stagedDirs.push(out);
+    }
+
+    const { privateKey } = generateKeyPairSync("ed25519");
+    const pkcs8Base64 = privateKey.export({ format: "der", type: "pkcs8" }).toString("base64");
+    const pubHex = publicKeyHexFromPrivateKey(privateKey);
+    const otherKey = generateKeyPairSync("ed25519").privateKey;
+    const otherPubHex = publicKeyHexFromPrivateKey(otherKey);
+
+    expect(() =>
+      stageSignedUpdateManifest({
+        artifactDirs: stagedDirs,
+        output: join(directory, "bad-key"),
+        privateKeyValue: pkcs8Base64,
+        expectedPublicKeyHex: otherPubHex,
+      }),
+    ).toThrow("does not match expected channel public key");
+
+    const signedDir = join(directory, "signed");
+    const manifest = stageSignedUpdateManifest({
+      artifactDirs: stagedDirs,
+      output: signedDir,
+      privateKeyValue: pkcs8Base64,
+      expectedPublicKeyHex: pubHex,
+    });
+    expect(manifest.channel).toBe("nightly");
+    expect(manifest.tag).toBe("nightly-v0.1.0.9");
+    expect(Object.keys(manifest.packages).sort()).toEqual([
+      "android_aarch64",
+      "android_x86_64",
+      "windows_x64",
+    ]);
+
+    expect(verifySignedUpdateDirectory(signedDir, pubHex).version).toBe("0.1.0.9");
+    expect(() => verifySignedUpdateDirectory(signedDir, otherPubHex)).toThrow(
+      "signature verification failed",
+    );
+
+    const manifestPath = join(signedDir, "update-manifest.json");
+    const original = readFileSync(manifestPath, "utf8");
+    writeFileSync(manifestPath, original.replace("0.1.0.9", "0.1.0.8"));
+    expect(() => verifySignedUpdateDirectory(signedDir, pubHex)).toThrow(
+      "signature verification failed",
+    );
+    writeFileSync(manifestPath, original);
+    writeFileSync(join(signedDir, "SHA256SUMS.txt"), "tampered\n");
+    expect(() => verifySignedUpdateDirectory(signedDir, pubHex)).toThrow("SHA256SUMS.txt mismatch");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

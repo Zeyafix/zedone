@@ -13,7 +13,7 @@ use axum::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tower::ServiceExt;
-use zedone_adapters::{Service, http, ipc};
+use zedone_adapters::{Service, http};
 use zedone_core::{
     access::{GrantScope, SpacePermission},
     wire::CommandResponse,
@@ -22,6 +22,8 @@ use zedone_storage::{
     Storage,
     access::{AccessKey, PendingAccess},
 };
+
+mod common;
 
 #[path = "commands/spaces.rs"]
 mod spaces;
@@ -146,6 +148,10 @@ async fn post(service: &Service, operation: &str, body: &str, key: &str) -> Valu
     .unwrap()
 }
 
+async fn direct(service: &Service, operation: &str, body: &str, key: &str) -> Value {
+    serde_json::from_str(&service.dispatch_json(operation, body.as_bytes(), key).await).unwrap()
+}
+
 fn is_read_operation(op: &str) -> bool {
     matches!(
         op,
@@ -175,7 +181,7 @@ fn is_read_operation(op: &str) -> bool {
 }
 
 #[tokio::test]
-async fn combined_scope_has_the_same_strict_snapshot_and_replay_on_http_ipc_and_cli() {
+async fn combined_scope_has_the_same_strict_snapshot_and_replay_on_http_direct_and_cli() {
     let (dir, storage, service, admin, member) = setup().await;
     let mixed_key = Arc::new(AccessKey::generate().unwrap());
     let (a, m, k) = (admin.clone(), member.clone(), mixed_key.clone());
@@ -207,9 +213,7 @@ async fn combined_scope_has_the_same_strict_snapshot_and_replay_on_http_ipc_and_
         original["result"]["scope"],
         json!({"kind":"administration_and_spaces", "spaces":{"a":"read_write"}})
     );
-    let replay: Value =
-        serde_json::from_str(&ipc::invoke(&service, "access.inspect", &body, &secret).await)
-            .unwrap();
+    let replay = direct(&service, "access.inspect", &body, &secret).await;
     assert_eq!(replay["replayed"], false);
     assert_eq!(replay["result"], original["result"]);
     let key_path = dir.path().join("mixed.key");
@@ -257,7 +261,7 @@ async fn combined_scope_has_the_same_strict_snapshot_and_replay_on_http_ipc_and_
 }
 
 #[tokio::test]
-async fn http_ipc_and_cli_share_replay_after_regrant_and_restart_without_repeating_revocation() {
+async fn http_direct_and_cli_share_replay_after_regrant_and_restart_without_repeating_revocation() {
     let (dir, storage, service, admin, member) = setup().await;
     let original = post(
         &service,
@@ -274,9 +278,7 @@ async fn http_ipc_and_cli_share_replay_after_regrant_and_restart_without_repeati
     );
     let result = post(&service, "access.revoke", &revoke, &key(&admin)).await;
     assert_eq!(result["result"]["revoked"], true);
-    let response: Value =
-        serde_json::from_str(&ipc::invoke(&service, "access.revoke", &revoke, &key(&admin)).await)
-            .unwrap();
+    let response = direct(&service, "access.revoke", &revoke, &key(&admin)).await;
     assert_eq!(response["replayed"], true);
     assert_eq!(result["result"], response["result"]);
     let (a, m) = (admin.clone(), member.clone());
@@ -459,10 +461,7 @@ async fn strict_input_cannot_supply_identity_clock_policy_or_a_different_handler
             post(&service, "access.inspect", &invalid, &key(&admin)).await["error"]["code"],
             "invalid_request"
         );
-        let response: Value = serde_json::from_str(
-            &ipc::invoke(&service, "access.inspect", &invalid, &key(&admin)).await,
-        )
-        .unwrap();
+        let response = direct(&service, "access.inspect", &invalid, &key(&admin)).await;
         assert_eq!(response["error"]["code"], "invalid_request");
     }
     assert_eq!(
@@ -513,7 +512,11 @@ async fn real_http_socket_delivers_the_same_envelope_and_blocks_browser_origins(
     let server =
         tokio::spawn(async move { axum::serve(listener, http::router(service)).await.unwrap() });
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    for origin in ["", "Origin: https://untrusted.example\r\n"] {
+    for origin in [
+        "",
+        "Origin: https://untrusted.example\r\n",
+        "Origin: http://127.0.0.1:9000\r\n",
+    ] {
         let mut socket = tokio::net::TcpStream::connect(address).await.unwrap();
         let body = inspect(9, member.subject());
         let frame = format!(
@@ -537,33 +540,6 @@ async fn real_http_socket_delivers_the_same_envelope_and_blocks_browser_origins(
 }
 
 #[tokio::test]
-async fn only_the_host_configured_browser_origin_is_accepted_and_it_still_needs_credentials() {
-    let (_dir, _storage, service, admin, member) = setup().await;
-    for (origin, token, allowed) in [
-        ("http://127.0.0.1:9000", key(&admin), true),
-        ("http://127.0.0.1:9000", "wrong".into(), false),
-        ("https://untrusted.example", key(&admin), false),
-    ] {
-        let response =
-            http::router_with_origin(service.clone(), Some("http://127.0.0.1:9000".into()))
-                .oneshot(
-                    Request::post("/v1/commands/access.inspect")
-                        .header("content-type", "application/json")
-                        .header("authorization", format!("Bearer {token}"))
-                        .header("origin", origin)
-                        .body(Body::from(inspect(1, member.subject())))
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-        let response: Value =
-            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
-                .unwrap();
-        assert_eq!(response["status"] == "ok", allowed);
-    }
-}
-
-#[tokio::test]
 async fn concurrent_delivery_and_lost_response_execute_one_effect_and_keep_one_receipt() {
     let (_dir, storage, service, admin, member) = setup().await;
     let original = post(
@@ -582,9 +558,9 @@ async fn concurrent_delivery_and_lost_response_execute_one_effect_and_keep_one_r
     let (b1, b2) = (revoke.clone(), revoke.clone());
     let (k1, k2) = (key(&admin), key(&admin));
     let first = tokio::spawn(async move { post(&s1, "access.revoke", &b1, &k1).await });
-    let second = tokio::spawn(async move { ipc::invoke(&s2, "access.revoke", &b2, &k2).await });
+    let second = tokio::spawn(async move { direct(&s2, "access.revoke", &b2, &k2).await });
     let a = first.await.unwrap();
-    let b: Value = serde_json::from_str(&second.await.unwrap()).unwrap();
+    let b = second.await.unwrap();
     assert_eq!(a["result"], b["result"]);
     assert_ne!(a["replayed"], b["replayed"]);
     let final_response = post(&service, "access.revoke", &revoke, &key(&admin)).await;

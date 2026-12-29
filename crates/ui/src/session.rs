@@ -35,7 +35,7 @@ use crate::{
         ActiveScreen, CardItem, ColumnItem, ConfirmKind, ConfirmModal, HistoryModal, MoveKind,
         MoveModal, PromptKind, PromptModal, ServerCardComparison, SpaceSummary, TagItem,
     },
-    style::Theme,
+    style::{Theme, ThemePreference},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3293,6 +3293,14 @@ impl NativeSession {
 
     pub fn render_if_dirty(&mut self) -> Option<Frame> {
         self.engine.render_if_dirty()
+    }
+
+    pub fn set_system_theme(&mut self, theme: Theme) -> bool {
+        self.engine.set_system_theme(theme)
+    }
+
+    pub fn set_theme_preference(&mut self, preference: ThemePreference) {
+        self.engine.set_theme_preference(preference);
     }
 
     pub fn set_theme(&mut self, theme: Theme) {

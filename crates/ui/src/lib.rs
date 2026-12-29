@@ -29,7 +29,8 @@ pub use state::{
     TagsViewState, TrashViewState,
 };
 pub use style::{
-    Color, Palette, TextRole, Theme, clamp_font_scale, font_scale_label, next_font_scale,
+    Color, Palette, TextRole, Theme, ThemePreference, clamp_font_scale, font_scale_label,
+    next_font_scale,
 };
 pub use wire::encode_frame;
 
@@ -88,51 +89,6 @@ mod tests {
         fn request_hide_window(&self) {
             self.hide_count.fetch_add(1, Ordering::SeqCst);
         }
-    }
-
-    #[test]
-    fn virtualized_board_and_idle_redraws_stay_bounded() {
-        let mut engine = UiEngine::new("ZeDone");
-        engine.set_viewport(1280.0, 800.0);
-        engine.set_spaces(
-            vec![SpaceSummary::simple("s1", "k1")],
-            Some("s1".to_owned()),
-        );
-        let mut columns = Vec::new();
-        let mut cards = std::collections::HashMap::new();
-        for c in 0..10 {
-            let col_id = format!("col-{c}");
-            let mut ids = Vec::new();
-            for i in 0..100 {
-                let id = format!("card-{c}-{i}");
-                ids.push(id.clone());
-                cards.insert(
-                    id.clone(),
-                    CardItem::new(
-                        id,
-                        col_id.clone(),
-                        format!("Карточка {i}"),
-                        "Описание".to_owned(),
-                        zedone_core::replay::StateVersion([0; 32]),
-                    ),
-                );
-            }
-            columns.push(ColumnItem::simple(
-                col_id,
-                format!("Колонка {}", c + 1),
-                ids,
-            ));
-        }
-        engine.set_board("k1".to_owned(), columns, cards);
-        let frame = engine.render_if_dirty().expect("initial dirty frame");
-        assert!(frame.telemetry.visible_columns <= 5);
-        assert!(frame.telemetry.offscreen_columns_skipped >= 5);
-        assert!(frame.telemetry.visible_cards < 40);
-        assert!(frame.telemetry.offscreen_cards_skipped > 950);
-        assert!(engine.render_if_dirty().is_none());
-        assert_eq!(engine.idle_skips(), 1);
-        assert!(engine.move_focus(true));
-        assert!(engine.render_if_dirty().is_some());
     }
 
     #[tokio::test]

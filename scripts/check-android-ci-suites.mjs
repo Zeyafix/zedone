@@ -72,7 +72,7 @@ export async function checkAndroidCiSuites() {
   }
   assert.ok(routing.run.includes("bun scripts/check-android-ci-suites.mjs"));
   assert.ok(routing.run.includes("bun scripts/check-ci-tool-caches.mjs"));
-  assert.ok(routing.run.includes("bun scripts/check-ci-rust.mjs"));
+  assert.ok(!routing.run.includes("bun scripts/check-ci-rust.mjs"), "check-ci-rust.mjs is owned by host product checks");
   assert.ok(routing.run.includes("bash scripts/check-android-preparation.sh"));
   for (const required of ["Unexpected Bun version", 'test "$status" -eq 23', 'cmp "$test_dir/before" "$test_dir/after"', "existing-avd/sentinel"]) {
     assert.ok(negative.run.includes(required));

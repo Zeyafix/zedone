@@ -248,7 +248,7 @@ async fn dispatch<S: SecretStore + 'static>(
     Json<CommandResponse<serde_json::Value>>,
 ) {
     let response = async {
-        if crate::http::validate_origin(&headers, None).is_err() {
+        if crate::http::validate_origin(&headers).is_err() {
             return failure(ErrorCode::AccessDenied);
         }
         let Ok(key) = crate::http::extract_authorization(&headers, "Bearer ") else {

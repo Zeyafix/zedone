@@ -73,16 +73,21 @@ export function newTagId(): string { return randomId().id; }
 
 export function newUploadId(): string { return randomId().id; }
 
+const defaultRetryDelays = [0, 250, 1000] as const;
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+export interface CommandClientOptions { readonly retryDelays?: readonly [number, number, number] }
 export class CommandClient {
-  constructor(private readonly store: IntentionStore, private readonly transport: Transport) {}
+  private readonly retryDelays: readonly [number, number, number];
+  constructor(private readonly store: IntentionStore, private readonly transport: Transport, options?: CommandClientOptions) {
+    this.retryDelays = options?.retryDelays ?? defaultRetryDelays;
+  }
 
   async deliver(id: string): Promise<Delivery> {
     const intention = await this.store.load(id);
     if (!intention) throw new Error("missing_intention");
     const timeoutMs = commandResponseTimeoutMs;
     let previous: Response | undefined;
-    for (const [index, delay] of [0, 250, 1000].entries()) {
+    for (const [index, delay] of this.retryDelays.entries()) {
       if (delay) await pause(delay);
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;

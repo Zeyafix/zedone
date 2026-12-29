@@ -135,15 +135,6 @@ async fn conditional_cache_pagination_limits_rate_limit_and_malformed_feed() {
     assert!(github::next_page(&h).is_err());
 }
 
-#[tokio::test]
-#[ignore]
-async fn github_live_https_probe() {
-    let result = tokio::time::timeout(Duration::from_secs(15), GitHub.fetch(None))
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(!result.unchanged);
-}
 #[test]
 fn releases_are_numeric_channel_filtered_and_link_safe() {
     let mut result = feed();

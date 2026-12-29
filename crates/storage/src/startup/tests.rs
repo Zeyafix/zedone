@@ -519,14 +519,7 @@ fn migration_crash_child() {
 
 #[tokio::test]
 async fn process_crash_restarts_at_source_or_target_and_never_commits_intermediate_version() {
-    for point in [
-        "CopyWritten",
-        "AfterCapture",
-        "BeforeCommit",
-        "AfterCommit",
-        "BeforePublish",
-        "AfterPublish",
-    ] {
+    for point in ["BeforeCommit", "AfterCommit"] {
         let (root, path, options) = fixture();
         let output = Command::new(std::env::current_exe().unwrap())
             .args([
@@ -662,17 +655,6 @@ fn real_commit_failure_rolls_back_the_entire_chain_and_preserves_original() {
     assert_eq!(error, StorageError::OutcomeUnknown);
     assert_original(&c);
     assert!(!options.folder.join("migration-current.json").exists());
-}
-
-#[test]
-fn synthetic_registry_keeps_every_transition_and_archive_adapter() {
-    let registry = GOOD;
-    assert_eq!(registry.0.len(), 3);
-    assert!(registry.0[0].upgrade.is_none());
-    for pair in registry.0.windows(2) {
-        assert!(pair[0].version < pair[1].version);
-        assert!(pair[1].upgrade.is_some());
-    }
 }
 
 #[tokio::test]

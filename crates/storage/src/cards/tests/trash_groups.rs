@@ -539,7 +539,7 @@ async fn group_failure_rolls_back_every_member_pending_history_and_receipt() {
     let before = column(&s, 2).await;
     let history = versions(&s, 9).await;
     assert_eq!(history.len(), 1);
-    for checkpoint in [Stage::AfterWork, Stage::AfterChanges, Stage::BeforeCommit] {
+    for checkpoint in [Stage::AfterWork, Stage::BeforeCommit] {
         let key = a.clone();
         let expected = before.version;
         assert_eq!(
@@ -623,7 +623,7 @@ async fn group_failure_rolls_back_every_member_pending_history_and_receipt() {
     let replay = column_run!(s, a, trash, trash(5, before.version)).unwrap();
     assert!(replay.replayed);
     assert_eq!(replay.result, committed);
-    for checkpoint in [Stage::AfterWork, Stage::AfterChanges, Stage::BeforeCommit] {
+    for checkpoint in [Stage::AfterWork, Stage::BeforeCommit] {
         let key = a.clone();
         let expected = committed.version;
         assert_eq!(

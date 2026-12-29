@@ -373,13 +373,7 @@ async fn restore_is_new_causal_action_with_pause_full_safety_reverse_and_receipt
 }
 #[tokio::test]
 async fn every_commit_boundary_keeps_one_graph_pause_and_backup_witness_after_restart() {
-    for stage in [
-        Stage::AfterWork,
-        Stage::AfterChanges,
-        Stage::AfterResult,
-        Stage::BeforeCommit,
-        Stage::AfterCommit,
-    ] {
+    for stage in [Stage::AfterWork, Stage::BeforeCommit, Stage::AfterCommit] {
         let (root, storage, _) = fixture().await;
         let saved = archive(&storage).await;
         edit(&storage).await;

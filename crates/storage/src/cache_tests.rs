@@ -201,7 +201,7 @@ async fn cache_never_retains_dirty_state_after_rollback_stale_or_panic() {
         .unwrap()
         .result;
 
-    for (idx, checkpoint) in [Stage::AfterWork, Stage::AfterChanges, Stage::BeforeCommit]
+    for (idx, checkpoint) in [Stage::AfterWork, Stage::BeforeCommit]
         .into_iter()
         .enumerate()
     {

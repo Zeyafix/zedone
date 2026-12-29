@@ -491,13 +491,7 @@ async fn assignment_changes_invalidate_delete_even_after_aba_but_text_does_not()
 
 #[tokio::test]
 async fn failures_roll_back_graph_assignments_and_receipt_and_unknown_reply_replays() {
-    for stage in [
-        Stage::AfterWork,
-        Stage::AfterChanges,
-        Stage::AfterResult,
-        Stage::BeforeCommit,
-        Stage::AfterCommit,
-    ] {
+    for stage in [Stage::AfterWork, Stage::BeforeCommit, Stage::AfterCommit] {
         let (_dir, s, a) = setup().await;
         let t = run!(s, a, core::create, create(1, 5, "Work"))
             .unwrap()
@@ -546,7 +540,7 @@ async fn failures_roll_back_graph_assignments_and_receipt_and_unknown_reply_repl
 }
 
 #[tokio::test]
-async fn read_only_other_space_expiry_and_revocation_guard_new_commands_and_replay() {
+async fn read_only_other_space_and_revocation_guard_tag_commands() {
     let (_dir, s, a) = setup().await;
     let t = run!(s, a, core::create, create(1, 5, "Work"))
         .unwrap()

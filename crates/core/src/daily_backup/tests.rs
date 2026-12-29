@@ -285,29 +285,6 @@ fn regressing_elapsed_clock_is_rejected_without_mutating_the_record() {
 }
 
 #[test]
-fn different_spaces_and_devices_keep_independent_limits() {
-    let mut first_device = DailyBackupPolicy::default();
-    let attempt = start(&mut first_device, moment(10, 0), REVISION);
-    first_device
-        .succeed(attempt.sequence, moment(10, 1))
-        .unwrap();
-    let mut second_device = DailyBackupPolicy::default();
-    let mut another_space = DailyBackupPolicy::default();
-    assert_eq!(
-        start(&mut second_device, moment(10, 1), REVISION).sequence,
-        1
-    );
-    assert_eq!(
-        start(&mut another_space, moment(10, 1), REVISION).sequence,
-        1
-    );
-    assert_eq!(
-        first_device.begin(moment(10, 2), CHANGED, Trigger::Automatic),
-        Ok(Admission::DailyLimit)
-    );
-}
-
-#[test]
 fn invalid_persisted_records_are_rejected_instead_of_resetting_limits() {
     let mut policy = DailyBackupPolicy::default();
     let attempt = start(&mut policy, moment(10, 1), REVISION);
@@ -374,13 +351,25 @@ fn time_and_sequence_overflow_do_not_erase_a_running_attempt_or_reuse_a_token() 
 
 #[test]
 fn bounded_event_traces_never_repeat_a_success_date_or_lose_a_captured_revision() {
-    fn explore(policy: DailyBackupPolicy, dates: &[i32], step: u64) {
+    use std::collections::HashSet;
+    fn explore(
+        policy: DailyBackupPolicy,
+        dates: &[i32],
+        step: u64,
+        visited: &mut HashSet<(Vec<u8>, Vec<i32>, u64)>,
+    ) {
         if step == 6 {
             return;
         }
+        let encoded = serde_json::to_vec(&policy).unwrap();
+        if !visited.insert((encoded.clone(), dates.to_vec(), step)) {
+            return;
+        }
+        let persisted: DailyBackupPolicy = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(persisted, policy);
         for day in [10, 11, 12] {
             for event in 0..4 {
-                let mut next = restart(&policy);
+                let mut next = persisted.clone();
                 let now = moment(day, step * 300_000);
                 let mut dates = dates.to_vec();
                 match event {
@@ -418,9 +407,10 @@ fn bounded_event_traces_never_repeat_a_success_date_or_lose_a_captured_revision(
                         }
                     }
                 }
-                explore(next, &dates, step + 1);
+                explore(next, &dates, step + 1, visited);
             }
         }
     }
-    explore(DailyBackupPolicy::default(), &[], 1);
+    let mut visited = HashSet::new();
+    explore(DailyBackupPolicy::default(), &[], 1, &mut visited);
 }

@@ -114,7 +114,7 @@ async fn daily_retry_delete_read_share_fresh_permissions_receipts_and_restart_on
 #[tokio::test]
 async fn automatic_startup_and_first_save_use_one_persistent_daily_limit() {
     let (dir, db, service, admin) = super::cards::setup_cards().await;
-    let service = service.with_daily_backups();
+    let service = service.with_daily_backups_delay(Duration::ZERO);
     let secret = key(&admin);
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {

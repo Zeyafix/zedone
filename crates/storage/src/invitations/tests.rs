@@ -245,7 +245,7 @@ async fn receipt_failure_rolls_back_creation_and_cancel_and_preserves_exact_retr
 }
 
 #[tokio::test]
-async fn paginated_results_are_original_receipts_and_rights_are_checked_before_replay() {
+async fn paginated_lists_refresh_on_retry_and_rights_are_checked_before_replay() {
     let (_dir, storage, admin) = setup().await;
     for n in 1..=51 {
         invoke(&storage, &admin, 100, n, "invitation.create", params(n))

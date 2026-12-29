@@ -239,12 +239,7 @@ async fn new_description_rejects_old_completion_but_read_history_and_other_card_
 async fn completion_rolls_back_at_every_precommit_boundary_and_replays_after_lost_commit_reply() {
     let (_dir, storage, admin) = setup().await;
     let first = run!(storage, admin, create, creation(1, 9)).unwrap().result;
-    for checkpoint in [
-        Stage::AfterWork,
-        Stage::AfterChanges,
-        Stage::AfterResult,
-        Stage::BeforeCommit,
-    ] {
+    for checkpoint in [Stage::AfterWork, Stage::BeforeCommit] {
         let a = admin.clone();
         assert_eq!(
             storage

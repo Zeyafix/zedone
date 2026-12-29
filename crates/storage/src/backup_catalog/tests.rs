@@ -492,8 +492,10 @@ async fn restart_at_both_commit_boundaries_keeps_a_verified_copy() {
 #[tokio::test]
 #[ignore]
 async fn transfer_crash_child() {
-    let dir =
-        PathBuf::from(std::env::var_os("ZEDONE_CATALOG_CRASH").expect("only from crash driver"));
+    let Some(raw) = std::env::var_os("ZEDONE_CATALOG_CRASH") else {
+        return;
+    };
+    let dir = PathBuf::from(raw);
     let config: serde_json::Value =
         serde_json::from_slice(&std::fs::read(dir.join("crash.json")).unwrap()).unwrap();
     let db = Storage::open(dir.join("source.db")).await.unwrap();

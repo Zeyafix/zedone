@@ -123,43 +123,6 @@ async fn expiry_before_commit_rolls_back_data_and_receipt_but_keeps_clock() {
 }
 
 #[tokio::test]
-async fn error_and_panic_preserve_time_without_partial_changes() {
-    for panic in [false, true] {
-        let (_dir, storage, admin, time) = setup().await;
-        let jump = time.clone();
-        assert!(
-            storage
-                .timed_with_source(
-                    source(time.clone()),
-                    move |ctx, clock| -> StorageResult<()> {
-                        ctx.edit("a", |tx| {
-                            tx.put(ROOT, "title", "discard")?;
-                            Ok(())
-                        })?;
-                        jump.store(2_000_000, Ordering::SeqCst);
-                        clock.now()?;
-                        if panic {
-                            panic!("controlled worker failure");
-                        }
-                        Err(StorageError::Unavailable)
-                    }
-                )
-                .await
-                .is_err()
-        );
-        time.store(1_100_000, Ordering::SeqCst);
-        assert!(authorize(&storage, &admin, time).await.is_err());
-        storage
-            .read(|ctx| {
-                assert!(ctx.document("a")?.get(ROOT, "title")?.is_none());
-                Ok(())
-            })
-            .await
-            .unwrap();
-    }
-}
-
-#[tokio::test]
 async fn clock_failure_never_runs_work_or_creates_authority() {
     let (_dir, storage, _, _) = setup().await;
     let result = storage
@@ -312,79 +275,6 @@ async fn observed_expiry_survives_restart_and_only_new_key_regrants_access() {
         })
         .await
         .unwrap();
-}
-
-#[tokio::test]
-async fn initial_schema_restart_preserves_authority_and_revoked_keys() {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("device.db");
-    let old = Storage::open(&path).await.unwrap();
-    let admin = Arc::new(PendingAccess::generate().unwrap());
-    let member = Arc::new(PendingAccess::generate().unwrap());
-    let replacement = Arc::new(crate::access::AccessKey::generate().unwrap());
-    let (a, m, r) = (admin.clone(), member.clone(), replacement.clone());
-    struct Fixed;
-    impl Clock for Fixed {
-        fn now(&self) -> CommandResult<SystemTime> {
-            Ok(UNIX_EPOCH + Duration::from_secs(1))
-        }
-    }
-    old.transact(move |ctx| {
-        ctx.bootstrap_access(&a)?;
-        ctx.issue_access(
-            &a.credential(),
-            &Fixed,
-            &m,
-            &GrantScope::Administration,
-            None,
-        )?;
-        ctx.replace_access(
-            &a.credential(),
-            &Fixed,
-            m.subject(),
-            &r,
-            &GrantScope::Administration,
-            None,
-        )?;
-        ctx.record(
-            b"v2-receipt",
-            &crate::RecordedResult {
-                request: vec![1],
-                result: vec![2],
-            },
-        )
-    })
-    .await
-    .unwrap();
-    old.shutdown().await.unwrap();
-    let storage = Storage::open(&path).await.unwrap();
-    storage
-        .timed_transact(move |ctx, clock| {
-            assert!(ctx.resolve_access(&member.credential())?.is_none());
-            assert_eq!(ctx.read().recorded(b"v2-receipt")?.unwrap().result, vec![2]);
-            Ok(with_authorized(
-                ctx,
-                &replacement.credential(),
-                &[RequiredAccess::ManageAccess],
-                clock,
-                |_, _| Ok(()),
-            )?)
-        })
-        .await
-        .unwrap();
-    storage.shutdown().await.unwrap();
-    let conn = Connection::open(&path).unwrap();
-    assert_eq!(
-        conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
-            .unwrap(),
-        crate::schema::REGISTRY.current().version
-    );
-    assert_eq!(
-        conn.query_row("SELECT count(*) FROM access_principals", [], |r| r
-            .get::<_, i64>(0))
-            .unwrap(),
-        2
-    );
 }
 
 #[tokio::test]

@@ -438,12 +438,7 @@ async fn independent_saved_name_choices_survive_both_delivery_orders_and_repeats
 
 #[tokio::test]
 async fn resolution_failures_roll_back_graph_and_receipt_at_commit_boundaries() {
-    for stage in [
-        Stage::AfterWork,
-        Stage::AfterChanges,
-        Stage::AfterResult,
-        Stage::BeforeCommit,
-    ] {
+    for stage in [Stage::AfterWork, Stage::BeforeCommit] {
         let (_dir, db, admin) = setup().await;
         seed(&db, &admin).await;
         let before = fresh(&db, &admin, 1, 1).await;

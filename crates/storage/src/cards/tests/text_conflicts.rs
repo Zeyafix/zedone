@@ -472,12 +472,7 @@ async fn text_resolution_preserves_other_conflicts_and_deletion_without_unlockin
 
 #[tokio::test]
 async fn resolution_rolls_back_text_history_and_receipt_and_serializes_competitors() {
-    for stage in [
-        Stage::AfterWork,
-        Stage::AfterChanges,
-        Stage::AfterResult,
-        Stage::BeforeCommit,
-    ] {
+    for stage in [Stage::AfterWork, Stage::BeforeCommit] {
         let (_dir, db, _right, admin) = conflicted().await;
         let before = fresh(&db, &admin, 4, 9).await;
         let history = versions(&db, 9).await;

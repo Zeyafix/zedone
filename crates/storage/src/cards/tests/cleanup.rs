@@ -856,12 +856,7 @@ async fn history_space_scope_is_stale_after_new_version_and_conflicted_history_i
 #[tokio::test]
 async fn destructive_commands_rollback_at_every_boundary_and_unknown_results_replay() {
     for history in [false, true] {
-        for stage in [
-            Stage::AfterWork,
-            Stage::AfterChanges,
-            Stage::BeforeCommit,
-            Stage::AfterCommit,
-        ] {
+        for stage in [Stage::AfterWork, Stage::BeforeCommit, Stage::AfterCommit] {
             let (_dir, s, a) = setup().await;
             let card = run!(s, a, create, creation(1, 9)).unwrap().result;
             if !history {

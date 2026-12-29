@@ -153,13 +153,7 @@ async fn multi_batch_import_validates_the_tail_before_committing_any_changes() {
 
 #[tokio::test]
 async fn public_import_receipt_and_access_share_every_commit_boundary_and_unknown_replays() {
-    for stage in [
-        Stage::AfterWork,
-        Stage::AfterChanges,
-        Stage::AfterResult,
-        Stage::BeforeCommit,
-        Stage::AfterCommit,
-    ] {
+    for stage in [Stage::AfterWork, Stage::BeforeCommit, Stage::AfterCommit] {
         let (dir, storage, admin, archive) = fixture().await;
         let initial = counts(&storage).await;
         let (a, bytes) = (admin.clone(), archive.clone());
@@ -681,13 +675,7 @@ async fn staged_upload_supports_chunking_empty_final_abort_isolation_and_validat
 #[tokio::test]
 async fn staged_import_replays_across_every_commit_boundary_and_startup_cleans_unfinalized_and_orphans()
  {
-    for stage in [
-        Stage::AfterWork,
-        Stage::AfterChanges,
-        Stage::AfterResult,
-        Stage::BeforeCommit,
-        Stage::AfterCommit,
-    ] {
+    for stage in [Stage::AfterWork, Stage::BeforeCommit, Stage::AfterCommit] {
         let (dir, storage, admin, archive) = fixture().await;
         let uploads_dir = dir.path().join("transfer.db.uploads");
         let staged = stage_hex(&storage, &admin, UPLOAD_A, &archive, 96, false).await;

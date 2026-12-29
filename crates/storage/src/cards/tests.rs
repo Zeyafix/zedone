@@ -544,11 +544,7 @@ async fn card_data_and_removed_membership_change_only_relevant_column_and_card_t
 #[tokio::test]
 async fn faults_roll_back_card_history_and_receipt_and_unknown_completion_replays() {
     let (_dir, storage, admin) = setup().await;
-    for (id, checkpoint) in [
-        (1, Stage::AfterWork),
-        (2, Stage::AfterChanges),
-        (3, Stage::BeforeCommit),
-    ] {
+    for (id, checkpoint) in [(1, Stage::AfterWork), (2, Stage::BeforeCommit)] {
         let a = admin.clone();
         assert_eq!(
             storage

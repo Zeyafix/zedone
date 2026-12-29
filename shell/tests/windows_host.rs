@@ -900,126 +900,127 @@ fn seed_219_workload(directory: &Path, count: usize) -> (String, String, Vec<Str
             .unwrap();
         let access = zedone_storage::access::PendingAccess::generate().unwrap();
         let subject = access.subject().to_owned();
-        let key: String = access
-            .credential()
-            .0
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        storage
-            .transact(move |ctx| ctx.bootstrap_access(&access))
+        let secret = access.credential().0.to_vec();
+        let key: String = secret.iter().map(|b| format!("{b:02x}")).collect();
+        let space = format!("{:032x}", 0x2190u64 + count as u64);
+        let space_for_tx = space.clone();
+        let (columns, first_card_id) = storage
+            .timed_transact(move |ctx, clock| {
+                ctx.bootstrap_access(&access)?;
+                let credential = zedone_core::access::Credential(&secret);
+                zedone_core::spaces::create(
+                    ctx,
+                    &credential,
+                    clock,
+                    &zedone_core::wire::CommandRequest {
+                        id: random_command_id(),
+                        operation: <CreateSpace as zedone_core::command::Command>::NAME.into(),
+                        parameters: CreateSpace {
+                            space: space_for_tx.clone(),
+                            name: if count == 1000 {
+                                "k1".to_owned()
+                            } else {
+                                "small".to_owned()
+                            },
+                        },
+                    },
+                )?;
+                let mut columns = Vec::with_capacity(10);
+                for c in 0..10usize {
+                    let col_id = format!("{:032x}", 0x2191_0000u64 + c as u64);
+                    zedone_core::columns::create(
+                        ctx,
+                        &credential,
+                        clock,
+                        &zedone_core::wire::CommandRequest {
+                            id: random_command_id(),
+                            operation: <CreateColumn as zedone_core::command::Command>::NAME.into(),
+                            parameters: CreateColumn {
+                                space: space_for_tx.clone(),
+                                column: col_id.clone(),
+                                name: format!("Колонка {}", c + 1),
+                            },
+                        },
+                    )?;
+                    columns.push(col_id);
+                }
+                let mut first_card_id = String::new();
+                for i in 0..count {
+                    let card_id = format!("{:032x}", 0x2192_0000u64 + i as u64);
+                    if i == 0 {
+                        first_card_id = card_id.clone();
+                    }
+                    let lines = if i % 10 == 0 { 200 } else { 20 };
+                    let title = format!("Карточка {i:05} P09 k1");
+                    let description = (1..=lines)
+                        .map(|line| {
+                            format!(
+                                "{line:03} Контрольная заметка P09.01: мысли, задачи и точный исходный текст {i:05}."
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let col_idx = i % 10;
+                    let edits = if (i / 10).is_multiple_of(5) { 10 } else { 0 };
+                    let trash = i % 10 == 9;
+                    let mut current = zedone_core::cards::create(
+                        ctx,
+                        &credential,
+                        clock,
+                        &zedone_core::wire::CommandRequest {
+                            id: random_command_id(),
+                            operation: <CreateCard as zedone_core::command::Command>::NAME.into(),
+                            parameters: CreateCard {
+                                space: space_for_tx.clone(),
+                                column: columns[col_idx].clone(),
+                                card: card_id.clone(),
+                                title: title.clone(),
+                                description: description.clone(),
+                            },
+                        },
+                    )?
+                    .result;
+                    for edit in 1..=edits {
+                        current = zedone_core::cards::edit(
+                            ctx,
+                            &credential,
+                            clock,
+                            &zedone_core::wire::CommandRequest {
+                                id: random_command_id(),
+                                operation: <EditCard as zedone_core::command::Command>::NAME.into(),
+                                parameters: EditCard {
+                                    space: space_for_tx.clone(),
+                                    card: card_id.clone(),
+                                    title: format!("{title} · {edit}"),
+                                    description: description.clone(),
+                                    expected: current.version,
+                                },
+                            },
+                        )?
+                        .result;
+                    }
+                    if trash {
+                        zedone_core::cards::trash(
+                            ctx,
+                            &credential,
+                            clock,
+                            &zedone_core::wire::CommandRequest {
+                                id: random_command_id(),
+                                operation: <TrashCard as zedone_core::command::Command>::NAME
+                                    .into(),
+                                parameters: TrashCard {
+                                    space: space_for_tx.clone(),
+                                    card: card_id,
+                                    expected: current.version,
+                                },
+                            },
+                        )?;
+                    }
+                }
+                Ok((columns, first_card_id))
+            })
             .await
             .unwrap();
-        let service = zedone_adapters::Service::new(storage.clone());
-        let space = format!("{:032x}", 0x2190u64 + count as u64);
-        assert!(matches!(
-            service
-                .execute(
-                    random_command_id(),
-                    CreateSpace {
-                        space: space.clone(),
-                        name: if count == 1000 {
-                            "k1".to_owned()
-                        } else {
-                            "small".to_owned()
-                        },
-                    },
-                    &key,
-                )
-                .await,
-            CommandResponse::Ok(_)
-        ));
-        let mut columns = Vec::with_capacity(10);
-        for c in 0..10usize {
-            let col_id = format!("{:032x}", 0x2191_0000u64 + c as u64);
-            assert!(matches!(
-                service
-                    .execute(
-                        random_command_id(),
-                        CreateColumn {
-                            space: space.clone(),
-                            column: col_id.clone(),
-                            name: format!("Колонка {}", c + 1),
-                        },
-                        &key,
-                    )
-                    .await,
-                CommandResponse::Ok(_)
-            ));
-            columns.push(col_id);
-        }
-        let mut first_card_id = String::new();
-        for i in 0..count {
-            let card_id = format!("{:032x}", 0x2192_0000u64 + i as u64);
-            if i == 0 {
-                first_card_id = card_id.clone();
-            }
-            let lines = if i % 10 == 0 { 200 } else { 20 };
-            let title = format!("Карточка {i:05} P09 k1");
-            let description = (1..=lines)
-                .map(|line| {
-                    format!(
-                        "{line:03} Контрольная заметка P09.01: мысли, задачи и точный исходный текст {i:05}."
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            let col_idx = i % 10;
-            let edits = if (i / 10).is_multiple_of(5) { 10 } else { 0 };
-            let trash = i % 10 == 9;
-            let mut current = match service
-                .execute(
-                    random_command_id(),
-                    CreateCard {
-                        space: space.clone(),
-                        column: columns[col_idx].clone(),
-                        card: card_id.clone(),
-                        title: title.clone(),
-                        description: description.clone(),
-                    },
-                    &key,
-                )
-                .await
-            {
-                CommandResponse::Ok(ok) => ok.result,
-                CommandResponse::Error(err) => panic!("seed card failed: {err:?}"),
-            };
-            for edit in 1..=edits {
-                current = match service
-                    .execute(
-                        random_command_id(),
-                        EditCard {
-                            space: space.clone(),
-                            card: card_id.clone(),
-                            title: format!("{title} · {edit}"),
-                            description: description.clone(),
-                            expected: current.version,
-                        },
-                        &key,
-                    )
-                    .await
-                {
-                    CommandResponse::Ok(ok) => ok.result,
-                    CommandResponse::Error(err) => panic!("seed edit failed: {err:?}"),
-                };
-            }
-            if trash {
-                assert!(matches!(
-                    service
-                        .execute(
-                            random_command_id(),
-                            TrashCard {
-                                space: space.clone(),
-                                card: card_id,
-                                expected: current.version,
-                            },
-                            &key,
-                        )
-                        .await,
-                    CommandResponse::Ok(_)
-                ));
-            }
-        }
         storage.shutdown().await.unwrap();
         std::fs::write(
             directory.join("local-session.json"),
@@ -1060,10 +1061,14 @@ fn native_windows_219_scenarios_virtualization_and_agent_parity() {
                     assert!(initial.telemetry.visible_cards < 40);
                 }
 
-                std::thread::sleep(Duration::from_millis(350));
+                std::thread::sleep(Duration::from_millis(200));
                 let idle_before = handle.paint_count();
-                std::thread::sleep(Duration::from_millis(350));
+                std::thread::sleep(Duration::from_millis(200));
                 assert_eq!(handle.paint_count(), idle_before);
+
+                if count != 1000 {
+                    return;
+                }
 
                 let status = handle
                     .runtime

@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, dirname, sep } from "node:path";
-import { comments, checkSources, withoutComments } from "../scripts/source-comments.mjs";
+import { comments, checkSources, watched, withoutComments } from "../scripts/source-comments.mjs";
 
 const cases = [
   ["a.rs", 'fn f() {} // trailing\n/// doc\n/* outer /* inner */ end */', 3],
@@ -61,5 +61,24 @@ for (const scenario of impact.cases) test(`PR impact: ${scenario.id}`, () => {
       writeFileSync(file, scenario.recovery_source);
       expect(() => checkSources(root)).not.toThrow();
     }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("scoped Cargo comment checks watch only the target crate without cross-crate invalidation", () => {
+  const root = mkdtempSync(resolve(tmpdir(), "zedone-comment-scope-"));
+  try {
+    mkdirSync(resolve(root, "crates/core/src"), { recursive: true });
+    mkdirSync(resolve(root, "crates/ui/src"), { recursive: true });
+    mkdirSync(resolve(root, "scripts"), { recursive: true });
+    writeFileSync(resolve(root, "crates/core/src/lib.rs"), "pub fn core() {}\n");
+    writeFileSync(resolve(root, "crates/ui/src/lib.rs"), "// forbidden outside core scope\npub fn ui() {}\n");
+    writeFileSync(resolve(root, "scripts/helper.ps1"), "# forbidden outside core scope\nWrite-Output 1\n");
+
+    const coreWatched = watched(root, "crates/core");
+    expect(coreWatched.files).toEqual(["crates/core/src/lib.rs"]);
+    expect(coreWatched.directories).toEqual(["crates/core", "crates/core/src"]);
+    expect(checkSources(root, { scope: "crates/core" })).toEqual(["crates/core/src/lib.rs"]);
+    expect(() => checkSources(root, { scope: "crates/ui" })).toThrow("crates/ui/src/lib.rs:1");
+    expect(() => checkSources(root)).toThrow("crates/ui/src/lib.rs:1");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

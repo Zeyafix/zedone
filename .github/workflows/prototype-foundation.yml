@@ -60,8 +60,8 @@ jobs:
       - name: Check native UI workflows, shell tests and Impact snapshots
         if: matrix.suite == 'native'
         run: |
-          bun scripts/check-native-ui.mjs --suite host
-          if ($LASTEXITCODE -ne 0) { throw 'Native UI checks failed.' }
+          bun scripts/check-native-ui.mjs --suite impact
+          if ($LASTEXITCODE -ne 0) { throw 'Native UI impact checks failed.' }
           $env:CARGO_TARGET_DIR = (Resolve-Path target).Path
           $rust = (Get-Content -Raw scripts/environment-versions.json | ConvertFrom-Json).rust
           cargo "+$rust" test --manifest-path shell/Cargo.toml --locked --offline
@@ -113,8 +113,10 @@ jobs:
       - name: Check native Windows host, release binary and artifacts
         if: matrix.suite == 'native'
         run: |
-          bun scripts/check-native-ui.mjs --suite host
+          bun scripts/check-native-ui.mjs --suite windows
           if ($LASTEXITCODE -ne 0) { throw 'Native Windows UI checks failed.' }
+          bun scripts/check-native-ui.mjs --suite impact
+          if ($LASTEXITCODE -ne 0) { throw 'Native UI impact checks failed.' }
           $env:CARGO_TARGET_DIR = (Resolve-Path target).Path
           $rust = (Get-Content -Raw scripts/environment-versions.json | ConvertFrom-Json).rust
           cargo "+$rust" test --manifest-path shell/Cargo.toml --test application --test installation --test installation_cleanup --test instance --test shell --test shutdown --locked --offline

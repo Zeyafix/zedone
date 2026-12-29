@@ -97,12 +97,33 @@ test("real git detects deleted and renamed code, divergence and more than 300 fi
 });
 
 test("actual aggregate rejects failures, cancellations, missing results and unexpected skips", () => {
+  const cases = [];
   for (const routing of ["success", "failure", "cancelled", "skipped", ""]) {
-    for (const required of ["true", "false", ""]) for (const result of ["success", "failure", "cancelled", "skipped", ""]) {
-      const outcome = spawnSync(bash, ["scripts/ci-gate.sh"], { cwd: root, env: { ...process.env, ROUTING: routing, REQUIRED: required, RESULT: result } });
-      expect(outcome.error).toBeUndefined();
-      expect(outcome.status === 0).toBe(routing === "success" && (required === "true" && result === "success" || required === "false" && result === "skipped"));
+    for (const required of ["true", "false", ""]) {
+      for (const result of ["success", "failure", "cancelled", "skipped", ""]) {
+        cases.push({
+          routing,
+          required,
+          result,
+          expected: routing === "success" && (required === "true" && result === "success" || required === "false" && result === "skipped"),
+        });
+      }
     }
+  }
+  const script = [
+    'while IFS="|" read -r routing required result; do',
+    '  ( ROUTING="$routing" REQUIRED="$required" RESULT="$result" source scripts/ci-gate.sh )',
+    '  echo $?',
+    'done',
+  ].join("\n");
+  const input = cases.map(item => `${item.routing}|${item.required}|${item.result}`).join("\n") + "\n";
+  const outcome = spawnSync(bash, ["-c", script], { cwd: root, input, encoding: "utf8" });
+  expect(outcome.error).toBeUndefined();
+  expect(outcome.status).toBe(0);
+  const actual = outcome.stdout.trim().split(/\r?\n/);
+  expect(actual).toHaveLength(cases.length);
+  for (let index = 0; index < cases.length; index++) {
+    expect(actual[index] === "0").toBe(cases[index].expected);
   }
 });
 

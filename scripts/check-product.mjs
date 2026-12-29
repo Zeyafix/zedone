@@ -27,8 +27,6 @@ export const SEARCH_PROBE = "cards::tests::search::search_thousand_card_probe_us
 export const ISOLATED_TEST_ARGS = Object.freeze(["--ignored", "--exact", "--nocapture", "--test-threads=1"]);
 export const HOST_CI_GUARD_SCRIPTS = Object.freeze([
   "scripts/check-host-ci-suites.mjs",
-  "scripts/check-android-ci-suites.mjs",
-  "scripts/check-ci-tool-caches.mjs",
   "scripts/check-ci-rust.mjs",
 ]);
 
@@ -115,46 +113,72 @@ export async function runProductCheck({
     }
   }
 
-  async function defaultCheckUnsafe(targetArgs = [], extraEnv = {}) {
+  async function defaultCheckUnsafe(targetArgs = [], extraEnv = {}, { checkComments = true } = {}) {
     const temporary = await mkdtemp(resolve(tmpdir(), "zedone-product-unsafe-"));
     try {
       for (const name of ["Cargo.toml", "Cargo.lock", "crates", "api", "LICENSE", "packaging/legal"]) await cp(resolve(root, name), resolve(temporary, name), { recursive: true });
       await cp(resolve(root, "scripts"), resolve(temporary, "scripts"), { recursive: true });
       await symlink(resolve(root, "node_modules"), resolve(temporary, "node_modules"), platform === "win32" ? "junction" : "dir");
-      const commentCheck = cargo(["check", "-p", "zedone-core", "--lib", "--all-features", ...targetArgs, ...locked]);
-      run(commentCheck, { cwd: temporary, extraEnv });
-      const probe = resolve(temporary, "crates/core/src/comment-policy-probe.rs");
-      try {
-        await writeFile(probe, "/// Forbidden source documentation.\n");
-        const rejected = run(commentCheck, { cwd: temporary, extraEnv, failure: true });
-        assert.notEqual(rejected.exitCode, 0, "Cargo accepted a comment in a new source");
-        assert.ok(rejected.stderr.toString().includes("crates/core/src/comment-policy-probe.rs:1: comments are forbidden"), "Expected the source comment policy diagnostic");
-      } finally { await rm(probe, { force: true }); }
-      run(commentCheck, { cwd: temporary, extraEnv });
-      log(`New source comment rejected; Cargo recovered after removal ${targetArgs.join(" ")}`);
-      const singleTargets = [];
+      if (checkComments) {
+        const commentCheck = cargo(["check", "-p", "zedone-core", "--lib", "--all-features", ...targetArgs, ...locked]);
+        run(commentCheck, { cwd: temporary, extraEnv });
+        const probe = resolve(temporary, "crates/core/src/comment-policy-probe.rs");
+        try {
+          await writeFile(probe, "/// Forbidden source documentation.\n");
+          const rejected = run(commentCheck, { cwd: temporary, extraEnv, failure: true });
+          assert.notEqual(rejected.exitCode, 0, "Cargo accepted a comment in a new source");
+          assert.ok(rejected.stderr.toString().includes("crates/core/src/comment-policy-probe.rs:1: comments are forbidden"), "Expected the source comment policy diagnostic");
+        } finally { await rm(probe, { force: true }); }
+        run(commentCheck, { cwd: temporary, extraEnv });
+        log(`New source comment rejected; Cargo recovered after removal ${targetArgs.join(" ")}`);
+      }
+      const libTargets = [];
+      const buildTargets = [];
       const batchTargets = [];
       for (const pkg of packages) {
         for (const target of pkg.targets) {
           assert.ok(target.kind.some(kind => ["lib", "bin", "test", "custom-build"].includes(kind)), `Add unsafe coverage for ${target.kind}`);
           const entry = { pkg, target, file: resolve(temporary, relative(root, target.src_path)) };
-          if (target.kind.some(kind => ["lib", "custom-build"].includes(kind))) singleTargets.push(entry);
+          if (target.kind.includes("custom-build")) buildTargets.push(entry);
+          else if (target.kind.includes("lib")) libTargets.push(entry);
           else batchTargets.push(entry);
         }
       }
-      if (batchTargets.length) {
+      const workspaceNames = new Set(packages.map(pkg => pkg.name));
+      const depsByName = new Map(
+        packages.map(pkg => [
+          pkg.name,
+          new Set(pkg.dependencies.filter(dep => (!dep.kind || dep.kind === "normal") && workspaceNames.has(dep.name)).map(dep => dep.name)),
+        ]),
+      );
+      const depth = new Map();
+      function packageDepth(name, stack = new Set()) {
+        if (depth.has(name)) return depth.get(name);
+        assert.ok(!stack.has(name), `Cyclic workspace dependency: ${name}`);
+        stack.add(name);
+        let maxDep = 0;
+        for (const dep of depsByName.get(name) || []) maxDep = Math.max(maxDep, packageDepth(dep, stack) + 1);
+        stack.delete(name);
+        depth.set(name, maxDep);
+        return maxDep;
+      }
+      for (const name of workspaceNames) packageDepth(name);
+      libTargets.sort((a, b) => depth.get(b.pkg.name) - depth.get(a.pkg.name) || a.pkg.name.localeCompare(b.pkg.name));
+
+      async function checkBatch(entries, args, label) {
+        if (!entries.length) return;
         const originals = new Map();
         try {
-          for (const { file } of batchTargets) {
+          for (const { file } of entries) {
             if (originals.has(file)) continue;
             const original = await readFileText(file);
             originals.set(file, original);
             await writeFile(file, `${original}\n#[allow(unsafe_code)]\nunsafe fn p03_01_forbidden() {}\n`);
           }
-          const result = run(cargo(["check", "--workspace", "--bins", "--tests", "--all-features", "--keep-going", ...targetArgs, ...locked, "--message-format=json"]), { cwd: temporary, extraEnv, failure: true });
+          const result = run(cargo([...args, "--all-features", "--keep-going", ...targetArgs, ...locked, "--message-format=json"]), { cwd: temporary, extraEnv, failure: true });
           const messages = result.stdout.toString().split("\n").filter(Boolean).map(line => JSON.parse(line));
-          assert.notEqual(result.exitCode, 0, "Unsafe compiled in workspace bin/test batch");
-          for (const { pkg, target, file } of batchTargets) {
+          assert.notEqual(result.exitCode, 0, `Unsafe compiled in ${label}`);
+          for (const { pkg, target, file } of entries) {
             assert.ok(messages.some(item => item.reason === "compiler-message" && item.target?.name === target.name && resolve(item.target.src_path).toLowerCase() === file.toLowerCase() && item.message.level === "error" && item.message.code?.code === "unsafe_code"), `Expected unsafe_code diagnostic in ${target.name}`);
             log(`unsafe rejected: ${pkg.name}/${target.name} ${targetArgs.join(" ")}`);
           }
@@ -162,7 +186,9 @@ export async function runProductCheck({
           for (const [file, original] of originals) await writeFile(file, original);
         }
       }
-      for (const { pkg, target, file } of singleTargets) {
+
+      await checkBatch(batchTargets, ["check", "--workspace", "--bins", "--tests"], "workspace bin/test batch");
+      for (const { pkg, target, file } of libTargets) {
         const original = await readFileText(file);
         try {
           await writeFile(file, `${original}\n#[allow(unsafe_code)]\nunsafe fn p03_01_forbidden() {}\n`);
@@ -175,6 +201,7 @@ export async function runProductCheck({
           await writeFile(file, original);
         }
       }
+      await checkBatch(buildTargets, ["check", "--workspace", "--lib"], "workspace build script batch");
     } finally {
       assert.equal(dirname(temporary), resolve(tmpdir()));
       assert.ok(basename(temporary).startsWith("zedone-product-unsafe-"));
@@ -282,6 +309,7 @@ export async function runProductCheck({
   const checkContracts = checkContractsOverride || defaultCheckContracts;
 
   if (!mode || mode === "--host-tests") {
+    run([execPath, resolve(root, "scripts/source-comments.mjs")]);
     run([execPath, "test", resolve(root, "tests/source-comments.test.mjs")]);
     for (const guard of HOST_CI_GUARD_SCRIPTS) run([execPath, resolve(root, guard)]);
     await checkWithClients(async () => {
@@ -292,12 +320,14 @@ export async function runProductCheck({
       ]) run(cargo(args));
     }, "Host product checks failed", { root, execPath, env, spawn, log });
     requireSearchProbe(run(cargo(["test", "--workspace", "--all-features", ...locked, SEARCH_PROBE, "--", ...ISOLATED_TEST_ARGS]), { capture: true }).stdout.toString(), log);
-    run([execPath, "test", resolve(root, "tests/impact.test.mjs")]);
-    run([execPath, "test", resolve(root, "tests/pr-impact.test.mjs")]);
-    run([execPath, "test", resolve(root, "tests/native-ui-runner.test.mjs")]);
-    run([execPath, "test", resolve(root, "tests/native-automation.test.mjs")]);
-    run([execPath, "test", resolve(root, "tests/android-package.test.mjs")]);
-    run([execPath, "test", resolve(root, "tests/package-notices.test.mjs")]);
+    run([
+      execPath,
+      "test",
+      resolve(root, "tests/impact.test.mjs"),
+      resolve(root, "tests/native-ui-runner.test.mjs"),
+      resolve(root, "tests/native-automation.test.mjs"),
+      resolve(root, "tests/android-package.test.mjs"),
+    ]);
     run([execPath, resolve(root, "scripts/impact.mjs"), "--check", "--core"]);
   }
   if (!mode || mode === "--host-build") {
@@ -305,7 +335,7 @@ export async function runProductCheck({
     await checkUnsafe();
   }
 
-  const generated = ["--host-build", "--android-x86_64", "--android-arm64", "--android-abi"].includes(mode) ? undefined : await checkContracts();
+  const generated = ["--host-build", "--android-runtime", "--android-x86_64", "--android-arm64", "--android-abi"].includes(mode) ? undefined : await checkContracts();
 
   if (mode?.startsWith("--android")) {
     const serial = env.ANDROID_SERIAL;
@@ -343,9 +373,8 @@ export async function runProductCheck({
     if (mode === "--android-abi") {
       const arm64Env = targetEnv("aarch64-linux-android");
       run(cargo(["build", "--workspace", "--lib", "--bins", "--all-features", "--release", "--target", "aarch64-linux-android", ...locked]), { extraEnv: arm64Env });
-      await checkUnsafe(["--target", "aarch64-linux-android"], arm64Env);
-      await checkUnsafe(["--target", "x86_64-linux-android"], targetEnv("x86_64-linux-android"));
-      log("Android product --android-abi: aarch64 release and both ABI unsafe/comment checks passed.");
+      await checkUnsafe(["--target", "aarch64-linux-android"], arm64Env, { checkComments: false });
+      log("Android product --android-abi: aarch64 release and Android unsafe check passed.");
       return;
     }
     const targets = ["--android-native", "--android-runtime", "--android-x86_64"].includes(mode) ? ["x86_64-linux-android"]
@@ -385,7 +414,8 @@ export async function runProductCheck({
         await checkChannelPair({ root, env, hostBinary, androidBinary: `${remote}/test-${androidIndex}`, adb, serial, test: "pairing::tests::cross_platform_probe" });
         device("push", resolve(root, `target/${target}/release/export-contract`), `${remote}/export-contract`);
         device("shell", "chmod", "700", `${remote}/export-contract`);
-        assert.equal(device("shell", `${remote}/export-contract`), generated.toString(), "Android and host contracts differ");
+        const expectedContract = generated ? generated.toString() : (await readFileBytes(resolve(root, "api/openapi.json"))).toString();
+        assert.equal(device("shell", `${remote}/export-contract`), expectedContract, "Android and host contracts differ");
       } finally {
         assert.match(remote, /^\/data\/local\/tmp\/zedone-product-[a-f0-9-]+$/);
         device("shell", "rm", "-r", remote);

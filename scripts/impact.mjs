@@ -369,7 +369,7 @@ export function runBenchmark(root = defaultRoot, { output = null, compare = null
 export async function verifySnapshots(
   root = defaultRoot,
   selected = ["quality", "perf-counters", "native-ui"],
-  { update = false } = {},
+  { update = false, producers: customProducers = {} } = {},
 ) {
   const impactDir = resolve(root, "impact");
   mkdirSync(impactDir, { recursive: true });
@@ -377,6 +377,7 @@ export async function verifySnapshots(
     quality: () => collectQuality(root),
     "perf-counters": () => collectPerfCounters(root),
     "native-ui": () => collectNativeUi(root),
+    ...customProducers,
   };
   const failures = [];
   for (const name of selected) {
@@ -389,6 +390,14 @@ export async function verifySnapshots(
       writeFileSync(file, actual, "utf8");
       console.log(`Updated impact/${name}.yaml (${Buffer.byteLength(actual, "utf8")} bytes).`);
     } else {
+      if (name === "native-ui") {
+        const secondData = await producers[name]();
+        const secondActual = toYaml(secondData);
+        if (secondActual !== actual) {
+          failures.push(`Non-deterministic Impact snapshot output for ${name}:\n${formatYamlDiff(`impact/${name}.yaml`, actual, secondActual)}`);
+          continue;
+        }
+      }
       if (!existsSync(file)) {
         failures.push(`Missing impact/${name}.yaml (run bun scripts/impact.mjs --update)`);
         continue;

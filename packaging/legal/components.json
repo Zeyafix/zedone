@@ -6,12 +6,12 @@
     "Cargo.toml": "976eddcee61ea901c11e43846d466366b586a2410c3f9b099dada0bdcfd42b54",
     "crates/core/Cargo.toml": "49907dc78a514a4bcc6e47e7ec9685a91e2e5f12d89c6575edac6a56a9e70674",
     "crates/storage/Cargo.toml": "40d747dd74b99f5c00c71f6d8529fbcb941d057440aa13a43bb7545e415ee0e2",
-    "crates/adapters/Cargo.toml": "c15c1964ff0e5e13bba7e3f8892fcfac2c5b8549874f26f9243f0b2af672d4cb",
-    "crates/ui/Cargo.toml": "5c38c1a6f400dfd8a09fea0409f1f0be44dde3a5d22fe8b8448963dc556b3f4e",
+    "crates/adapters/Cargo.toml": "5466b0670c2c70a877b2c03ccb82ef7a14e8b888785a1db08c9df55af1ba2dcd",
+    "crates/ui/Cargo.toml": "5fbb176719148cae8637a80fd948b822e1fa149691352e2a2ca5c81a19d5266d",
     "shell/Cargo.lock": "27eb44d0c8005a5b5a2f2691ea3bd07ea6f582ef761f889f47427b9c4d164db8",
     "package.json": "541a3e9931915327c4876be7ea399ffe3f28ed52a47bdea6853ccbb3456bfd1e",
-    "shell/Cargo.toml": "cb3813fcdc0e0271fa1547af9ddcdd5d2630381c8cc86e6c7106ab273b3b8f9b",
-    "android/app/build.gradle.kts": "7ac5e6e94586836fc11868d1f36bac6a47ea88f84f83232ac350ae33bb18be8e",
+    "shell/Cargo.toml": "b3c380c82939aafa0ac72acf852e24d4772840046519645688db48a0edf6139f",
+    "android/app/build.gradle.kts": "2628bcd2b63df66ad1b1b55d5cd473b2ac0473787ff6f03a5cec9b1d389d0aac",
     "android/build.gradle.kts": "f9ed15e10bde8e0271a1dc40d260668ec258e61ed53e161c6cd68ceb649d240d"
   },
   "components": [

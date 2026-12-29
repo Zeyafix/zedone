@@ -137,6 +137,37 @@ test("diagnostics redact bearer tokens and 64-hex secrets and Android checks ref
   expect(suiteRun.passed).toBe(false);
   expect(suiteRun.total).toBe(1);
   expect(suiteRun.failed).toBe(1);
+
+  const shared = resolveNativeScenarios({ suite: "shared" });
+  const batchedCalls = [];
+  const batchedPass = runNativeSuite(shared, {
+    spawn: command => {
+      batchedCalls.push(command);
+      const sep = command.indexOf("--");
+      const filters = sep >= 0 ? command.slice(sep + 1).filter(arg => !arg.startsWith("--")) : [];
+      const stdout = filters.length
+        ? filters.map(name => `test ${name.endsWith("::") ? `${name}guard_ok` : name} ... ok`).join("\n") + "\n"
+        : "test unit_ok ... ok\n";
+      return { exitCode: 0, stdout: Buffer.from(stdout), stderr: Buffer.alloc(0) };
+    },
+  });
+  expect(batchedPass.passed).toBe(true);
+  expect(batchedPass.total).toBe(shared.length);
+  expect(batchedCalls).toHaveLength(3);
+
+  const batchedMissing = runNativeSuite(resolveNativeScenarios({ suite: "windows" }), {
+    spawn: command => {
+      expect(command).toContain("--test-threads=1");
+      expect(command).toContain("--exact");
+      return {
+        exitCode: 0,
+        stdout: Buffer.from("test native_windows_host_lifecycle_tray_focus_keyboard_uia_resize_dpi_and_agent_sync ... ok\n"),
+        stderr: Buffer.alloc(0),
+      };
+    },
+  });
+  expect(batchedMissing.passed).toBe(false);
+  expect(batchedMissing.failed).toBe(5);
 });
 
 test("native runner demonstrates clear diagnostic failures for broken inverse action, missing accessible control and command mismatch", () => {

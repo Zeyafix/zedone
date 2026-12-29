@@ -31,6 +31,7 @@ val computedVersionCode = if (packageIdentity != null) {
 
 android {
     compileSdk = 37
+    buildToolsVersion = "37.0.0"
     namespace = "app.zedone.local"
 
     defaultConfig {

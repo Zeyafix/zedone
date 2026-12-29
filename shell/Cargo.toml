@@ -15,11 +15,13 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 zedone-core = { path = "../crates/core" }
 zedone-storage = { path = "../crates/storage" }
 zedone-adapters = { path = "../crates/adapters" }
-zedone-ui = { path = "../crates/ui" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 tokio = { version = "=1.54.1", features = ["macros", "rt", "net", "signal"] }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+
+[target.'cfg(any(windows, target_os = "android"))'.dependencies]
+zedone-ui = { path = "../crates/ui" }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 tempfile = "=3.27.0"
@@ -57,7 +59,7 @@ windows-numerics = "=0.3.1"
 
 [dev-dependencies]
 tempfile = "=3.27.0"
-tower = { version = "=0.5.3", features = ["util"] }
+tower = { version = "=0.5.3", default-features = false, features = ["util"] }
 
 [profile.dev.package.automerge]
 opt-level = 2

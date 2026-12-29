@@ -1786,6 +1786,9 @@ impl NativeSession {
         self.protect_panels();
         let _ = self.draft_tx.send(None);
         self.persist_active_draft();
+        if let Some(editor) = self.engine.editor.as_mut() {
+            editor.pause_autosave();
+        }
     }
 
     pub async fn on_reopen(&mut self, bridge: &dyn HostBridge) -> Result<bool, CommandError> {

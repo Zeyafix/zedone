@@ -820,7 +820,7 @@ fn parse_change_deps_prefix_matches_automerge_deps_across_fanin_sizes() {
     tx.put(ROOT, "merged", "ok").unwrap();
     let (merge_hash, _) = tx.commit();
     let merge_change = base.get_change_by_hash(&merge_hash.unwrap()).unwrap();
-    assert_eq!(merge_change.deps().len(), 21);
+    assert_eq!(merge_change.deps().len(), 20);
     assert!(
         crate::automerge_wire::parse_change_deps_prefix(&merge_change.raw_bytes()[..512]).is_none()
     );

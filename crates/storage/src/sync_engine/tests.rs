@@ -160,11 +160,10 @@ async fn incoming_changes_only_finish_pending_series_of_affected_cards() {
                     card,
                 )?;
             }
-            let remote = tx
-                .read()
-                .document(SPACE)?
-                .clone()
-                .with_actor(automerge::ActorId::from(vec![99]));
+            let remote = crate::document::fork_graph_with_actor(
+                tx.read().document(SPACE)?,
+                automerge::ActorId::from(vec![99]),
+            )?;
             tx.start_text_session(SPACE, CARD, a.subject(), PEER)?;
             let expected = tx.card_snapshot(SPACE, CARD)?.version;
             tx.save_text_series(

@@ -1584,7 +1584,6 @@ export interface paths {
         trace?: never;
     };
 }
-export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         AbortArchiveUpload: {
@@ -1822,48 +1821,14 @@ export interface components {
             status: components["schemas"]["ErrorStatus"];
         };
         CommandRequest_AbortArchiveUpload: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 upload: string;
             };
         };
         CommandRequest_AutosaveCard: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 card: string;
@@ -1875,24 +1840,7 @@ export interface components {
             };
         };
         CommandRequest_BeginCardEditing: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 card: string;
@@ -1901,24 +1849,7 @@ export interface components {
             };
         };
         CommandRequest_CancelInvitation: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -1926,24 +1857,7 @@ export interface components {
             };
         };
         CommandRequest_CancelPairing: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -1951,24 +1865,7 @@ export interface components {
             };
         };
         CommandRequest_CatalogDelete: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 copy: string;
@@ -1977,48 +1874,14 @@ export interface components {
             };
         };
         CommandRequest_CatalogFolder: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 folder: string;
             };
         };
         CommandRequest_CatalogRead: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 copy: string;
@@ -2027,46 +1890,12 @@ export interface components {
             };
         };
         CommandRequest_CatalogSync: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: Record<string, never>;
         };
         CommandRequest_ChangeBackupLocation: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -2074,48 +1903,14 @@ export interface components {
             };
         };
         CommandRequest_CleanupBackupLocation: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
             };
         };
         CommandRequest_CleanupCommand: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 action: "inspect";
@@ -2140,24 +1935,7 @@ export interface components {
             };
         };
         CommandRequest_ClearHistory: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 card?: string | null;
@@ -2166,24 +1944,7 @@ export interface components {
             };
         };
         CommandRequest_ConfirmPairing: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -2193,24 +1954,7 @@ export interface components {
             };
         };
         CommandRequest_CreateCard: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 card: string;
@@ -2221,24 +1965,7 @@ export interface components {
             };
         };
         CommandRequest_CreateColumn: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 column: string;
@@ -2247,24 +1974,7 @@ export interface components {
             };
         };
         CommandRequest_CreateInvitation: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 invitation: string;
@@ -2272,24 +1982,7 @@ export interface components {
             };
         };
         CommandRequest_CreateSpace: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 name: string;
@@ -2297,24 +1990,7 @@ export interface components {
             };
         };
         CommandRequest_CreateTag: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 name: string;
@@ -2323,24 +1999,7 @@ export interface components {
             };
         };
         CommandRequest_DeleteDailyBackup: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 copy: string;
@@ -2348,24 +2007,7 @@ export interface components {
             };
         };
         CommandRequest_DeleteTag: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -2374,24 +2016,7 @@ export interface components {
             };
         };
         CommandRequest_EditCard: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 card: string;
@@ -2402,48 +2027,14 @@ export interface components {
             };
         };
         CommandRequest_ExportSpace: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 space: string;
             };
         };
         CommandRequest_FinishCardEditing: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 card: string;
@@ -2453,48 +2044,14 @@ export interface components {
             };
         };
         CommandRequest_ForgetBackupFolder: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 folder: string;
             };
         };
         CommandRequest_ImportSpace: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 archive?: string;
@@ -2502,92 +2059,24 @@ export interface components {
             };
         };
         CommandRequest_InspectAccess: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 subject: string;
             };
         };
         CommandRequest_InspectBackupFolders: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: Record<string, never>;
         };
         CommandRequest_InspectBackupLocation: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: Record<string, never>;
         };
         CommandRequest_InspectCardPlacements: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 card: string;
@@ -2595,24 +2084,7 @@ export interface components {
             };
         };
         CommandRequest_InspectCardTags: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 card: string;
@@ -2620,24 +2092,7 @@ export interface components {
             };
         };
         CommandRequest_InspectColumnPositions: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 column: string;
@@ -2645,48 +2100,14 @@ export interface components {
             };
         };
         CommandRequest_InspectDailyBackups: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 space: string;
             };
         };
         CommandRequest_InspectHistory: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 card?: string | null;
@@ -2694,120 +2115,35 @@ export interface components {
             };
         };
         CommandRequest_InspectInvitation: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 invitation: string;
             };
         };
         CommandRequest_InspectMissingRecovery: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 archive: string;
             };
         };
         CommandRequest_InspectPairing: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 request: string;
             };
         };
         CommandRequest_InspectRecovery: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 space: string;
             };
         };
         CommandRequest_InspectSync: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 pairing: string;
@@ -2815,24 +2151,7 @@ export interface components {
             };
         };
         CommandRequest_InspectTrash: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 selection: components["schemas"]["TrashSelection"];
@@ -2840,24 +2159,7 @@ export interface components {
             };
         };
         CommandRequest_IssueAccess: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expires_at_unix_ms?: number | null;
@@ -2867,48 +2169,14 @@ export interface components {
             };
         };
         CommandRequest_ListAccess: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 after?: string | null;
             };
         };
         CommandRequest_ListCards: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 include_trashed: boolean;
@@ -2916,24 +2184,7 @@ export interface components {
             };
         };
         CommandRequest_ListColumns: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 include_trashed: boolean;
@@ -2941,72 +2192,21 @@ export interface components {
             };
         };
         CommandRequest_ListInvitations: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 after?: string | null;
             };
         };
         CommandRequest_ListPairings: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 after?: string | null;
             };
         };
         CommandRequest_ListSpaces: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 include_contents?: boolean | null;
@@ -3014,24 +2214,7 @@ export interface components {
             };
         };
         CommandRequest_ListTags: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 include_deleted: boolean;
@@ -3039,24 +2222,7 @@ export interface components {
             };
         };
         CommandRequest_MaintenanceCommand: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 action: "inspect";
@@ -3108,24 +2274,7 @@ export interface components {
             };
         };
         CommandRequest_MoveCard: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 before?: string | null;
@@ -3136,24 +2285,7 @@ export interface components {
             };
         };
         CommandRequest_MoveColumn: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 before?: string | null;
@@ -3163,24 +2295,7 @@ export interface components {
             };
         };
         CommandRequest_PauseSync: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -3190,24 +2305,7 @@ export interface components {
             };
         };
         CommandRequest_PullSync: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 known: number[][];
@@ -3216,24 +2314,7 @@ export interface components {
             };
         };
         CommandRequest_PurgeTrash: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -3242,24 +2323,7 @@ export interface components {
             };
         };
         CommandRequest_PushSync: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 base: number[][];
@@ -3269,24 +2333,7 @@ export interface components {
             };
         };
         CommandRequest_ReadCard: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 card: string;
@@ -3294,24 +2341,7 @@ export interface components {
             };
         };
         CommandRequest_ReadCardHistory: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 after?: string | null;
@@ -3322,24 +2352,7 @@ export interface components {
             };
         };
         CommandRequest_ReadColumn: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 column: string;
@@ -3347,24 +2360,7 @@ export interface components {
             };
         };
         CommandRequest_ReadDailyBackup: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 copy: string;
@@ -3372,24 +2368,7 @@ export interface components {
             };
         };
         CommandRequest_ReadSafetyBackup: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 safety: string;
@@ -3397,24 +2376,7 @@ export interface components {
             };
         };
         CommandRequest_ReadSpace: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 include_column_contents?: boolean | null;
@@ -3422,24 +2384,7 @@ export interface components {
             };
         };
         CommandRequest_ReadTag: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 space: string;
@@ -3447,24 +2392,7 @@ export interface components {
             };
         };
         CommandRequest_RecoveryPause: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -3473,24 +2401,7 @@ export interface components {
             };
         };
         CommandRequest_RejectPairing: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -3498,24 +2409,7 @@ export interface components {
             };
         };
         CommandRequest_RenameColumn: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 column: string;
@@ -3525,24 +2419,7 @@ export interface components {
             };
         };
         CommandRequest_RenameSpace: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -3551,24 +2428,7 @@ export interface components {
             };
         };
         CommandRequest_RenameTag: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -3578,24 +2438,7 @@ export interface components {
             };
         };
         CommandRequest_ReplaceAccess: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -3606,24 +2449,7 @@ export interface components {
             };
         };
         CommandRequest_RequestPairing: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 access_verifier: components["schemas"]["KeyVerifier"];
@@ -3633,24 +2459,7 @@ export interface components {
             };
         };
         CommandRequest_ResolveCardDeletion: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 card: string;
@@ -3660,24 +2469,7 @@ export interface components {
             };
         };
         CommandRequest_ResolveCardPlacement: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 card: string;
@@ -3687,24 +2479,7 @@ export interface components {
             };
         };
         CommandRequest_ResolveCardTag: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 card: string;
@@ -3716,24 +2491,7 @@ export interface components {
             };
         };
         CommandRequest_ResolveCardText: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 card: string;
@@ -3744,24 +2502,7 @@ export interface components {
             };
         };
         CommandRequest_ResolveColumnDeletion: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 column: string;
@@ -3771,24 +2512,7 @@ export interface components {
             };
         };
         CommandRequest_ResolveColumnName: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 column: string;
@@ -3798,24 +2522,7 @@ export interface components {
             };
         };
         CommandRequest_ResolveColumnPosition: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 column: string;
@@ -3825,24 +2532,7 @@ export interface components {
             };
         };
         CommandRequest_ResolvePurge: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -3852,24 +2542,7 @@ export interface components {
             };
         };
         CommandRequest_ResolveSpaceDeletion: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -3878,24 +2551,7 @@ export interface components {
             };
         };
         CommandRequest_ResolveSpaceName: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -3904,24 +2560,7 @@ export interface components {
             };
         };
         CommandRequest_ResolveTagDeletion: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -3931,24 +2570,7 @@ export interface components {
             };
         };
         CommandRequest_ResolveTagNames: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 names: components["schemas"]["TagNameChoice"][];
@@ -3957,24 +2579,7 @@ export interface components {
             };
         };
         CommandRequest_RestoreCard: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 card: string;
@@ -3985,24 +2590,7 @@ export interface components {
             };
         };
         CommandRequest_RestoreCardText: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 card: string;
@@ -4012,24 +2600,7 @@ export interface components {
             };
         };
         CommandRequest_RestoreColumn: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 column: string;
@@ -4038,24 +2609,7 @@ export interface components {
             };
         };
         CommandRequest_RestoreMissingSnapshot: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 archive: string;
@@ -4064,24 +2618,7 @@ export interface components {
             };
         };
         CommandRequest_RestoreSnapshot: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 archive: string;
@@ -4090,24 +2627,7 @@ export interface components {
             };
         };
         CommandRequest_RestoreSpace: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -4115,24 +2635,7 @@ export interface components {
             };
         };
         CommandRequest_RetryDailyBackup: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 failed_sequence: number;
@@ -4140,24 +2643,7 @@ export interface components {
             };
         };
         CommandRequest_RevokeAccess: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -4165,24 +2651,7 @@ export interface components {
             };
         };
         CommandRequest_SearchCards: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 query: string;
@@ -4190,24 +2659,7 @@ export interface components {
             };
         };
         CommandRequest_SelectSync: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -4217,24 +2669,7 @@ export interface components {
             };
         };
         CommandRequest_SetCardCompleted: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 card: string;
@@ -4244,24 +2679,7 @@ export interface components {
             };
         };
         CommandRequest_SetCardTag: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 card: string;
@@ -4273,24 +2691,7 @@ export interface components {
             };
         };
         CommandRequest_SetupCommand: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 action: "inspect";
@@ -4301,45 +2702,11 @@ export interface components {
             } | {
                 action: "cancel";
                 expected: components["schemas"]["StateVersion"];
-                initialization: [
-                    number,
-                    number,
-                    number,
-                    number,
-                    number,
-                    number,
-                    number,
-                    number,
-                    number,
-                    number,
-                    number,
-                    number,
-                    number,
-                    number,
-                    number,
-                    number
-                ];
+                initialization: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             };
         };
         CommandRequest_TrashCard: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 card: string;
@@ -4348,24 +2715,7 @@ export interface components {
             };
         };
         CommandRequest_TrashColumn: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 column: string;
@@ -4374,24 +2724,7 @@ export interface components {
             };
         };
         CommandRequest_TrashSpace: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -4399,24 +2732,7 @@ export interface components {
             };
         };
         CommandRequest_UnlinkPairing: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 expected: components["schemas"]["StateVersion"];
@@ -4424,24 +2740,7 @@ export interface components {
             };
         };
         CommandRequest_UpdateCommand: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 action: "inspect";
@@ -4464,46 +2763,12 @@ export interface components {
             };
         };
         CommandRequest_Value: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: unknown;
         };
         CommandRequest_WriteArchiveUpload: {
-            id: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            id: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
             operation: string;
             parameters: {
                 chunk: string;
@@ -5067,12 +3332,12 @@ export interface components {
             text_bytes: number;
             version: components["schemas"]["StateVersion"];
         };
+        ImportedSpace: {
+            space: string;
+        };
         ImportSpace: {
             archive?: string;
             upload?: components["schemas"]["StagedArchive"] | null;
-        };
-        ImportedSpace: {
-            space: string;
         };
         InspectAccess: {
             subject: string;
@@ -5473,6 +3738,10 @@ export interface components {
             expected: components["schemas"]["StateVersion"];
             space: string;
         };
+        RestoredSnapshot: {
+            safety: string;
+            space: string;
+        };
         RestoreMissingSnapshot: {
             archive: string;
             expected: components["schemas"]["StateVersion"];
@@ -5485,10 +3754,6 @@ export interface components {
         };
         RestoreSpace: {
             expected: components["schemas"]["StateVersion"];
-            space: string;
-        };
-        RestoredSnapshot: {
-            safety: string;
             space: string;
         };
         RetryDailyBackup: {
@@ -5557,43 +3822,9 @@ export interface components {
         } | {
             action: "cancel";
             expected: components["schemas"]["StateVersion"];
-            initialization: [
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number,
-                number
-            ];
+            initialization: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
         };
-        SetupId: [
-            number,
-            number,
-            number,
-            number,
-            number,
-            number,
-            number,
-            number,
-            number,
-            number,
-            number,
-            number,
-            number,
-            number,
-            number,
-            number
-        ];
+        SetupId: [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number];
         SetupPhase: "available" | "pending" | "initialized" | "blocked";
         SetupView: {
             initialization?: components["schemas"]["SetupId"] | null;
@@ -5613,6 +3844,7 @@ export interface components {
         SpaceList: {
             spaces: components["schemas"]["SpaceSnapshot"][];
         };
+        SpacesKind: "spaces";
         SpaceSnapshot: {
             contents?: components["schemas"]["SpaceContents"] | null;
             deletion_groups: string[];
@@ -5622,14 +3854,13 @@ export interface components {
             state: components["schemas"]["SpaceState"];
             version: components["schemas"]["StateVersion"];
         };
-        SpaceState: "active" | "trashed" | "conflicted";
-        SpacesKind: "spaces";
         SpacesScope: {
             kind: components["schemas"]["SpacesKind"];
             spaces: {
                 [key: string]: components["schemas"]["AccessMode"];
             };
         };
+        SpaceState: "active" | "trashed" | "conflicted";
         StagedArchive: {
             bytes: number;
             sha256: string;
@@ -5792,129 +4023,8 @@ export interface components {
             upload: string;
         };
     };
-    responses: never;
-    parameters: never;
-    requestBodies: never;
-    headers: never;
-    pathItems: never;
 }
-export type $defs = Record<string, never>;
 export interface operations {
-    inspect: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CommandRequest_InspectAccess"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommandResponse_AccessSnapshot"];
-                };
-            };
-        };
-    };
-    issue_access: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CommandRequest_IssueAccess"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommandResponse_AccessSnapshot"];
-                };
-            };
-        };
-    };
-    list_access: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CommandRequest_ListAccess"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommandResponse_AccessList"];
-                };
-            };
-        };
-    };
-    replace_access: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CommandRequest_ReplaceAccess"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommandResponse_AccessSnapshot"];
-                };
-            };
-        };
-    };
-    revoke: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CommandRequest_RevokeAccess"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommandResponse_AccessSnapshot"];
-                };
-            };
-        };
-    };
     archive_upload_abort: {
         parameters: {
             query?: never;
@@ -6881,6 +4991,29 @@ export interface operations {
             };
         };
     };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_CreateSpace"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_SpaceSnapshot"];
+                };
+            };
+        };
+    };
     history_clear: {
         parameters: {
             query?: never;
@@ -6923,6 +5056,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommandResponse_HistoryPreview"];
+                };
+            };
+        };
+    };
+    inspect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_InspectAccess"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_AccessSnapshot"];
                 };
             };
         };
@@ -7061,6 +5217,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommandResponse_InvitationList"];
+                };
+            };
+        };
+    };
+    issue_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_IssueAccess"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_AccessSnapshot"];
+                };
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_ListSpaces"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_SpaceList"];
+                };
+            };
+        };
+    };
+    list_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_ListAccess"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_AccessList"];
                 };
             };
         };
@@ -7226,6 +5451,121 @@ export interface operations {
             };
         };
     };
+    read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_ReadSpace"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_SpaceSnapshot"];
+                };
+            };
+        };
+    };
+    rename: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_RenameSpace"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_SpaceSnapshot"];
+                };
+            };
+        };
+    };
+    replace_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_ReplaceAccess"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_AccessSnapshot"];
+                };
+            };
+        };
+    };
+    restore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_RestoreSpace"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_SpaceSnapshot"];
+                };
+            };
+        };
+    };
+    revoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_RevokeAccess"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_AccessSnapshot"];
+                };
+            };
+        };
+    };
     space_backups_delete: {
         parameters: {
             query?: never;
@@ -7318,29 +5658,6 @@ export interface operations {
             };
         };
     };
-    create: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CommandRequest_CreateSpace"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommandResponse_SpaceSnapshot"];
-                };
-            };
-        };
-    };
     space_export: {
         parameters: {
             query?: never;
@@ -7383,52 +5700,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommandResponse_ImportedSpace"];
-                };
-            };
-        };
-    };
-    list: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CommandRequest_ListSpaces"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommandResponse_SpaceList"];
-                };
-            };
-        };
-    };
-    read: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CommandRequest_ReadSpace"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommandResponse_SpaceSnapshot"];
                 };
             };
         };
@@ -7571,29 +5842,6 @@ export interface operations {
             };
         };
     };
-    rename: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CommandRequest_RenameSpace"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommandResponse_SpaceSnapshot"];
-                };
-            };
-        };
-    };
     space_resolve_deletion: {
         parameters: {
             query?: never;
@@ -7627,52 +5875,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CommandRequest_ResolveSpaceName"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommandResponse_SpaceSnapshot"];
-                };
-            };
-        };
-    };
-    restore: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CommandRequest_RestoreSpace"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommandResponse_SpaceSnapshot"];
-                };
-            };
-        };
-    };
-    trash: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CommandRequest_TrashSpace"];
             };
         };
         responses: {
@@ -7981,6 +6183,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommandResponse_TagList"];
+                };
+            };
+        };
+    };
+    trash: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandRequest_TrashSpace"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResponse_SpaceSnapshot"];
                 };
             };
         };

@@ -409,8 +409,8 @@ async fn text_resolution_preserves_other_conflicts_and_deletion_without_unlockin
     db.transact(|tx| {
         let graph = tx.read().document(&sid(1))?;
         let object = object(graph, &sid(9))?;
-        let mut a = graph.fork().with_actor(ActorId::from(vec![81]));
-        let mut b = graph.fork().with_actor(ActorId::from(vec![82]));
+        let mut a = crate::document::fork_graph_with_actor(graph, ActorId::from(vec![81]))?;
+        let mut b = crate::document::fork_graph_with_actor(graph, ActorId::from(vec![82]))?;
         for (graph, column) in [(&mut a, 2), (&mut b, 3)] {
             let mut edit = graph.transaction();
             edit.put(

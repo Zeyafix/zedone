@@ -1,31 +1,32 @@
 {
   "rust": "1.101.0",
-  "bun": "1.4.4",
+  "bun": "1.5.0",
   "windows": {
-    "inno_setup": "6.7.4",
-    "inno_setup_installer_sha256": "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c"
+    "inno_setup": "7.1.1",
+    "inno_setup_installer_sha256": "8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0"
   },
   "android": {
-    "jdk": "25.0.3",
-    "command_line_tools": "23.0",
-    "cli": "1.1.16717390",
-    "linux_cli_sha256": "b34ed0baeeffa2aaee2720d82491b975835696e2e56840449078bec885436564",
-    "linux_archive": "commandlinetools-linux-16111833_latest.zip",
-    "linux_sha256": "0877a1d048fe4a24efe2eff536ca4223f7adeb58648bb81909d33c446918cfa8",
-    "linux_platform_tools_archive": "platform-tools_r37.0.1-linux.zip",
-    "linux_platform_tools_sha256": "d230f13842f60f782a8645f9c813f8f845bf36089ea7289f28c48f17979313f1",
-    "linux_emulator_archive": "emulator-linux_x64-16428233.zip",
-    "linux_emulator_sha256": "b08fc43d8608d2955f607f1b287beb525041e730086bdca3af152accac3af9c1",
+    "jdk": "25.0.5.1",
+    "jdk_setup": "25.0.5+1.2",
+    "command_line_tools": "24.0",
+    "cli": "1.1.17205650",
+    "linux_cli_sha256": "b212fd14721f4d8eb384da72901230546bc67277a211eb1f41ef32f964896981",
+    "linux_archive": "commandlinetools-linux-17093898_latest.zip",
+    "linux_sha256": "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3",
+    "linux_platform_tools_archive": "platform-tools_r37.0.3-linux.zip",
+    "linux_platform_tools_sha256": "214548146cadb2ca3508143d8a1d4be4c59de5bb837253e3ede89ed74cf450d1",
+    "linux_emulator_archive": "emulator-linux_x64-16970787.zip",
+    "linux_emulator_sha256": "a4405349d8a9c52136ab7861e5331dc40e85574bd91cb8889a298a2ff4c52e26",
     "ndk": "30.0.16248370",
     "image": "system-images/android-33/default/x86_64",
     "build_packages": [
-      "platform-tools@37.0.1",
+      "platform-tools@37.0.3",
       "platforms/android-37.0@2.0.0",
       "build-tools/37.0.0@37.0.0",
       "ndk/30.0.16248370@30.0.16248370"
     ],
     "emulator_packages": [
-      "emulator@37.2.12",
+      "emulator@37.3.10",
       "platforms/android-33@3.0.0",
       "system-images/android-33/default/x86_64@2.0.0"
     ]

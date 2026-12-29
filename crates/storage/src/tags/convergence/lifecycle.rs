@@ -23,7 +23,7 @@ pub(super) fn links(
         if !value {
             for id in ids {
                 cleared_by_deletion |= graph
-                    .get_all_at(object(graph, id)?, "deleted", &[hash])?
+                    .get_all_at(object(graph, id)?, "deleted", [hash])?
                     .iter()
                     .any(|(v, op)| {
                         v.as_bool() == Some(true) && graph.hash_for_opid(op) == Some(hash)

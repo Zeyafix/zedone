@@ -173,13 +173,12 @@ pub fn select_for_target(
 
 fn tls_client_config() -> Result<Arc<rustls::ClientConfig>, UpdateFailure> {
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .map_err(|_| UpdateFailure::Network)?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
+    let config =
+        rustls::ClientConfig::builder_with_provider(Arc::new(crate::channel::crypto_provider()))
+            .with_safe_default_protocol_versions()
+            .map_err(|_| UpdateFailure::Network)?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
     Ok(Arc::new(config))
 }
 

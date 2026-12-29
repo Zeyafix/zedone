@@ -736,11 +736,11 @@ ui:
   client_modules:
     - commands.ts
 policies:
-  comment_policy_files: 366
+  comment_policy_files: 368
   comment_violations: 0
   third_party_components:
-    total: 194
-    cargo: 194
+    total: 204
+    cargo: 204
     npm: 0
     maven: 0
 test_suites:
@@ -752,6 +752,7 @@ test_suites:
     - impact.test.mjs
     - native-automation.test.mjs
     - native-ui-runner.test.mjs
+    - openapi-types.test.mjs
     - package-notices.test.mjs
     - pr-impact.test.mjs
     - release-source.test.mjs

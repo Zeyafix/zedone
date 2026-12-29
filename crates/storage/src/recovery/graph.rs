@@ -835,7 +835,8 @@ pub(super) fn plan_existing(
     }
     builder.flush()?;
 
-    let mut result = builder.graph.clone().with_actor(ActorId::from(actor_bytes));
+    let mut result =
+        crate::document::fork_graph_with_actor(&builder.graph, ActorId::from(actor_bytes))?;
     let mut result_real_to_compact = builder.real_to_compact.clone();
     let mut result_compact_to_real = builder.compact_to_real.clone();
     let mut current_index = if validate_current_for_export {

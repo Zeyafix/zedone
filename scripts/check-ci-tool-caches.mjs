@@ -108,11 +108,11 @@ try {
     await mkdir(bin, { recursive: true }); await mkdir(sdk); await mkdir(runner);
     const archive = resolve(directory, "platform-tools.zip");
     const python = process.platform === "win32" ? "python" : "python3";
-    const zip = Bun.spawnSync([python, "-c", 'import sys,zipfile\nwith zipfile.ZipFile(sys.argv[1],"w") as z:\n z.writestr("platform-tools/adb","fixture")\n if sys.argv[2]!="missing-properties": z.writestr("platform-tools/source.properties","Pkg.Revision="+("0.0.0" if sys.argv[2]=="wrong-revision" else "37.0.1")+"\\n")', archive, mode], { stdout: "pipe", stderr: "pipe", timeout: 30000 });
+    const zip = Bun.spawnSync([python, "-c", 'import sys,zipfile\nwith zipfile.ZipFile(sys.argv[1],"w") as z:\n z.writestr("platform-tools/adb","fixture")\n if sys.argv[2]!="missing-properties": z.writestr("platform-tools/source.properties","Pkg.Revision="+("0.0.0" if sys.argv[2]=="wrong-revision" else "37.0.3")+"\\n")', archive, mode], { stdout: "pipe", stderr: "pipe", timeout: 30000 });
     assert.equal(zip.exitCode, 0, zip.stderr.toString());
     const bytes = await readFile(archive);
     const versions = resolve(directory, "versions.json");
-    await writeFile(versions, JSON.stringify({ android: { linux_platform_tools_archive: "pinned-platform-tools.zip", linux_platform_tools_sha256: mode === "corrupt-archive" ? "0".repeat(64) : createHash("sha256").update(bytes).digest("hex"), build_packages: ["platform-tools@37.0.1"], emulator_packages: [] } }));
+    await writeFile(versions, JSON.stringify({ android: { linux_platform_tools_archive: "pinned-platform-tools.zip", linux_platform_tools_sha256: mode === "corrupt-archive" ? "0".repeat(64) : createHash("sha256").update(bytes).digest("hex"), build_packages: ["platform-tools@37.0.3"], emulator_packages: [] } }));
     await writeFile(resolve(directory, "jq.mjs"), jqScript);
     await writeFile(resolve(bin, "jq"), '#!/usr/bin/env bash\nexec "$TEST_BUN" "$FAKE_JQ" "$@"\n'); await chmod(resolve(bin, "jq"), 0o755);
     await writeFile(resolve(bin, "curl"), '#!/usr/bin/env bash\nset -euo pipefail\n[[ $# == 7 && $1 == --fail && $2 == --location && $3 == --retry && $4 == 3 && $5 == https://dl.google.com/android/repository/pinned-platform-tools.zip && $6 == -o ]]\nif [[ $DOWNLOAD_STATUS != 0 ]]; then exit "$DOWNLOAD_STATUS"; fi\ncp "$FIXTURE_ARCHIVE" "$7"\n'); await chmod(resolve(bin, "curl"), 0o755);
@@ -132,7 +132,7 @@ try {
     if (["valid", "wrong-revision", "missing-properties"].includes(mode)) {
       assert.equal(await Bun.file(resolve(sdk, "platform-tools/adb")).text(), "fixture", `${mode}: archive must be extracted before checking the revision`);
     }
-    if (mode === "valid") assert.equal(await Bun.file(resolve(sdk, "platform-tools/source.properties")).text(), "Pkg.Revision=37.0.1\n");
+    if (mode === "valid") assert.equal(await Bun.file(resolve(sdk, "platform-tools/source.properties")).text(), "Pkg.Revision=37.0.3\n");
   }
   const sdkSource = await Bun.file(resolve(root, "scripts/check-android-sdk.sh")).text();
   for (const [mode, suite, expectedTargets] of [
@@ -153,13 +153,13 @@ try {
     const directory = resolve(temporary, `${mode}-${suite}`), bin = resolve(directory, "bin");
     const sdk = resolve(directory, "runner/zedone-android-sdk");
     await mkdir(bin, { recursive: true }); await mkdir(resolve(directory, "scripts"), { recursive: true });
-    await mkdir(resolve(sdk, "cmdline-tools/23.0/bin"), { recursive: true });
+    await mkdir(resolve(sdk, "cmdline-tools/24.0/bin"), { recursive: true });
     const cli = '#!/usr/bin/env bash\n' + (mode === "needs-initialization" ? 'if [[ ! -f "$CLI_INIT" ]]; then touch "$CLI_INIT"; echo "Unpacking embedded installation"; exit 0; fi\n' : "")
       + "echo " + (mode === "wrong-cli-version" ? "0.0.0" : "1.2.3") + "\n";
-    const cliPath = resolve(sdk, "cmdline-tools/23.0/bin/android");
+    const cliPath = resolve(sdk, "cmdline-tools/24.0/bin/android");
     await writeFile(cliPath, cli + (mode === "corrupt-cli" ? "\n" : "")); await chmod(cliPath, 0o755);
-    const buildPackages = ["platform-tools@37.0.1", "ndk/30.0.0@30.0.0"];
-    const emulatorPackages = ["emulator@37.2.12"];
+    const buildPackages = ["platform-tools@37.0.3", "ndk/30.0.0@30.0.0"];
+    const emulatorPackages = ["emulator@37.3.10"];
     for (const entry of [...buildPackages, ...emulatorPackages]) {
       const [name, revision] = entry.split("@");
       if (mode === "build-only-without-emulator" && name === "emulator") continue;
@@ -168,7 +168,7 @@ try {
       await mkdir(resolve(sdk, name), { recursive: true });
       await writeFile(resolve(sdk, name, "source.properties"), `Pkg.Revision = ${mode === "wrong-package-version" && name === "emulator" ? "0.0.0" : revision}\n`);
     }
-    await writeFile(resolve(directory, "scripts/environment-versions.json"), JSON.stringify({ rust: "1.101.0", android: { command_line_tools: "23.0", cli: "1.2.3", ndk: "30.0.0", build_packages: buildPackages, emulator_packages: emulatorPackages, linux_cli_sha256: createHash("sha256").update(cli).digest("hex") } }));
+    await writeFile(resolve(directory, "scripts/environment-versions.json"), JSON.stringify({ rust: "1.101.0", android: { command_line_tools: "24.0", cli: "1.2.3", ndk: "30.0.0", build_packages: buildPackages, emulator_packages: emulatorPackages, linux_cli_sha256: createHash("sha256").update(cli).digest("hex") } }));
     await writeFile(resolve(directory, "scripts/check-android-sdk.sh"), sdkSource);
     await writeFile(resolve(directory, "verify.sh"), sdkVerify.run);
     await writeFile(resolve(directory, "jq.mjs"), jqScript);

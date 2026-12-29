@@ -8,7 +8,7 @@
     "check:product": "bun scripts/check-product.mjs --host-tests",
     "check:types": "bun scripts/check-product.mjs --check-types",
     "check:ci-guards": "bun scripts/check-host-ci-suites.mjs && bun scripts/check-android-ci-suites.mjs && bun scripts/check-ci-tool-caches.mjs && bun scripts/check-ci-rust.mjs",
-    "test:scripts": "bun test ./tests/ci-routing.test.mjs ./tests/delivery-artifacts.test.mjs ./tests/release-source.test.mjs ./tests/pr-impact.test.mjs ./tests/package-notices.test.mjs ./tests/android-package.test.mjs ./tests/impact.test.mjs ./tests/native-ui-runner.test.mjs ./tests/native-automation.test.mjs ./tests/source-comments.test.mjs ./tests/commands.test.ts",
+    "test:scripts": "bun test ./tests/ci-routing.test.mjs ./tests/delivery-artifacts.test.mjs ./tests/release-source.test.mjs ./tests/pr-impact.test.mjs ./tests/package-notices.test.mjs ./tests/android-package.test.mjs ./tests/impact.test.mjs ./tests/native-ui-runner.test.mjs ./tests/native-automation.test.mjs ./tests/openapi-types.test.mjs ./tests/source-comments.test.mjs ./tests/commands.test.ts",
     "impact:check": "bun scripts/impact.mjs --check",
     "impact:update": "bun scripts/impact.mjs --update",
     "impact:bench": "bun scripts/impact.mjs --bench",
@@ -20,10 +20,9 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "@babel/parser": "7.29.11",
-    "ajv": "8.20.0",
+    "@babel/parser": "8.1.9",
+    "ajv": "8.21.0",
     "openapi-fetch": "0.17.0",
-    "openapi-typescript": "7.13.0",
-    "typescript": "5.9.3"
+    "typescript": "7.1.2"
   }
 }

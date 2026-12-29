@@ -303,8 +303,8 @@ async fn different_assignments_merge_but_removal_against_reassignment_is_a_confl
             let graph = ctx.read().document(&sid(1))?;
             let card = crate::cards::object(graph, &sid(3))?;
             let map = assignments(graph, &card)?.0;
-            let mut left = graph.fork().with_actor(ActorId::from(vec![31]));
-            let mut right = graph.fork().with_actor(ActorId::from(vec![32]));
+            let mut left = crate::document::fork_graph_with_actor(graph, ActorId::from(vec![31]))?;
+            let mut right = crate::document::fork_graph_with_actor(graph, ActorId::from(vec![32]))?;
             if conflict {
                 let mut tx = right.transaction();
                 tx.put(&map, sid(5), false)?;
@@ -369,7 +369,8 @@ async fn deleted_tag_against_unseen_assignment_and_name_collision_fail_closed() 
             let graph = ctx.read().document(&sid(1))?;
             let card = crate::cards::object(graph, &sid(3))?;
             let map = assignments(graph, &card)?.0;
-            let mut remote = graph.fork().with_actor(ActorId::from(vec![41]));
+            let mut remote =
+                crate::document::fork_graph_with_actor(graph, ActorId::from(vec![41]))?;
             let mut tx = remote.transaction();
             tx.put(&map, sid(5), true)?;
             tx.commit();

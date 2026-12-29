@@ -18,6 +18,7 @@ $buildRoot = Join-Path $outputRoot "$Channel-$Version"
 if (Test-Path -LiteralPath $buildRoot) { throw 'Build directory already exists; use a new output directory.' }
 New-Item -ItemType Directory -Path $buildRoot -Force | Out-Null
 $identity = (Get-Content -LiteralPath (Join-Path $repository 'packaging/windows/channels.json') -Raw | ConvertFrom-Json).$Channel
+$versions = Get-Content -LiteralPath (Join-Path $repository 'scripts/environment-versions.json') -Raw | ConvertFrom-Json
 function Invoke-Checked([string]$Program, [string[]]$Arguments) {
     & $Program @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$Program failed with exit code $LASTEXITCODE" }
@@ -140,7 +141,7 @@ try {
         source = (& git rev-parse HEAD).Trim()
         source_tree = (& git rev-parse 'HEAD^{tree}').Trim()
         dirty = [bool](& git status --porcelain)
-        compiler = '6.7.4'
+        compiler = $versions.windows.inno_setup
         target = 'x86_64-pc-windows-msvc'
         crt = 'static'
         deterministic_link = 'MSVC /Brepro /INCREMENTAL:NO'

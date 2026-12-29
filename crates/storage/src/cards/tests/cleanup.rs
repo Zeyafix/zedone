@@ -757,8 +757,8 @@ async fn purge_refuses_changed_scope_and_every_conflict_without_partial_effects(
         let card = object(graph, &sid(9))?;
         let mut changes = Vec::new();
         for actor in [21, 22] {
-            let mut fork = graph.fork();
-            fork.set_actor(ActorId::from(vec![actor]));
+            let mut fork =
+                crate::document::fork_graph_with_actor(graph, ActorId::from(vec![actor]))?;
             let mut tx = fork.transaction();
             tx.put(&card, "title", format!("variant {actor}"))?;
             let (hash, _) = tx.commit();
@@ -828,8 +828,8 @@ async fn history_space_scope_is_stale_after_new_version_and_conflicted_history_i
         let card = object(graph, &sid(9))?;
         let mut changes = Vec::new();
         for actor in [21, 22] {
-            let mut fork = graph.fork();
-            fork.set_actor(ActorId::from(vec![actor]));
+            let mut fork =
+                crate::document::fork_graph_with_actor(graph, ActorId::from(vec![actor]))?;
             let mut tx = fork.transaction();
             tx.put(&card, "title", format!("variant {actor}"))?;
             let (hash, _) = tx.commit();
@@ -948,8 +948,7 @@ async fn independent_versions_survive_causal_cleanup_and_new_sequence_does_not_r
             let graph = ctx.read().document(&sid(1))?;
             let card = object(graph, &sid(9))?;
             let history = map(graph, &card, "history")?;
-            let mut fork = graph.fork();
-            fork.set_actor(ActorId::from(vec![21]));
+            let mut fork = crate::document::fork_graph_with_actor(graph, ActorId::from(vec![21]))?;
             let mut tx = fork.transaction();
             append_version(
                 &mut tx,

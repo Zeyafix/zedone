@@ -184,7 +184,8 @@ async fn placement_choice_retains_other_conflicts_and_rolls_back_graph_and_recei
         let obj = object(graph, &sid(9))?;
         let mut changes = Vec::new();
         for (actor, text) in [(61, "One"), (62, "Two")] {
-            let mut branch = graph.clone().with_actor(ActorId::from(vec![actor]));
+            let mut branch =
+                crate::document::fork_graph_with_actor(graph, ActorId::from(vec![actor]))?;
             let mut transaction = branch.transaction();
             transaction.put(&obj, "title", text)?;
             transaction.commit();

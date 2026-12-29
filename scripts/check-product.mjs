@@ -4,7 +4,7 @@ import { cp, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, relative, resolve } from "node:path";
 import { checkChannelPair as defaultCheckChannelPair } from "./check-channel-pair.mjs";
-import { withoutComments } from "./source-comments.mjs";
+import { renderOpenApiTypes } from "./openapi-types.mjs";
 
 const defaultRoot = resolve(import.meta.dir, "..");
 export const PRODUCT_MODES = Object.freeze([
@@ -222,12 +222,11 @@ export async function runProductCheck({
     }
 
     if (mode !== "--write-openapi") {
-      const { default: openapiTS, astToString } = await import("openapi-typescript");
-      const types = withoutComments(astToString(await openapiTS(JSON.parse(generated.toString()), { arrayLength: true })), "schema.d.ts");
+      const openapi = JSON.parse(generated.toString());
+      const types = renderOpenApiTypes(openapi);
       const typesPath = resolve(root, "api/schema.d.ts");
       const { default: Ajv } = await import("ajv/dist/2020.js");
       const { default: standalone } = await import("ajv/dist/standalone/index.js");
-      const openapi = JSON.parse(generated.toString());
       const schemas = JSON.parse(JSON.stringify(openapi.components.schemas)
         .replaceAll("#/components/schemas/", "#/$defs/"));
       const archiveByteLimit = openapi["x-archive-byte-limit"];

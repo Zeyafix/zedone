@@ -237,7 +237,8 @@ async fn conflict(s: &Storage, target: u8, field: &'static str, values: Vec<Stri
         };
         let mut changes = Vec::new();
         for (i, value) in values.into_iter().enumerate() {
-            let mut branch = graph.clone().with_actor(ActorId::from(vec![71 + i as u8]));
+            let mut branch =
+                crate::document::fork_graph_with_actor(graph, ActorId::from(vec![71 + i as u8]))?;
             let mut tx = branch.transaction();
             tx.put(&object, field, value)?;
             tx.commit();
@@ -317,7 +318,7 @@ async fn search_keeps_text_conflicts_on_board_and_groups_disputed_places_without
         let obj = column_object(graph, &sid(3))?;
         let mut changes = Vec::new();
         for n in [91_u8, 92] {
-            let mut branch = graph.clone().with_actor(ActorId::from(vec![n]));
+            let mut branch = crate::document::fork_graph_with_actor(graph, ActorId::from(vec![n]))?;
             let mut tx = branch.transaction();
             tx.put(&obj, "position", u64::from(n))?;
             tx.commit();

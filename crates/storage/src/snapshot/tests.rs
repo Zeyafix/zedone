@@ -44,7 +44,7 @@ fn graph(snapshot: &SpaceSnapshot) -> Automerge {
 }
 
 fn fixture() -> SpaceSnapshot {
-    let mut doc = Automerge::new().with_actor(ActorId::from(vec![1]));
+    let mut doc = crate::document::new_graph_with_actor(ActorId::from(vec![1])).unwrap();
     let change = commit(&mut doc, "title", "Эталон ё🙂");
     SpaceSnapshot {
         metadata: SnapshotMetadata {
@@ -64,7 +64,7 @@ fn product_archive_roundtrips_legacy_space_trash_and_restore_history() {
         max_bytes: zedone_core::snapshots::MAX_ARCHIVE_BYTES,
         max_changes: zedone_core::snapshots::MAX_ARCHIVE_CHANGES,
     };
-    let mut doc = Automerge::new().with_actor(ActorId::from(vec![1]));
+    let mut doc = crate::document::new_graph_with_actor(ActorId::from(vec![1])).unwrap();
     for index in 0..CHANGES {
         let mut tx = doc.transaction();
         tx.put(ROOT, "title", index.to_string()).unwrap();
@@ -122,16 +122,16 @@ async fn complete_scoped_log_roundtrip_keeps_conflicts_orphans_history_and_rever
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("device.db");
     let storage = Storage::open(&path).await.unwrap();
-    let mut base = Automerge::new().with_actor(ActorId::from(vec![1]));
+    let mut base = crate::document::new_graph_with_actor(ActorId::from(vec![1])).unwrap();
     commit(&mut base, "title", "раньше");
     commit(&mut base, "history", "вся история");
     commit(&mut base, "trash", "удалённая карточка");
-    let mut left = base.fork().with_actor(ActorId::from(vec![2]));
-    let mut right = base.fork().with_actor(ActorId::from(vec![3]));
+    let mut left = crate::document::fork_graph_with_actor(&base, ActorId::from(vec![2])).unwrap();
+    let mut right = crate::document::fork_graph_with_actor(&base, ActorId::from(vec![3])).unwrap();
     commit(&mut left, "title", "ПК");
     commit(&mut right, "title", "телефон");
     left.merge(&mut right).unwrap();
-    let mut remote = base.fork().with_actor(ActorId::from(vec![4]));
+    let mut remote = crate::document::fork_graph_with_actor(&base, ActorId::from(vec![4])).unwrap();
     let missing = commit(&mut remote, "late", "dependency");
     let orphan = commit(&mut remote, "late", "ожидает зависимость");
     let orphan_hash = orphan.hash();
@@ -288,7 +288,7 @@ fn resealed_malformed_lengths_metadata_records_and_order_are_rejected() {
         );
     }
     assert!(SpaceSnapshot::decode(&envelope(&metadata, &[change, change]), LIMITS).is_err());
-    let mut other = Automerge::new().with_actor(ActorId::from(vec![2]));
+    let mut other = crate::document::new_graph_with_actor(ActorId::from(vec![2])).unwrap();
     let second = commit(&mut other, "other", "value");
     let mut records = [snapshot.changes()[0].clone(), second];
     records.sort_by_key(|c| std::cmp::Reverse(c.hash()));
@@ -309,7 +309,7 @@ fn resealed_malformed_lengths_metadata_records_and_order_are_rejected() {
     let mut wrong_checksum = change.to_vec();
     wrong_checksum[4] ^= 1;
     assert!(SpaceSnapshot::decode(&envelope(&metadata, &[&wrong_checksum]), LIMITS).is_err());
-    let mut collision = Automerge::new().with_actor(ActorId::from(vec![1]));
+    let mut collision = crate::document::new_graph_with_actor(ActorId::from(vec![1])).unwrap();
     let same_sequence = commit(&mut collision, "title", "incompatible actor sequence");
     let mut records = [snapshot.changes()[0].clone(), same_sequence];
     records.sort_by_key(Change::hash);
@@ -811,7 +811,7 @@ fn scan_stream_verifies_records_order_limits_and_trailing_bytes() {
 
     let meta = metadata_bytes(snapshot.metadata()).unwrap();
     let first = snapshot.changes()[0].clone();
-    let mut other_doc = Automerge::new().with_actor(ActorId::from(vec![2]));
+    let mut other_doc = crate::document::new_graph_with_actor(ActorId::from(vec![2])).unwrap();
     let second = commit(&mut other_doc, "other", "value");
     let mut reversed = [first.clone(), second];
     reversed.sort_by_key(|c| std::cmp::Reverse(c.hash()));

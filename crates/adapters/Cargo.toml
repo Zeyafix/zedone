@@ -13,19 +13,19 @@ serde_json.workspace = true
 axum.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "net", "time", "io-util", "io-std", "signal"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring"] }
-rustls = { version = "=0.23.46", default-features = false, features = ["std", "ring"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["std", "ring"] }
 ring = "=0.17.14"
-rcgen = { version = "=0.14.10", default-features = false, features = ["ring", "zeroize"] }
+rcgen = { version = "=0.14.12", default-features = false, features = ["ring", "zeroize"] }
 sha2.workspace = true
 webpki-roots = "=1.0.12"
-zeroize = "=1.8.1"
+zeroize = "=1.9.2"
 getrandom.workspace = true
-hyper = { version = "=1.12.0", features = ["client", "server", "http1"] }
-hyper-util = { version = "=0.1.21", features = ["tokio", "service"] }
+hyper = { version = "=1.13.1", features = ["client", "server", "http1"] }
+hyper-util = { version = "=0.1.23", features = ["tokio", "service"] }
 http-body-util = "=0.1.5"
 
 [target.'cfg(windows)'.dependencies]
-keyring-core = "=1.0.1"
+keyring-core = "=1.1.1"
 windows-native-keyring-store = { version = "=1.1.0", default-features = false }
 
 [dev-dependencies]

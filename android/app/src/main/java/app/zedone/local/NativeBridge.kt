@@ -162,7 +162,7 @@ object NativeBridge {
     }
 
     @JvmStatic
-    external fun nativeOpenOrAttach(filesDir: String, legacyWebViewDir: String, appTitle: String): ByteArray?
+    external fun nativeOpenOrAttach(filesDir: String, appTitle: String): ByteArray?
 
     @JvmStatic
     external fun nativeSetViewport(widthDp: Float, heightDp: Float): ByteArray?

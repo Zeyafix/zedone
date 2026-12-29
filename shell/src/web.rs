@@ -14,9 +14,9 @@ const AGENT_CSP: &str = "default-src 'none'; frame-ancestors 'none'";
 pub fn agent_router(shell: Arc<Shell>, address: std::net::SocketAddr) -> Router {
     let authority = address.to_string();
     let app = if let Some(maintenance) = shell.maintenance.clone() {
-        zedone_adapters::http::maintenance_router(maintenance, None)
+        zedone_adapters::http::maintenance_router(maintenance)
     } else if let Some(service) = shell.service.clone() {
-        zedone_adapters::http::router_with_origin(service, None)
+        zedone_adapters::http::router(service)
     } else {
         Router::new().fallback(|| async {
             axum::Json(

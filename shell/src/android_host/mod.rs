@@ -1,7 +1,7 @@
 pub mod jni;
 
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU8, Ordering},
@@ -20,7 +20,7 @@ use zedone_adapters::{
 use zedone_storage::{
     StorageError, StorageResult,
     backup_io::{TreeBackend, TreeReply, TreeRequest, register_tree_backend},
-    client_state::{ClientStateStore, HandoffPhase},
+    client_state::ClientStateStore,
 };
 use zedone_ui::{
     ActiveScreen, DialogOutcome, HostBridge, HostCredential, HostSessionState, HostViewState,
@@ -398,7 +398,6 @@ struct ActorState {
     tx_self: tokio_mpsc::UnboundedSender<ActorMsg>,
     transfer: Option<ArchiveTransfer>,
     pending_folder: Option<(UiAction, u64)>,
-    legacy_handoff_detected: bool,
     device_control: Option<Arc<Controller<AndroidJniSecrets>>>,
 }
 
@@ -427,29 +426,6 @@ impl ActorState {
             }
             self.bridge.devices = Some(control.clone());
             self.device_control = Some(control);
-        }
-    }
-
-    fn detect_legacy_handoff(&mut self, legacy_webview_dir: &str) {
-        if legacy_webview_dir.is_empty() {
-            return;
-        }
-        let legacy_path = Path::new(legacy_webview_dir);
-        let has_legacy_files =
-            legacy_path.join("Local Storage").exists() || legacy_path.join("IndexedDB").exists();
-        if !has_legacy_files {
-            return;
-        }
-        if let (Some(store), Some(scope)) = (self.session.client_state(), self.session.scope())
-            && let Ok(status) = store.handoff_status(scope)
-            && status.phase == HandoffPhase::NotAttempted
-        {
-            self.legacy_handoff_detected = true;
-            if self.session.engine.status_message.is_empty() {
-                self.session
-                    .engine
-                    .set_status("Обнаружены прежние локальные данные WebView");
-            }
         }
     }
 
@@ -778,7 +754,6 @@ impl ActorState {
             "last_command": self.session.telemetry.last_command,
             "frame_seq": self.session.engine.frame_seq(),
             "idle_skips": self.session.engine.idle_skips(),
-            "legacy_handoff": self.legacy_handoff_detected,
             "backup_folder": self.session.engine.backup_folder_label.as_deref().unwrap_or(""),
             "status_message": self.session.engine.status_message,
             "theme": self.session.engine.theme.label(),
@@ -800,11 +775,7 @@ static HOST: Mutex<Option<HostClient>> = Mutex::new(None);
 pub struct AndroidNativeHost;
 
 impl AndroidNativeHost {
-    pub fn open_or_attach(
-        files_dir: String,
-        legacy_webview_dir: String,
-        app_title: String,
-    ) -> Option<Vec<u8>> {
+    pub fn open_or_attach(files_dir: String, app_title: String) -> Option<Vec<u8>> {
         let existing_tx = {
             let guard = HOST.lock().ok()?;
             guard.as_ref().and_then(|client| {
@@ -864,12 +835,10 @@ impl AndroidNativeHost {
                         tx_self: tx_actor,
                         transfer: None,
                         pending_folder: None,
-                        legacy_handoff_detected: false,
                         device_control: None,
                     };
                     actor.wire_device_secrets();
                     let _ = actor.session.refresh(&actor.bridge).await;
-                    actor.detect_legacy_handoff(&legacy_webview_dir);
                     let initial = actor.render_force();
                     let _ = init_tx.send(Some(initial));
 

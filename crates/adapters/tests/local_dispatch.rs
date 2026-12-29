@@ -275,7 +275,7 @@ async fn all_registered_operations_execute_through_typed_and_http_dispatch() {
         .await
         .unwrap();
     let client = CommandClient::maintenance(maintenance.clone());
-    let router = http::maintenance_router(maintenance.clone(), None);
+    let router = http::maintenance_router(maintenance.clone());
     let admin_key = hex_key(&admin);
     let owner_key = maintenance.local_session().unwrap().key;
     let mut seq = Seq(0);
@@ -2396,7 +2396,7 @@ async fn auth_scope_malformed_oversized_idempotency_mismatch_and_timeout_parity(
         client.timeout(),
         Duration::from_millis(COMMAND_RESPONSE_TIMEOUT_MS)
     );
-    let router = http::maintenance_router(maintenance.clone(), None);
+    let router = http::maintenance_router(maintenance.clone());
     let admin_key = hex_key(&admin);
     let owner_key = maintenance.local_session().unwrap().key;
     let mut seq = Seq(400);

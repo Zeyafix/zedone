@@ -11,7 +11,7 @@ use zedone_core::{
 };
 
 #[tokio::test]
-async fn saved_column_positions_share_http_ipc_cli_validation_replay_and_access_rules() {
+async fn saved_column_positions_share_http_direct_cli_validation_replay_and_access_rules() {
     let (dir, db, service, admin) = setup_spaces().await;
     let owner = admin.clone();
     let initial = db

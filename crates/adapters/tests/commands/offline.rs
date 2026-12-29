@@ -30,8 +30,7 @@ impl Board {
     async fn deliver(&self, entry: usize, op: &str, body: &str) -> Value {
         match entry % 3 {
             0 => post(&self.service, op, body, &self.secret).await,
-            1 => serde_json::from_str(&ipc::invoke(&self.service, op, body, &self.secret).await)
-                .unwrap(),
+            1 => direct(&self.service, op, body, &self.secret).await,
             _ => cli(&self.dir, &self.secret, op, body),
         }
     }
@@ -223,14 +222,14 @@ async fn unavailable_host_preserves_original_request_for_cli_reopen_and_concurre
     b.service = Service::new(b.storage.clone());
     let peer = Storage::open(b.dir.path().join("device.db")).await.unwrap();
     let other = Service::new(peer.clone());
-    let (http, ipc) = tokio::join!(
+    let (http, direct_reply) = tokio::join!(
         post(&b.service, "card.edit", &body, &b.secret),
-        ipc::invoke(&other, "card.edit", &body, &b.secret)
+        direct(&other, "card.edit", &body, &b.secret)
     );
     let mut expected = original.clone();
     expected["replayed"] = json!(true);
     assert_eq!(http, expected);
-    assert_eq!(serde_json::from_str::<Value>(&ipc).unwrap(), expected);
+    assert_eq!(direct_reply, expected);
     peer.shutdown().await.unwrap();
     let later = b
         .change(

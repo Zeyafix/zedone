@@ -7,7 +7,7 @@ use zedone_core::{
 };
 
 #[tokio::test]
-async fn text_resolution_uses_identical_http_ipc_cli_receipts_validation_and_revocation() {
+async fn text_resolution_uses_identical_http_direct_cli_receipts_validation_and_revocation() {
     let (dir, db, service, admin) = setup_spaces().await;
     let owner = admin.clone();
     let page = db
@@ -97,10 +97,7 @@ async fn text_resolution_uses_identical_http_ipc_cli_receipts_validation_and_rev
         assert_eq!(result["error"]["code"], "access_denied");
         assert_eq!(cli(&dir, &key, "card.resolve_text", &denied), result);
         assert_eq!(
-            serde_json::from_str::<Value>(
-                &ipc::invoke(&service, "card.resolve_text", &denied, &key).await
-            )
-            .unwrap(),
+            direct(&service, "card.resolve_text", &denied, &key).await,
             result
         );
     }
@@ -116,10 +113,7 @@ async fn text_resolution_uses_identical_http_ipc_cli_receipts_validation_and_rev
         assert_eq!(result["error"]["code"], "invalid_request");
         assert_eq!(cli(&dir, &secret, "card.resolve_text", &body), result);
         assert_eq!(
-            serde_json::from_str::<Value>(
-                &ipc::invoke(&service, "card.resolve_text", &body, &secret).await
-            )
-            .unwrap(),
+            direct(&service, "card.resolve_text", &body, &secret).await,
             result
         );
     }
@@ -127,9 +121,7 @@ async fn text_resolution_uses_identical_http_ipc_cli_receipts_validation_and_rev
     let first = post(&service, "card.resolve_text", &body, &secret).await;
     assert_eq!(first["status"], "ok");
     assert_eq!(first["result"]["titles"], json!(["Chosen"]));
-    let replay: Value =
-        serde_json::from_str(&ipc::invoke(&service, "card.resolve_text", &body, &secret).await)
-            .unwrap();
+    let replay = direct(&service, "card.resolve_text", &body, &secret).await;
     assert_eq!(replay["replayed"], true);
     assert_eq!(replay["result"], first["result"]);
     assert_eq!(cli(&dir, &secret, "card.resolve_text", &body), replay);

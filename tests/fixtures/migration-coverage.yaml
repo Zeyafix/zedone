@@ -6,7 +6,6 @@ checks:
   - Use the Windows host and Android Device separately. Browser touch emulation cannot establish Android parity.
   - Run targeted single-scenario or full-suite native checks through scripts/check-native-ui.mjs and verify deterministic YAML Impact snapshots.
 gaps:
-  - Draft transfer and interrupted upgrades across legacy browser/WebView installations remain to be rehearsed under issue 230.
   - Interactive Android SAF folder picker walkthroughs remain gated on an unlocked Device panel session during local verification.
 flows:
   shell:

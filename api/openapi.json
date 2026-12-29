@@ -12630,23 +12630,6 @@
         "maxItems": 32,
         "minItems": 32
       },
-      "IpcInvocation": {
-        "type": "object",
-        "description": "Tauri framing preserves the original JSON string, including duplicate\nfields for the concrete decoder to reject. Credentials are a separate IPC\nargument, never part of the command or a saved client intention.",
-        "required": [
-          "operation",
-          "request"
-        ],
-        "properties": {
-          "operation": {
-            "type": "string"
-          },
-          "request": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
       "IssueAccess": {
         "type": "object",
         "required": [

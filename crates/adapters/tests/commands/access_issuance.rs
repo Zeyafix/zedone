@@ -36,7 +36,7 @@ fn assert_error(value: &Value, code: &str) {
 }
 
 #[tokio::test]
-async fn issuance_rotation_revocation_and_regrant_replay_on_http_ipc_cli_and_restart() {
+async fn issuance_rotation_revocation_and_regrant_replay_on_http_direct_cli_and_restart() {
     let (dir, storage, service, admin) = setup_spaces().await;
     let secret = key(&admin);
     create_space(&service, &secret).await;
@@ -81,9 +81,7 @@ async fn issuance_rotation_revocation_and_regrant_replay_on_http_ipc_cli_and_res
     replacement["subject"] = json!(member.subject());
     replacement["expected"] = issued["result"]["version"].clone();
     let replace = request(4, "access.replace", replacement);
-    let changed: Value =
-        serde_json::from_str(&ipc::invoke(&service, "access.replace", &replace, &secret).await)
-            .unwrap();
+    let changed = direct(&service, "access.replace", &replace, &secret).await;
     assert_eq!(changed["status"], "ok", "{changed}");
     assert_ne!(changed["result"]["version"], issued["result"]["version"]);
     assert_error(&read(&service, &key(&member)).await, "access_denied");

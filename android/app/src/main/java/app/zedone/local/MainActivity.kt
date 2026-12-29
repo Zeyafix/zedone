@@ -154,11 +154,10 @@ class MainActivity : Activity() {
             applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
         }
         val dataRoot = (probe ?: File(applicationInfo.dataDir)).canonicalFile
-        val legacyWebViewDir = File(dataRoot, "app_webview/Default").absolutePath
         val dataRootPath = dataRoot.absolutePath
 
         ioWorker.execute {
-            val initial = NativeBridge.nativeOpenOrAttach(dataRootPath, legacyWebViewDir, appLabel)
+            val initial = NativeBridge.nativeOpenOrAttach(dataRootPath, appLabel)
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 hostReady = initial != null

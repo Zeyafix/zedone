@@ -133,7 +133,7 @@ async fn dispatch(
     Json<CommandResponse<serde_json::Value>>,
 ) {
     let result = async {
-        zedone_adapters::http::validate_origin(&headers, None)?;
+        zedone_adapters::http::validate_origin(&headers)?;
         if headers.contains_key("sec-fetch-site")
             || headers.get_all("host").iter().count() != 1
             || headers.get("host").and_then(|h| h.to_str().ok()) != Some("zedone.invalid")

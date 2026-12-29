@@ -1,8 +1,7 @@
 import createClient from "openapi-fetch";
-import type { components, paths } from "../api/schema";
+import type { paths } from "../api/schema";
 import validateResponse, { commandResponseTimeoutMs, operations, requestByteLimit, type Operation, type Parameters, type Response, type Results } from "../api/validate-response.js";
 export type { Operation, Parameters, Response, Results } from "../api/validate-response.js";
-type Schemas = components["schemas"];
 
 export { commandResponseTimeoutMs, requestByteLimit } from "../api/validate-response.js";
 
@@ -133,17 +132,6 @@ export function httpTransport(baseUrl: string, credential: () => Promise<Credent
     });
     if (!data) throw new Error("outcome_unknown");
     return data;
-  };
-}
-
-export type Invoke = (command: string, args: Record<string, unknown>) => Promise<unknown>;
-export function ipcTransport(invoke: Invoke, credential: () => Promise<CredentialMaterial>): Transport {
-  return async intention => {
-    const { subject, key } = await credential();
-    if (subject !== intention.subject) throw new IdentityChanged();
-    const invocation: Schemas["IpcInvocation"] = { operation: intention.operation, request: intention.body };
-    const response = await invoke("zedone_command", { invocation, credential: key });
-    return typeof response === "string" ? JSON.parse(response) : response;
   };
 }
 

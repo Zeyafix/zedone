@@ -6,7 +6,6 @@ pub mod device_control;
 pub mod device_host;
 mod exchange;
 pub mod http;
-pub mod ipc;
 pub mod maintenance;
 pub mod network;
 pub mod pairing;

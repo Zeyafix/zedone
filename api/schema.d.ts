@@ -5119,10 +5119,6 @@ export interface components {
         };
         InvitationStatus: "open" | "expired" | "cancelled" | "used" | "locked";
         InvitationVerifier: number[];
-        IpcInvocation: {
-            operation: string;
-            request: string;
-        };
         IssueAccess: {
             expires_at_unix_ms?: number | null;
             scope: components["schemas"]["AccessScope"];

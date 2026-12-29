@@ -181,6 +181,34 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val outcome = AppUpdateInstaller.handleCommitIntent(this, intent)
+        if (outcome != null && hostReady) {
+            applyEncoded(NativeBridge.nativeUpdateInstallResult(outcome), "update_install_result")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun requestInstallPackagesPermission() {
+        mainHandler.post {
+            if (isFinishing || isDestroyed) return@post
+            try {
+                startActivityForResult(
+                    AppUpdateInstaller.buildInstallPermissionIntent(this),
+                    REQ_INSTALL_PACKAGES,
+                )
+            } catch (_: Exception) {
+                if (hostReady) {
+                    applyEncoded(
+                        NativeBridge.nativeUpdateInstallPermissionResult(false),
+                        "update_perm_err",
+                    )
+                }
+            }
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         if (hostReady) {
@@ -633,6 +661,15 @@ class MainActivity : Activity() {
                     }
                 }
             }
+            REQ_INSTALL_PACKAGES -> {
+                if (hostReady) {
+                    val granted = AppUpdateInstaller.canInstallPackages(this)
+                    applyEncoded(
+                        NativeBridge.nativeUpdateInstallPermissionResult(granted),
+                        "update_perm_res",
+                    )
+                }
+            }
         }
     }
 
@@ -738,5 +775,6 @@ class MainActivity : Activity() {
         private const val REQ_SAF_IMPORT = 9102
         private const val REQ_SAF_EXPORT = 9103
         private const val REQ_CAMERA_PERMISSION = 9104
+        private const val REQ_INSTALL_PACKAGES = 9105
     }
 }

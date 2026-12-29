@@ -247,6 +247,15 @@ pub async fn open_shell_with_backup_default(
     directory: &Path,
     backup_default: Option<std::path::PathBuf>,
 ) -> Shell {
+    open_shell_with_options(directory, backup_default, None, None).await
+}
+
+pub async fn open_shell_with_options(
+    directory: &Path,
+    backup_default: Option<std::path::PathBuf>,
+    update_staging: Option<std::path::PathBuf>,
+    update_installer: Option<std::sync::Arc<dyn zedone_adapters::updates::UpdateInstaller>>,
+) -> Shell {
     let mut failure = None;
     let service = if std::fs::create_dir_all(directory).is_ok() {
         match zedone_storage::Storage::open_with_backup_default(
@@ -258,11 +267,15 @@ pub async fn open_shell_with_backup_default(
             Ok(storage) => {
                 let _ = storage.cleanup_incomplete_uploads().await;
                 match storage.recover_editing_sessions().await {
-                    Ok(()) => Some(
-                        Service::new(storage)
-                            .with_daily_backups()
-                            .with_github_updates(),
-                    ),
+                    Ok(()) => {
+                        let base = Service::new(storage).with_daily_backups();
+                        let configured = if let Some(installer) = update_installer {
+                            base.with_github_updates_in(update_staging, installer)
+                        } else {
+                            base.with_github_updates()
+                        };
+                        Some(configured)
+                    }
                     Err(error) => {
                         failure = Some(format!("{error}"));
                         let _ = storage.shutdown().await;

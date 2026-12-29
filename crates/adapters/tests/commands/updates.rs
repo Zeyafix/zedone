@@ -59,6 +59,9 @@ async fn updates_share_http_direct_cli_receipts_original_versions_and_fresh_righ
         json!({"action":"inspect","endpoint":"https://evil.invalid"}),
         json!({"action":"check","credential":"forged"}),
         json!({"action":"configure","automatic":false,"channel":"other","expected":vec![0;32]}),
+        json!({"action":"download","expected":vec![0;32],"extra":true}),
+        json!({"action":"cancel_download","expected":vec![0;32],"extra":true}),
+        json!({"action":"install","expected":vec![0;32],"extra":true}),
     ] {
         let body = request(5, "updates.execute", parameters);
         assert_eq!(
@@ -66,5 +69,37 @@ async fn updates_share_http_direct_cli_receipts_original_versions_and_fresh_righ
             "invalid_request"
         );
     }
+    let current = post(&service, "updates.execute", &inspect, &secret).await;
+    let cancel_idle = request(
+        6,
+        "updates.execute",
+        json!({"action":"cancel_download","expected":current["result"]["version"]}),
+    );
+    let cancelled = post(&service, "updates.execute", &cancel_idle, &secret).await;
+    assert_eq!(cancelled["status"], "ok");
+    assert_eq!(cancelled["result"]["download"]["status"], "idle");
+    assert_eq!(
+        spaces::cli(&dir, &secret, "updates.execute", &cancel_idle)["replayed"],
+        true
+    );
+    let install_conflict = request(
+        7,
+        "updates.execute",
+        json!({"action":"install","expected":cancelled["result"]["version"]}),
+    );
+    assert_eq!(
+        post(&service, "updates.execute", &install_conflict, &secret).await["error"]["code"],
+        "conflict"
+    );
+    assert_eq!(
+        direct(
+            &service,
+            "updates.execute",
+            &install_conflict,
+            &key(&member)
+        )
+        .await["error"]["code"],
+        "access_denied"
+    );
     storage.shutdown().await.unwrap();
 }

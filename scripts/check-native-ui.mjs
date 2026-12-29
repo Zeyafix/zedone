@@ -135,6 +135,13 @@ export const nativeScenarios = Object.freeze([
     args: ["test", "-p", "zedone-ui", "--test", "workspace_flows", "system_theme_default_live_updates_manual_override_and_return_to_system", "--locked", "--offline", "--", "--exact"],
   },
   {
+    id: "in-app-updates",
+    suite: "shared",
+    flow: "administration",
+    kind: "cargo-test",
+    args: ["test", "-p", "zedone-ui", "--test", "workspace_flows", "in_app_update_download_cancel_tamper_error_and_install_controls_match_command_api", "--locked", "--offline", "--", "--exact"],
+  },
+  {
     id: "windows-lifecycle-uia",
     suite: "windows",
     flow: "shell",
@@ -182,6 +189,13 @@ export const nativeScenarios = Object.freeze([
     flow: "shell",
     kind: "cargo-test",
     args: ["test", "--manifest-path", "shell/Cargo.toml", "--test", "windows_host", "windows_host_follows_system_theme_and_preserves_manual_override", "--locked", "--offline", "--", "--exact"],
+  },
+  {
+    id: "windows-update-handoff",
+    suite: "windows",
+    flow: "administration",
+    kind: "cargo-test",
+    args: ["test", "--manifest-path", "shell/Cargo.toml", "--test", "windows_host", "windows_update_staging_validation_rejects_tampered_and_cross_channel_installers", "--locked", "--offline", "--", "--exact"],
   },
   {
     id: "android-secrets-lifecycle",

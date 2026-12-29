@@ -16,7 +16,9 @@ use zedone_adapters::{
     device_host::{DeviceHost, existing_namespace, namespace},
     maintenance::SecretCleaner,
     secrets::{MAX_SECRET_BYTES, Secret, SecretError, SecretStore, Slot},
+    updates::{InstallOutcome, PreparedInstall, UpdateInstaller},
 };
+use zedone_core::updates::UpdateFailure;
 use zedone_storage::{
     StorageError, StorageResult,
     backup_io::{TreeBackend, TreeReply, TreeRequest, register_tree_backend},
@@ -28,7 +30,37 @@ use zedone_ui::{
     encode_frame, qr_decode, safe_http_url,
 };
 
-use crate::{Session, Shell, open_shell};
+use crate::{Session, Shell, open_shell_with_options};
+
+struct AndroidUpdateInstaller;
+
+impl UpdateInstaller for AndroidUpdateInstaller {
+    fn install(
+        &self,
+        prepared: PreparedInstall,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = InstallOutcome> + Send + '_>> {
+        Box::pin(async move {
+            let Some(cert) = prepared.certificate_sha256 else {
+                return InstallOutcome::Failed(UpdateFailure::CertificateMismatch);
+            };
+            let path = prepared.path.to_string_lossy().into_owned();
+            let channel = prepared.channel.as_str().to_owned();
+            let code = tokio::task::spawn_blocking(move || {
+                jni::host_install_update_apk(&path, &cert, &channel)
+            })
+            .await
+            .unwrap_or(5);
+            match code {
+                0 => InstallOutcome::Started,
+                1 => InstallOutcome::PermissionRequired,
+                2 => InstallOutcome::Failed(UpdateFailure::CertificateMismatch),
+                3 => InstallOutcome::Failed(UpdateFailure::ChannelMismatch),
+                4 => InstallOutcome::Failed(UpdateFailure::DowngradeRejected),
+                _ => InstallOutcome::Failed(UpdateFailure::InstallFailed),
+            }
+        })
+    }
+}
 
 const SAF_KIND_FOLDER: i32 = 0;
 const SAF_KIND_IMPORT: i32 = 1;
@@ -325,6 +357,8 @@ enum ActorMsg {
     QrCameraError(u64, std_mpsc::SyncSender<Reply>),
     QrCameraStopped(u64, bool, std_mpsc::SyncSender<Reply>),
     QrScanTimeout(u64),
+    UpdateInstallPermission(bool, std_mpsc::SyncSender<Reply>),
+    UpdateInstallResult(i32, std_mpsc::SyncSender<Reply>),
     DebugSnapshot(std_mpsc::SyncSender<String>),
     #[cfg(debug_assertions)]
     DebugExecuteCommand(String, String, std_mpsc::SyncSender<String>),
@@ -825,7 +859,16 @@ impl AndroidNativeHost {
                 };
                 rt.block_on(async move {
                     let directory = PathBuf::from(&files_for_thread).join("product");
-                    let shell = Arc::new(open_shell(&directory).await);
+                    let staging_dir = PathBuf::from(&files_for_thread).join("updates-staging");
+                    let shell = Arc::new(
+                        open_shell_with_options(
+                            &directory,
+                            None,
+                            Some(staging_dir),
+                            Some(Arc::new(AndroidUpdateInstaller)),
+                        )
+                        .await,
+                    );
                     let bridge = AndroidBridge::new(shell.clone());
                     let client_state = shell.client_state_store().ok();
                     let mut session =
@@ -1063,6 +1106,33 @@ impl AndroidNativeHost {
                                 actor.sync_qr_to_engine();
                                 dispatch_effects(effects);
                                 jni::host_notify_frame();
+                            }
+                            ActorMsg::UpdateInstallPermission(granted, reply) => {
+                                if let Some(service) = actor.shell.current_service()
+                                    && let Some(updates) = service.updates_handle()
+                                {
+                                    updates.report_install_permission(granted).await;
+                                }
+                                if !actor.session.refresh_updates_panel().await {
+                                    let _ = actor.session.poll_panels(&actor.bridge).await;
+                                }
+                                let _ = reply.send(Reply::frame(actor.render_if_dirty()));
+                            }
+                            ActorMsg::UpdateInstallResult(status, reply) => {
+                                if let Some(service) = actor.shell.current_service()
+                                    && let Some(updates) = service.updates_handle()
+                                {
+                                    let outcome = match status {
+                                        0 => InstallOutcome::Completed,
+                                        1 => InstallOutcome::Cancelled,
+                                        _ => InstallOutcome::Failed(UpdateFailure::InstallFailed),
+                                    };
+                                    updates.report_install_outcome(None, outcome).await;
+                                }
+                                if !actor.session.refresh_updates_panel().await {
+                                    let _ = actor.session.poll_panels(&actor.bridge).await;
+                                }
+                                let _ = reply.send(Reply::frame(actor.render_if_dirty()));
                             }
                             ActorMsg::DebugSnapshot(reply) => {
                                 let _ = reply.send(actor.debug_snapshot());
@@ -1338,5 +1408,13 @@ impl LiveHandle {
 
     pub fn qr_camera_stopped(&self, generation: u64, ok: bool) -> Option<Vec<u8>> {
         self.roundtrip(|r| ActorMsg::QrCameraStopped(generation, ok, r))
+    }
+
+    pub fn update_install_permission(&self, granted: bool) -> Option<Vec<u8>> {
+        self.roundtrip(|r| ActorMsg::UpdateInstallPermission(granted, r))
+    }
+
+    pub fn update_install_result(&self, status: i32) -> Option<Vec<u8>> {
+        self.roundtrip(|r| ActorMsg::UpdateInstallResult(status, r))
     }
 }

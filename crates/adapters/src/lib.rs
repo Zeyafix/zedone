@@ -59,6 +59,9 @@ impl Service {
     pub fn updates_enabled(&self) -> bool {
         self.updates.is_some()
     }
+    pub fn updates_handle(&self) -> Option<std::sync::Arc<updates::Updates>> {
+        self.updates.clone()
+    }
     pub async fn settle_updates(&self) {
         if let Some(worker) = &self.updates {
             worker.notify();
@@ -104,10 +107,43 @@ impl Service {
         self
     }
 
+    pub fn with_update_runtime(
+        mut self,
+        build: zedone_storage::updates::UpdateBuild,
+        source: std::sync::Arc<dyn updates::UpdateSource>,
+        downloader: std::sync::Arc<dyn updates::UpdateDownloader>,
+        installer: std::sync::Arc<dyn updates::UpdateInstaller>,
+        staging_dir: Option<std::path::PathBuf>,
+    ) -> Self {
+        self.updates = Some(std::sync::Arc::new(updates::Updates::start_with_runtime(
+            self.storage.clone(),
+            build,
+            source,
+            downloader,
+            installer,
+            staging_dir,
+        )));
+        self
+    }
+
     pub fn with_github_updates(self) -> Self {
         self.with_updates(
             updates::package_build(),
             std::sync::Arc::new(updates::GitHub),
+        )
+    }
+
+    pub fn with_github_updates_in(
+        self,
+        staging_dir: Option<std::path::PathBuf>,
+        installer: std::sync::Arc<dyn updates::UpdateInstaller>,
+    ) -> Self {
+        self.with_update_runtime(
+            updates::package_build(),
+            std::sync::Arc::new(updates::GitHub),
+            std::sync::Arc::new(updates::GitHub),
+            installer,
+            staging_dir,
         )
     }
 

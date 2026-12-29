@@ -24,6 +24,7 @@ function Invoke-Checked([string]$Program, [string[]]$Arguments) {
 }
 $previousChannel = $env:ZEDONE_PACKAGE_CHANNEL
 $previousVersion = $env:ZEDONE_PACKAGE_VERSION
+$previousUpdateKey = $env:ZEDONE_PACKAGE_UPDATE_PUBLIC_KEY
 $previousTarget = $env:CARGO_TARGET_DIR
 $previousFlags = $env:CARGO_ENCODED_RUSTFLAGS
 $previousPayload = $env:ZEDONE_INNO_PAYLOAD
@@ -37,6 +38,12 @@ try {
     $env:TMP = $buildTemp
     $env:ZEDONE_PACKAGE_CHANNEL = $Channel
     $env:ZEDONE_PACKAGE_VERSION = $Version
+    if ($env:ZEDONE_PACKAGE_UPDATE_PUBLIC_KEY -and $env:ZEDONE_PACKAGE_UPDATE_PUBLIC_KEY -notmatch '^[0-9a-fA-F]{64}$') {
+        throw 'ZEDONE_PACKAGE_UPDATE_PUBLIC_KEY must be a 64-character hex Ed25519 public key.'
+    }
+    if ($env:ZEDONE_PACKAGE_UPDATE_PUBLIC_KEY) {
+        $env:ZEDONE_PACKAGE_UPDATE_PUBLIC_KEY = $env:ZEDONE_PACKAGE_UPDATE_PUBLIC_KEY.ToLowerInvariant()
+    }
     Invoke-Checked bun @('scripts/package-notices.mjs')
     $env:CARGO_TARGET_DIR = Join-Path $repository 'target/windows-package'
     $env:CARGO_ENCODED_RUSTFLAGS = '-C' + [char]31 + 'target-feature=+crt-static'
@@ -148,6 +155,7 @@ try {
 finally {
     $env:ZEDONE_PACKAGE_CHANNEL = $previousChannel
     $env:ZEDONE_PACKAGE_VERSION = $previousVersion
+    $env:ZEDONE_PACKAGE_UPDATE_PUBLIC_KEY = $previousUpdateKey
     $env:CARGO_TARGET_DIR = $previousTarget
     $env:CARGO_ENCODED_RUSTFLAGS = $previousFlags
     $env:ZEDONE_INNO_PAYLOAD = $previousPayload

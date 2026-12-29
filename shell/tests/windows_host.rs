@@ -1641,3 +1641,88 @@ fn windows_host_follows_system_theme_and_preserves_manual_override() {
     let hook_res = err_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(hook_res.is_ok(), "{hook_res:?}");
 }
+
+#[test]
+fn windows_update_staging_validation_rejects_tampered_and_cross_channel_installers() {
+    use zedone_adapters::updates::PreparedInstall;
+    use zedone_core::updates::{UpdateChannel, UpdateFailure, UpdateTarget};
+    use zedone_shell::installation::{
+        WindowsUpdateInstaller, build_windows_installer_args, update_staging_directory,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let staging = update_staging_directory(&root).unwrap();
+    assert_eq!(staging, root.join("Temp").join("updates"));
+
+    let args = build_windows_installer_args(&root);
+    let strings: Vec<String> = args
+        .iter()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        strings,
+        vec![
+            "/VERYSILENT".to_owned(),
+            "/SUPPRESSMSGBOXES".to_owned(),
+            "/NORESTART".to_owned(),
+            format!("/DIR={}", root.display()),
+            "/LAUNCH".to_owned(),
+        ]
+    );
+
+    let file_name = UpdateTarget::WindowsX64.package_filename(UpdateChannel::Stable, "0.3.0.0");
+    let staged_file = staging.join(&file_name);
+    let payload = b"synthetic-windows-installer-bytes";
+    std::fs::write(&staged_file, payload).unwrap();
+    let sha = zedone_adapters::updates::verify::sha256_hex(payload);
+
+    let prepared = PreparedInstall {
+        job_id: 1,
+        path: staged_file.clone(),
+        file: file_name,
+        version: "0.3.0.0".into(),
+        channel: UpdateChannel::Stable,
+        target: UpdateTarget::WindowsX64,
+        bytes: payload.len() as u64,
+        sha256: sha,
+        certificate_sha256: None,
+    };
+
+    let installer =
+        WindowsUpdateInstaller::new(Some(root.clone()), Some("stable".into()), staging.clone());
+    assert_eq!(installer.validate_handoff(&prepared), Ok(root.clone()));
+
+    let unpackaged = WindowsUpdateInstaller::new(None, None, staging.clone());
+    assert_eq!(
+        unpackaged.validate_handoff(&prepared),
+        Err(UpdateFailure::InstallFailed)
+    );
+
+    let wrong_channel =
+        WindowsUpdateInstaller::new(Some(root.clone()), Some("nightly".into()), staging.clone());
+    assert_eq!(
+        wrong_channel.validate_handoff(&prepared),
+        Err(UpdateFailure::ChannelMismatch)
+    );
+
+    let mut wrong_target = prepared.clone();
+    wrong_target.target = UpdateTarget::AndroidAarch64;
+    assert_eq!(
+        installer.validate_handoff(&wrong_target),
+        Err(UpdateFailure::TargetMismatch)
+    );
+
+    let mut outside_path = prepared.clone();
+    outside_path.path = root.join("outside.exe");
+    assert_eq!(
+        installer.validate_handoff(&outside_path),
+        Err(UpdateFailure::TargetMismatch)
+    );
+
+    std::fs::write(&staged_file, b"tampered-installer-bytes-same-len").unwrap();
+    assert_eq!(
+        installer.validate_handoff(&prepared),
+        Err(UpdateFailure::ChecksumMismatch)
+    );
+}

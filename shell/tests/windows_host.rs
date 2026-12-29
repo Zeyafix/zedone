@@ -26,7 +26,10 @@ use zedone_shell::{
     windows_host::{
         dialogs::probe_com_dialogs_ready,
         tray_icon::{ID_TRAY_HIDE, ID_TRAY_OPEN, ID_TRAY_STOP},
-        window::run_with_ready_hook,
+        window::{
+            detect_system_theme, parse_apps_use_light_theme, run_with_ready_hook,
+            run_with_theme_source_and_ready_hook,
+        },
     },
 };
 use zedone_storage::client_state::{ClientStateStore, EditorDraft};
@@ -234,187 +237,192 @@ fn native_windows_host_lifecycle_tray_focus_keyboard_uia_resize_dpi_and_agent_sy
     let dir_path = dir.path().to_path_buf();
     let (err_tx, err_rx) = mpsc::channel::<Result<(), String>>();
 
-    let run_result = run_with_ready_hook(dir.path().to_path_buf(), false, move |handle| {
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-            let key = hook_key;
-            let space = hook_space;
-            assert!(handle.tray_active());
-            assert!(!handle.is_visible());
+    let run_result = run_with_theme_source_and_ready_hook(
+        dir.path().to_path_buf(),
+        false,
+        || Theme::Light,
+        move |handle| {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                let key = hook_key;
+                let space = hook_space;
+                assert!(handle.tray_active());
+                assert!(!handle.is_visible());
 
-            let status = handle
-                .runtime
-                .block_on(desktop::control(&dir_path, Action::Status, None))
-                .unwrap();
-            let address: SocketAddr = status["url"]
-                .as_str()
-                .unwrap()
-                .strip_prefix("http://")
-                .unwrap()
-                .parse()
-                .unwrap();
+                let status = handle
+                    .runtime
+                    .block_on(desktop::control(&dir_path, Action::Status, None))
+                    .unwrap();
+                let address: SocketAddr = status["url"]
+                    .as_str()
+                    .unwrap()
+                    .strip_prefix("http://")
+                    .unwrap()
+                    .parse()
+                    .unwrap();
 
-            for asset_path in ["/", "/app.js", "/index.css"] {
-                let (code, _, body) = raw_http_request(address, "GET", asset_path, &[], "");
-                assert_eq!(code, 200);
-                let parsed: Value = serde_json::from_str(&body).unwrap();
-                assert_eq!(parsed["error"]["code"], "invalid_request");
-            }
-            let (origin_code, _, _) = raw_http_request(
-                address,
-                "POST",
-                "/v1/commands/space.list",
-                &[("Origin", "http://127.0.0.1:12345")],
-                "{}",
-            );
-            assert_eq!(origin_code, 403);
+                for asset_path in ["/", "/app.js", "/index.css"] {
+                    let (code, _, body) = raw_http_request(address, "GET", asset_path, &[], "");
+                    assert_eq!(code, 200);
+                    let parsed: Value = serde_json::from_str(&body).unwrap();
+                    assert_eq!(parsed["error"]["code"], "invalid_request");
+                }
+                let (origin_code, _, _) = raw_http_request(
+                    address,
+                    "POST",
+                    "/v1/commands/space.list",
+                    &[("Origin", "http://127.0.0.1:12345")],
+                    "{}",
+                );
+                assert_eq!(origin_code, 403);
 
-            let denied = post_agent_command(
+                let denied = post_agent_command(
                 address,
                 "space.list",
                 &"0".repeat(64),
                 &json!({"id": vec![9u8; 16], "operation": "space.list", "parameters": {"include_trashed": false}}).to_string(),
             );
-            assert_eq!(denied["error"]["code"], "access_denied");
+                assert_eq!(denied["error"]["code"], "access_denied");
 
-            let hidden_card_id = "5".repeat(32);
-            let created_hidden = post_agent_command(
-                address,
-                "card.create",
-                &key,
-                &json!({
-                    "id": vec![10u8; 16],
-                    "operation": "card.create",
-                    "parameters": {
-                        "space": space,
-                        "column": col1,
-                        "card": hidden_card_id,
-                        "title": "Created while hidden",
-                        "description": "Agent wrote with window closed"
-                    }
-                })
-                .to_string(),
-            );
-            assert_eq!(created_hidden["status"], "ok");
-
-            handle
-                .runtime
-                .block_on(desktop::control(&dir_path, Action::Open, None))
-                .unwrap();
-            assert!(wait_until(Duration::from_secs(5), || {
-                handle.is_visible()
-                    && handle.current_frame().is_some_and(|f| {
-                        f.semantics
-                            .iter()
-                            .any(|n| n.label == "Created while hidden")
+                let hidden_card_id = "5".repeat(32);
+                let created_hidden = post_agent_command(
+                    address,
+                    "card.create",
+                    &key,
+                    &json!({
+                        "id": vec![10u8; 16],
+                        "operation": "card.create",
+                        "parameters": {
+                            "space": space,
+                            "column": col1,
+                            "card": hidden_card_id,
+                            "title": "Created while hidden",
+                            "description": "Agent wrote with window closed"
+                        }
                     })
-            }));
+                    .to_string(),
+                );
+                assert_eq!(created_hidden["status"], "ok");
 
-            let uia = handle.inspect_uia(Some("Переключить тему: Тёмная"));
-            assert!(uia.root_name.contains("Native Board"));
-            assert!(uia.children.iter().any(|c| c.invokable));
-            assert!(
-                uia.children
-                    .iter()
-                    .any(|c| c.name == "Created while hidden")
-            );
-            assert!(wait_until(Duration::from_secs(5), || {
                 handle
-                    .current_frame()
-                    .is_some_and(|f| f.theme == Theme::Dark)
-            }));
+                    .runtime
+                    .block_on(desktop::control(&dir_path, Action::Open, None))
+                    .unwrap();
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle.is_visible()
+                        && handle.current_frame().is_some_and(|f| {
+                            f.semantics
+                                .iter()
+                                .any(|n| n.label == "Created while hidden")
+                        })
+                }));
 
-            let _ = handle.inspect_uia(Some("Переключить тему: Светлая"));
-            assert!(wait_until(Duration::from_secs(5), || {
-                handle
-                    .current_frame()
-                    .is_some_and(|f| f.theme == Theme::Light)
-            }));
-
-            handle.post_key(0x09);
-            assert!(wait_until(Duration::from_secs(3), || {
-                handle
-                    .current_frame()
-                    .is_some_and(|f| f.semantics.iter().any(|n| n.focused))
-            }));
-            let first_focused = handle
-                .current_frame()
-                .unwrap()
-                .semantics
-                .iter()
-                .find(|n| n.focused)
-                .map(|n| n.id);
-            handle.post_key(0x09);
-            assert!(wait_until(Duration::from_secs(3), || {
-                handle
-                    .current_frame()
-                    .and_then(|f| f.semantics.iter().find(|n| n.focused).map(|n| n.id))
-                    != first_focused
-            }));
-
-            let before_paints = handle.paint_count();
-            handle.resize(960, 640);
-            assert!(wait_until(Duration::from_secs(3), || {
-                handle.paint_count() > before_paints
-                    && handle
+                let uia = handle.inspect_uia(Some("Переключить тему: Тёмная"));
+                assert!(uia.root_name.contains("Native Board"));
+                assert!(uia.children.iter().any(|c| c.invokable));
+                assert!(
+                    uia.children
+                        .iter()
+                        .any(|c| c.name == "Created while hidden")
+                );
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle
                         .current_frame()
-                        .is_some_and(|f| (f.width - 960.0).abs() < 40.0)
-            }));
+                        .is_some_and(|f| f.theme == Theme::Dark)
+                }));
 
-            handle.simulate_dpi_change(144, 1440, 960);
-            assert!(wait_until(Duration::from_secs(3), || {
-                (handle.current_dpi() - 144.0).abs() < 0.5
-            }));
-            let scaled_frame = handle.current_frame().unwrap();
-            assert!(scaled_frame.width < 1100.0);
+                let _ = handle.inspect_uia(Some("Переключить тему: Светлая"));
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle
+                        .current_frame()
+                        .is_some_and(|f| f.theme == Theme::Light)
+                }));
 
-            handle.simulate_dpi_change(96, 1280, 800);
-            assert!(wait_until(Duration::from_secs(3), || {
-                (handle.current_dpi() - 96.0).abs() < 0.5
-            }));
+                handle.post_key(0x09);
+                assert!(wait_until(Duration::from_secs(3), || {
+                    handle
+                        .current_frame()
+                        .is_some_and(|f| f.semantics.iter().any(|n| n.focused))
+                }));
+                let first_focused = handle
+                    .current_frame()
+                    .unwrap()
+                    .semantics
+                    .iter()
+                    .find(|n| n.focused)
+                    .map(|n| n.id);
+                handle.post_key(0x09);
+                assert!(wait_until(Duration::from_secs(3), || {
+                    handle
+                        .current_frame()
+                        .and_then(|f| f.semantics.iter().find(|n| n.focused).map(|n| n.id))
+                        != first_focused
+                }));
 
-            handle.post_close();
-            assert!(wait_until(Duration::from_secs(3), || !handle.is_visible()));
-            let status_while_hidden = handle
-                .runtime
-                .block_on(desktop::control(&dir_path, Action::Status, None))
-                .unwrap();
-            assert_eq!(status_while_hidden["stopping"], false);
+                let before_paints = handle.paint_count();
+                handle.resize(960, 640);
+                assert!(wait_until(Duration::from_secs(3), || {
+                    handle.paint_count() > before_paints
+                        && handle
+                            .current_frame()
+                            .is_some_and(|f| (f.width - 960.0).abs() < 40.0)
+                }));
 
-            let second_card_id = "6".repeat(32);
-            let created_second = post_agent_command(
-                address,
-                "card.create",
-                &key,
-                &json!({
-                    "id": vec![11u8; 16],
-                    "operation": "card.create",
-                    "parameters": {
-                        "space": space,
-                        "column": col1,
-                        "card": second_card_id,
-                        "title": "Second hidden card",
-                        "description": "Created after WM_CLOSE"
-                    }
-                })
-                .to_string(),
-            );
-            assert_eq!(created_second["status"], "ok");
+                handle.simulate_dpi_change(144, 1440, 960);
+                assert!(wait_until(Duration::from_secs(3), || {
+                    (handle.current_dpi() - 144.0).abs() < 0.5
+                }));
+                let scaled_frame = handle.current_frame().unwrap();
+                assert!(scaled_frame.width < 1100.0);
 
-            handle.post_tray_command(ID_TRAY_OPEN);
-            assert!(wait_until(Duration::from_secs(5), || {
-                handle.is_visible()
-                    && handle.current_frame().is_some_and(|f| {
-                        f.semantics.iter().any(|n| n.label == "Second hidden card")
+                handle.simulate_dpi_change(96, 1280, 800);
+                assert!(wait_until(Duration::from_secs(3), || {
+                    (handle.current_dpi() - 96.0).abs() < 0.5
+                }));
+
+                handle.post_close();
+                assert!(wait_until(Duration::from_secs(3), || !handle.is_visible()));
+                let status_while_hidden = handle
+                    .runtime
+                    .block_on(desktop::control(&dir_path, Action::Status, None))
+                    .unwrap();
+                assert_eq!(status_while_hidden["stopping"], false);
+
+                let second_card_id = "6".repeat(32);
+                let created_second = post_agent_command(
+                    address,
+                    "card.create",
+                    &key,
+                    &json!({
+                        "id": vec![11u8; 16],
+                        "operation": "card.create",
+                        "parameters": {
+                            "space": space,
+                            "column": col1,
+                            "card": second_card_id,
+                            "title": "Second hidden card",
+                            "description": "Created after WM_CLOSE"
+                        }
                     })
+                    .to_string(),
+                );
+                assert_eq!(created_second["status"], "ok");
+
+                handle.post_tray_command(ID_TRAY_OPEN);
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle.is_visible()
+                        && handle.current_frame().is_some_and(|f| {
+                            f.semantics.iter().any(|n| n.label == "Second hidden card")
+                        })
+                }));
+
+                handle.post_tray_command(ID_TRAY_HIDE);
+                assert!(wait_until(Duration::from_secs(3), || !handle.is_visible()));
+
+                handle.post_tray_command(ID_TRAY_STOP);
             }));
-
-            handle.post_tray_command(ID_TRAY_HIDE);
-            assert!(wait_until(Duration::from_secs(3), || !handle.is_visible()));
-
-            handle.post_tray_command(ID_TRAY_STOP);
-        }));
-        let _ = err_tx.send(outcome.map_err(|_| "live host hook panicked".to_owned()));
-    });
+            let _ = err_tx.send(outcome.map_err(|_| "live host hook panicked".to_owned()));
+        },
+    );
 
     assert!(run_result.is_ok(), "host failed: {run_result:?}");
     let hook_res = err_rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -1501,4 +1509,135 @@ async fn interrupted_full_recovery_and_rollback_wait_for_owner_after_restart() {
         session.shutdown().await;
         shell.shutdown().await.unwrap();
     }
+}
+
+#[test]
+fn windows_host_follows_system_theme_and_preserves_manual_override() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    assert_eq!(parse_apps_use_light_theme(Some(0)), Theme::Dark);
+    assert_eq!(parse_apps_use_light_theme(Some(1)), Theme::Light);
+    assert_eq!(parse_apps_use_light_theme(Some(2)), Theme::Light);
+    assert_eq!(parse_apps_use_light_theme(None), Theme::Light);
+    let _ = detect_system_theme();
+
+    let dir = tempfile::tempdir().unwrap();
+    let _cleanup = SecretsCleanupGuard {
+        directory: dir.path().to_path_buf(),
+    };
+    let _ = seed_board(dir.path());
+    let dir_path = dir.path().to_path_buf();
+    let os_dark = Arc::new(AtomicBool::new(true));
+    let os_dark_source = os_dark.clone();
+    let os_dark_hook = os_dark.clone();
+    let (err_tx, err_rx) = mpsc::channel::<Result<(), String>>();
+
+    let run_result = run_with_theme_source_and_ready_hook(
+        dir.path().to_path_buf(),
+        false,
+        move || {
+            if os_dark_source.load(Ordering::Acquire) {
+                Theme::Dark
+            } else {
+                Theme::Light
+            }
+        },
+        move |handle| {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                assert!(handle.dark_titlebar());
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle
+                        .current_frame()
+                        .is_some_and(|f| f.theme == Theme::Dark)
+                }));
+
+                handle
+                    .runtime
+                    .block_on(desktop::control(&dir_path, Action::Open, None))
+                    .unwrap();
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle.is_visible()
+                        && handle.dark_titlebar()
+                        && handle.current_frame().is_some_and(|f| {
+                            f.theme == Theme::Dark
+                                && f.semantics
+                                    .iter()
+                                    .any(|n| n.label == "Переключить тему: Светлая")
+                        })
+                }));
+
+                os_dark_hook.store(false, Ordering::Release);
+                handle.simulate_system_theme_change();
+                assert!(wait_until(Duration::from_secs(5), || {
+                    !handle.dark_titlebar()
+                        && handle.current_frame().is_some_and(|f| {
+                            f.theme == Theme::Light
+                                && f.semantics
+                                    .iter()
+                                    .any(|n| n.label == "Переключить тему: Тёмная")
+                        })
+                }));
+
+                let _ = handle.inspect_uia(Some("Переключить тему: Тёмная"));
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle.dark_titlebar()
+                        && handle
+                            .current_frame()
+                            .is_some_and(|f| f.theme == Theme::Dark)
+                }));
+
+                os_dark_hook.store(true, Ordering::Release);
+                handle.simulate_system_theme_change();
+                os_dark_hook.store(false, Ordering::Release);
+                handle.simulate_system_theme_change();
+                assert!(wait_until(Duration::from_secs(3), || {
+                    handle.dark_titlebar()
+                        && handle
+                            .current_frame()
+                            .is_some_and(|f| f.theme == Theme::Dark)
+                }));
+
+                let _ = handle.inspect_uia(Some("Переключить тему: Светлая"));
+                assert!(wait_until(Duration::from_secs(5), || {
+                    !handle.dark_titlebar()
+                        && handle.current_frame().is_some_and(|f| {
+                            f.theme == Theme::Light
+                                && f.semantics
+                                    .iter()
+                                    .any(|n| n.label == "Переключить тему: Системная")
+                        })
+                }));
+
+                let _ = handle.inspect_uia(Some("Переключить тему: Системная"));
+                assert!(wait_until(Duration::from_secs(5), || {
+                    !handle.dark_titlebar()
+                        && handle.current_frame().is_some_and(|f| {
+                            f.theme == Theme::Light
+                                && f.semantics
+                                    .iter()
+                                    .any(|n| n.label == "Переключить тему: Тёмная")
+                        })
+                }));
+
+                os_dark_hook.store(true, Ordering::Release);
+                handle.simulate_system_theme_change();
+                assert!(wait_until(Duration::from_secs(5), || {
+                    handle.dark_titlebar()
+                        && handle
+                            .current_frame()
+                            .is_some_and(|f| f.theme == Theme::Dark)
+                }));
+
+                handle.post_tray_command(ID_TRAY_STOP);
+            }));
+            let _ = err_tx.send(outcome.map_err(|_| "theme host hook panicked".to_owned()));
+        },
+    );
+
+    assert!(run_result.is_ok(), "host failed: {run_result:?}");
+    let hook_res = err_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(hook_res.is_ok(), "{hook_res:?}");
 }

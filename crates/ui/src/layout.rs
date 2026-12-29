@@ -15,7 +15,10 @@ use crate::{
         ActiveScreen, CardItem, ColumnItem, ConfirmModal, HistoryModal, MoveModal, PromptModal,
         SearchState, ServerCardComparison, SpaceSummary, TagItem, TagsViewState, TrashViewState,
     },
-    style::{Palette, TextRole, Theme, clamp_font_scale, font_scale_label, next_font_scale},
+    style::{
+        Palette, TextRole, Theme, ThemePreference, clamp_font_scale, font_scale_label,
+        next_font_scale,
+    },
     views::{
         RenderCtx, render_confirm_modal, render_editor_modal, render_history_modal,
         render_move_modal, render_prompt_modal, render_qr_overlay, render_search_screen,
@@ -256,6 +259,8 @@ pub struct UiEngine {
     pub active_space_id: Option<String>,
     pub space_name: String,
     pub backup_folder_label: Option<String>,
+    pub theme_preference: ThemePreference,
+    pub system_theme: Theme,
     pub theme: Theme,
     pub font_scale: f32,
     pub columns: Vec<ColumnItem>,
@@ -306,6 +311,8 @@ impl UiEngine {
             active_space_id: None,
             space_name: String::from("ZeDone"),
             backup_folder_label: None,
+            theme_preference: ThemePreference::System,
+            system_theme: Theme::Light,
             theme: Theme::Light,
             font_scale: 1.0,
             columns: Vec::new(),
@@ -515,16 +522,45 @@ impl UiEngine {
         self.mark_dirty();
     }
 
-    pub fn set_theme(&mut self, theme: Theme) {
-        if self.theme != theme {
-            self.theme = theme;
-            self.status_message = theme.label().to_owned();
+    pub fn resolved_theme(&self) -> Theme {
+        self.theme_preference.resolve(self.system_theme)
+    }
+
+    pub fn set_system_theme(&mut self, system_theme: Theme) -> bool {
+        let prev_system = self.system_theme;
+        let prev_theme = self.theme;
+        self.system_theme = system_theme;
+        let resolved = self.resolved_theme();
+        self.theme = resolved;
+        if self.theme_preference == ThemePreference::System
+            && prev_theme != resolved
+            && is_theme_status_message(&self.status_message)
+        {
+            self.status_message = self.theme_preference.status_label(resolved).to_owned();
+        }
+        let changed = prev_system != system_theme || prev_theme != resolved;
+        if changed {
+            self.mark_dirty();
+        }
+        changed
+    }
+
+    pub fn set_theme_preference(&mut self, preference: ThemePreference) {
+        let resolved = preference.resolve(self.system_theme);
+        if self.theme_preference != preference || self.theme != resolved {
+            self.theme_preference = preference;
+            self.theme = resolved;
+            self.status_message = preference.status_label(resolved).to_owned();
             self.mark_dirty();
         }
     }
 
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.set_theme_preference(ThemePreference::from_theme(theme));
+    }
+
     pub fn toggle_theme(&mut self) {
-        self.set_theme(self.theme.toggle());
+        self.set_theme_preference(self.theme_preference.next(self.system_theme));
     }
 
     pub fn set_status(&mut self, status: impl Into<String>) {
@@ -570,14 +606,15 @@ impl UiEngine {
     }
 
     fn status_copy(&self) -> String {
+        let theme_label = self.theme_preference.status_label(self.resolved_theme());
         if !self.status_message.is_empty() {
             self.status_message.clone()
         } else if self.screen == ActiveScreen::Panel {
             self.app_title.clone()
         } else if let Some(folder) = &self.backup_folder_label {
-            format!("{} · Копии: {folder}", self.theme.label())
+            format!("{theme_label} · Копии: {folder}")
         } else {
-            format!("{} · {} колонок", self.theme.label(), self.columns.len())
+            format!("{theme_label} · {} колонок", self.columns.len())
         }
     }
 
@@ -939,6 +976,7 @@ impl UiEngine {
     pub fn render_now(&mut self) -> Frame {
         let started = Instant::now();
         self.clamp_scroll();
+        self.theme = self.resolved_theme();
         let palette = self.theme.palette();
         let mut commands = Vec::with_capacity(320);
         let mut semantics = Vec::with_capacity(128);
@@ -957,7 +995,7 @@ impl UiEngine {
             parent_id: 0,
             role: SemanticRole::Window,
             label: window_label,
-            value: self.theme.label().to_owned(),
+            value: self.theme_preference.status_label(self.theme).to_owned(),
             rect: root_rect,
             focusable: false,
             focused: false,
@@ -999,6 +1037,7 @@ impl UiEngine {
 
         let base_interactive = !self.has_modal();
         let scale_caption = font_scale_label(self.font_scale);
+        let next_theme = self.theme_preference.next(self.system_theme);
         let mut utility_actions: Vec<(String, String, f32, UiAction)> = vec![
             (
                 scale_caption.clone(),
@@ -1007,8 +1046,8 @@ impl UiEngine {
                 UiAction::CycleFontScale,
             ),
             (
-                self.theme.toggle_label().to_owned(),
-                format!("Переключить тему: {}", self.theme.toggle_label()),
+                next_theme.button_label().to_owned(),
+                format!("Переключить тему: {}", next_theme.accessible_target_label()),
                 74.0,
                 UiAction::ToggleTheme,
             ),
@@ -2446,6 +2485,16 @@ fn place_distributed_row(
         placed.push((Rect::new(x, y, w, height), caption, label, hl, action));
         x += w + gap;
     }
+}
+
+fn is_theme_status_message(message: &str) -> bool {
+    matches!(
+        message,
+        "Системная тема (светлая)"
+            | "Системная тема (тёмная)"
+            | "Светлая тема"
+            | "Тёмная тема"
+    )
 }
 
 pub(crate) fn alloc_id(counter: &mut u32) -> u32 {

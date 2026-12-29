@@ -155,7 +155,8 @@ test("diagnostics redact bearer tokens and 64-hex secrets and Android checks ref
   expect(batchedPass.total).toBe(shared.length);
   expect(batchedCalls).toHaveLength(3);
 
-  const batchedMissing = runNativeSuite(resolveNativeScenarios({ suite: "windows" }), {
+  const windowsScenarios = resolveNativeScenarios({ suite: "windows" });
+  const batchedMissing = runNativeSuite(windowsScenarios, {
     spawn: command => {
       expect(command).toContain("--test-threads=1");
       expect(command).toContain("--exact");
@@ -167,7 +168,7 @@ test("diagnostics redact bearer tokens and 64-hex secrets and Android checks ref
     },
   });
   expect(batchedMissing.passed).toBe(false);
-  expect(batchedMissing.failed).toBe(5);
+  expect(batchedMissing.failed).toBe(windowsScenarios.length - 1);
 });
 
 test("native runner demonstrates clear diagnostic failures for broken inverse action, missing accessible control and command mismatch", () => {

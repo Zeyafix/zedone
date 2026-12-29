@@ -38,6 +38,13 @@ impl Theme {
         }
     }
 
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
     pub const fn label(self) -> &'static str {
         match self {
             Self::Light => "Светлая тема",
@@ -159,4 +166,113 @@ pub fn next_font_scale(current: f32) -> f32 {
 pub fn font_scale_label(scale: f32) -> String {
     let pct = (clamp_font_scale(scale) * 100.0).round() as u32;
     format!("{pct}%")
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ThemePreference {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemePreference {
+    pub const fn from_theme(theme: Theme) -> Self {
+        match theme {
+            Theme::Light => Self::Light,
+            Theme::Dark => Self::Dark,
+        }
+    }
+
+    pub const fn resolve(self, system: Theme) -> Theme {
+        match self {
+            Self::System => system,
+            Self::Light => Theme::Light,
+            Self::Dark => Theme::Dark,
+        }
+    }
+
+    pub const fn next(self, system: Theme) -> Self {
+        match self {
+            Self::System => Self::from_theme(system.toggle()),
+            Self::Light => match system {
+                Theme::Light => Self::System,
+                Theme::Dark => Self::Dark,
+            },
+            Self::Dark => match system {
+                Theme::Dark => Self::System,
+                Theme::Light => Self::Light,
+            },
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    pub const fn button_label(self) -> &'static str {
+        match self {
+            Self::System => "Система",
+            Self::Light => "Светлая",
+            Self::Dark => "Тёмная",
+        }
+    }
+
+    pub const fn accessible_target_label(self) -> &'static str {
+        match self {
+            Self::System => "Системная",
+            Self::Light => "Светлая",
+            Self::Dark => "Тёмная",
+        }
+    }
+
+    pub const fn status_label(self, resolved: Theme) -> &'static str {
+        match (self, resolved) {
+            (Self::System, Theme::Light) => "Системная тема (светлая)",
+            (Self::System, Theme::Dark) => "Системная тема (тёмная)",
+            (Self::Light, _) => "Светлая тема",
+            (Self::Dark, _) => "Тёмная тема",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Theme, ThemePreference};
+
+    #[test]
+    fn theme_preference_defaults_to_system_and_cycles_reversibly() {
+        assert_eq!(ThemePreference::default(), ThemePreference::System);
+        assert_eq!(ThemePreference::System.resolve(Theme::Light), Theme::Light);
+        assert_eq!(ThemePreference::System.resolve(Theme::Dark), Theme::Dark);
+        assert_eq!(ThemePreference::Light.resolve(Theme::Dark), Theme::Light);
+        assert_eq!(ThemePreference::Dark.resolve(Theme::Light), Theme::Dark);
+
+        let p1 = ThemePreference::System.next(Theme::Light);
+        assert_eq!(p1, ThemePreference::Dark);
+        let p2 = p1.next(Theme::Light);
+        assert_eq!(p2, ThemePreference::Light);
+        let p3 = p2.next(Theme::Light);
+        assert_eq!(p3, ThemePreference::System);
+
+        let d1 = ThemePreference::System.next(Theme::Dark);
+        assert_eq!(d1, ThemePreference::Light);
+        let d2 = d1.next(Theme::Dark);
+        assert_eq!(d2, ThemePreference::Dark);
+        let d3 = d2.next(Theme::Dark);
+        assert_eq!(d3, ThemePreference::System);
+
+        assert_eq!(
+            ThemePreference::Dark.next(Theme::Dark),
+            ThemePreference::System
+        );
+        assert_eq!(
+            ThemePreference::Light.next(Theme::Dark),
+            ThemePreference::Dark
+        );
+    }
 }

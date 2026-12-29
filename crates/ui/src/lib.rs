@@ -29,7 +29,8 @@ pub use state::{
     TagsViewState, TrashViewState,
 };
 pub use style::{
-    Color, Palette, TextRole, Theme, clamp_font_scale, font_scale_label, next_font_scale,
+    Color, Palette, TextRole, Theme, ThemePreference, clamp_font_scale, font_scale_label,
+    next_font_scale,
 };
 pub use wire::encode_frame;
 

@@ -1433,7 +1433,10 @@ async fn emit_native_ui_impact_json() {
         session.engine.show_hide_button = hide_btn;
         session.engine.set_viewport(vw, vh);
         session.engine.set_font_scale(1.0);
-        session.engine.set_theme(Theme::Light);
+        session.engine.set_system_theme(Theme::Light);
+        session
+            .engine
+            .set_theme_preference(zedone_ui::ThemePreference::System);
 
         session.engine.screen = ActiveScreen::SpacesList;
         let spaces_list = summarize_frame(&session.engine.render_now());
@@ -2660,4 +2663,106 @@ mod workflow_guards {
             panic!("{diagnostic}");
         }
     }
+}
+
+#[tokio::test]
+async fn system_theme_default_live_updates_manual_override_and_return_to_system() {
+    use zedone_ui::ThemePreference;
+
+    let env = setup_env().await;
+    let space = fixed_id(0xbc, 1);
+    let mut session = admin_board(&env, &space).await;
+
+    assert_eq!(session.engine.theme_preference, ThemePreference::System);
+    assert_eq!(session.engine.system_theme, Theme::Light);
+    let initial = session.engine.render_now();
+    assert_eq!(initial.theme, Theme::Light);
+    assert!(
+        initial
+            .semantics
+            .iter()
+            .any(|n| n.label == "Переключить тему: Тёмная")
+    );
+    assert!(
+        initial
+            .semantics
+            .iter()
+            .any(|n| n.role == SemanticRole::Window && n.value == "Системная тема (светлая)")
+    );
+
+    assert!(session.set_system_theme(Theme::Dark));
+    let dark_sys = session.engine.render_now();
+    assert_eq!(dark_sys.theme, Theme::Dark);
+    assert_eq!(session.engine.theme_preference, ThemePreference::System);
+    assert!(
+        dark_sys
+            .semantics
+            .iter()
+            .any(|n| n.label == "Переключить тему: Светлая")
+    );
+    assert!(
+        dark_sys
+            .semantics
+            .iter()
+            .any(|n| n.role == SemanticRole::Window && n.value == "Системная тема (тёмная)")
+    );
+
+    session
+        .apply_action(UiAction::ToggleTheme, env.bridge.as_ref())
+        .await
+        .expect("override to light");
+    assert_eq!(session.engine.theme_preference, ThemePreference::Light);
+    assert_eq!(session.engine.render_now().theme, Theme::Light);
+
+    assert!(session.set_system_theme(Theme::Light));
+    assert_eq!(session.engine.theme_preference, ThemePreference::Light);
+    assert_eq!(session.engine.render_now().theme, Theme::Light);
+    assert!(session.set_system_theme(Theme::Dark));
+    assert_eq!(session.engine.theme_preference, ThemePreference::Light);
+    assert_eq!(session.engine.render_now().theme, Theme::Light);
+
+    session
+        .apply_action(UiAction::ToggleTheme, env.bridge.as_ref())
+        .await
+        .expect("override to dark");
+    assert_eq!(session.engine.theme_preference, ThemePreference::Dark);
+    let dark_manual = session.engine.render_now();
+    assert_eq!(dark_manual.theme, Theme::Dark);
+    assert!(
+        dark_manual
+            .semantics
+            .iter()
+            .any(|n| n.label == "Переключить тему: Системная")
+    );
+
+    assert!(session.set_system_theme(Theme::Light));
+    assert_eq!(session.engine.theme_preference, ThemePreference::Dark);
+    assert_eq!(session.engine.render_now().theme, Theme::Dark);
+
+    session
+        .apply_action(UiAction::ToggleTheme, env.bridge.as_ref())
+        .await
+        .expect("override light before system");
+    assert_eq!(session.engine.theme_preference, ThemePreference::Light);
+    assert!(
+        session
+            .engine
+            .render_now()
+            .semantics
+            .iter()
+            .any(|n| n.label == "Переключить тему: Системная")
+    );
+
+    session
+        .apply_action(UiAction::ToggleTheme, env.bridge.as_ref())
+        .await
+        .expect("return to system");
+    assert_eq!(session.engine.theme_preference, ThemePreference::System);
+    assert_eq!(session.engine.render_now().theme, Theme::Light);
+
+    assert!(session.set_system_theme(Theme::Dark));
+    assert_eq!(session.engine.render_now().theme, Theme::Dark);
+
+    session.shutdown().await;
+    env.maintenance.shutdown().await.expect("shutdown");
 }

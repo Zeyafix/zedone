@@ -128,6 +128,13 @@ export const nativeScenarios = Object.freeze([
     args: ["test", "-p", "zedone-ui", "--lib", "--locked", "--offline"],
   },
   {
+    id: "system-theme",
+    suite: "shared",
+    flow: "shell",
+    kind: "cargo-test",
+    args: ["test", "-p", "zedone-ui", "--test", "workspace_flows", "system_theme_default_live_updates_manual_override_and_return_to_system", "--locked", "--offline", "--", "--exact"],
+  },
+  {
     id: "windows-lifecycle-uia",
     suite: "windows",
     flow: "shell",
@@ -168,6 +175,13 @@ export const nativeScenarios = Object.freeze([
     flow: "administration",
     kind: "cargo-test",
     args: ["test", "--manifest-path", "shell/Cargo.toml", "--test", "windows_host", "interrupted_full_recovery_and_rollback_wait_for_owner_after_restart", "--locked", "--offline", "--", "--exact"],
+  },
+  {
+    id: "windows-system-theme",
+    suite: "windows",
+    flow: "shell",
+    kind: "cargo-test",
+    args: ["test", "--manifest-path", "shell/Cargo.toml", "--test", "windows_host", "windows_host_follows_system_theme_and_preserves_manual_override", "--locked", "--offline", "--", "--exact"],
   },
   {
     id: "android-secrets-lifecycle",

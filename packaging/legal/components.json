@@ -10,7 +10,7 @@
     "crates/ui/Cargo.toml": "5fbb176719148cae8637a80fd948b822e1fa149691352e2a2ca5c81a19d5266d",
     "shell/Cargo.lock": "27eb44d0c8005a5b5a2f2691ea3bd07ea6f582ef761f889f47427b9c4d164db8",
     "package.json": "541a3e9931915327c4876be7ea399ffe3f28ed52a47bdea6853ccbb3456bfd1e",
-    "shell/Cargo.toml": "b3c380c82939aafa0ac72acf852e24d4772840046519645688db48a0edf6139f",
+    "shell/Cargo.toml": "23bb42be30095fbc72e65b0c4d9162594dc08ce47f44af908d405cd945970286",
     "android/app/build.gradle.kts": "2628bcd2b63df66ad1b1b55d5cd473b2ac0473787ff6f03a5cec9b1d389d0aac",
     "android/build.gradle.kts": "f9ed15e10bde8e0271a1dc40d260668ec258e61ed53e161c6cd68ceb649d240d"
   },

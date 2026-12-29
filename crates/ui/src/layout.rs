@@ -106,12 +106,14 @@ impl EditorState {
             state.title = draft_title;
             state.description = draft_description;
             state.text_sync_revision = state.text_sync_revision.saturating_add(1);
-            let now = Instant::now();
-            state.autosave_dirty = true;
-            state.last_edit_at = Some(now);
-            state.first_dirty_at = Some(now);
         }
         state
+    }
+
+    pub fn pause_autosave(&mut self) {
+        self.autosave_dirty = false;
+        self.last_edit_at = None;
+        self.first_dirty_at = None;
     }
 
     pub fn is_dirty(&self) -> bool {

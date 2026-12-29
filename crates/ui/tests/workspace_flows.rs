@@ -925,6 +925,178 @@ async fn editor_failure_preservation_stale_comparison_draft_recovery_and_markdow
     env.maintenance.shutdown().await.expect("shutdown");
 }
 
+#[tokio::test]
+async fn restored_draft_and_hidden_editor_do_not_silently_autosave() {
+    use std::time::{Duration, Instant};
+
+    let env = setup_env().await;
+    let space = fixed_id(11, 1);
+    let col = fixed_id(12, 1);
+    let card = fixed_id(13, 1);
+    let _ = env
+        .client
+        .execute(
+            fixed_cmd_id(101),
+            CreateSpace {
+                space: space.clone(),
+                name: "Черновики".to_owned(),
+            },
+            &env.key,
+        )
+        .await;
+    let _ = env
+        .client
+        .execute(
+            fixed_cmd_id(102),
+            CreateColumn {
+                space: space.clone(),
+                column: col.clone(),
+                name: "Входящие".to_owned(),
+            },
+            &env.key,
+        )
+        .await;
+    let _ = env
+        .client
+        .execute(
+            fixed_cmd_id(103),
+            CreateCard {
+                space: space.clone(),
+                column: col.clone(),
+                card: card.clone(),
+                title: "Исходная карточка".to_owned(),
+                description: "Исходный текст".to_owned(),
+            },
+            &env.key,
+        )
+        .await;
+
+    let mut session = NativeSession::new("ZeDone", env.client.clone(), Some(env.store.clone()));
+    session.refresh(env.bridge.as_ref()).await.expect("refresh");
+    session
+        .apply_action(
+            UiAction::OpenCard {
+                card_id: card.clone(),
+            },
+            env.bridge.as_ref(),
+        )
+        .await
+        .expect("open card");
+
+    assert!(session.update_primary_input("Черновик после сворачивания".to_owned()));
+    assert!(session.update_secondary_input("Несохранённый текст".to_owned()));
+    let active = session.engine.editor.as_ref().expect("active editor");
+    assert!(active.is_dirty());
+    assert!(active.autosave_dirty);
+    assert!(active.should_autosave_now(Instant::now() + Duration::from_secs(1)));
+
+    session.persist_on_hide();
+    let hidden = session.engine.editor.as_ref().expect("hidden editor");
+    assert!(hidden.is_dirty());
+    assert!(!hidden.autosave_dirty);
+    assert!(!hidden.should_autosave_now(Instant::now() + Duration::from_secs(5)));
+    assert!(!session.poll_autosave().await);
+    assert_eq!(session.engine.cards[&card].title, "Исходная карточка");
+
+    session.shutdown().await;
+
+    let mut restarted = NativeSession::new("ZeDone", env.client.clone(), Some(env.store.clone()));
+    restarted
+        .refresh(env.bridge.as_ref())
+        .await
+        .expect("cold refresh");
+    let recovered = restarted.engine.editor.as_ref().expect("recovered draft");
+    assert_eq!(recovered.title, "Черновик после сворачивания");
+    assert_eq!(recovered.description, "Несохранённый текст");
+    assert!(recovered.is_dirty());
+    assert!(!recovered.autosave_dirty);
+    assert!(!recovered.should_autosave_now(Instant::now() + Duration::from_secs(5)));
+    assert!(!restarted.poll_autosave().await);
+    assert_eq!(restarted.engine.cards[&card].title, "Исходная карточка");
+
+    assert!(
+        restarted
+            .handle_back(env.bridge.as_ref())
+            .await
+            .expect("back on restored draft")
+    );
+    let warned = restarted
+        .engine
+        .editor
+        .as_ref()
+        .expect("editor stayed open");
+    assert!(warned.discard_warning);
+    assert!(warned.is_dirty());
+
+    restarted
+        .apply_action(UiAction::StayInEditor, env.bridge.as_ref())
+        .await
+        .expect("stay");
+    restarted
+        .apply_action(UiAction::KeepDraftAndCloseEditor, env.bridge.as_ref())
+        .await
+        .expect("keep draft");
+    assert!(restarted.engine.editor.is_none());
+
+    restarted
+        .apply_action(
+            UiAction::OpenCard {
+                card_id: card.clone(),
+            },
+            env.bridge.as_ref(),
+        )
+        .await
+        .expect("reopen card with kept draft");
+    let reopened = restarted.engine.editor.as_ref().expect("reopened draft");
+    assert_eq!(reopened.title, "Черновик после сворачивания");
+    assert!(reopened.is_dirty());
+    assert!(!reopened.autosave_dirty);
+    assert!(!reopened.should_autosave_now(Instant::now() + Duration::from_secs(5)));
+    assert!(!restarted.poll_autosave().await);
+
+    assert!(restarted.update_primary_input("Черновик с новой правкой".to_owned()));
+    let edited = restarted.engine.editor.as_ref().expect("edited draft");
+    assert!(edited.autosave_dirty);
+    assert!(edited.should_autosave_now(Instant::now() + Duration::from_secs(1)));
+
+    assert!(
+        restarted
+            .handle_back(env.bridge.as_ref())
+            .await
+            .expect("back after edit")
+    );
+    assert!(
+        restarted
+            .engine
+            .editor
+            .as_ref()
+            .expect("warned editor")
+            .discard_warning
+    );
+    restarted
+        .apply_action(UiAction::ConfirmDiscardEditor, env.bridge.as_ref())
+        .await
+        .expect("discard");
+    assert!(restarted.engine.editor.is_none());
+    assert_eq!(restarted.engine.cards[&card].title, "Исходная карточка");
+
+    restarted
+        .apply_action(
+            UiAction::OpenCard {
+                card_id: card.clone(),
+            },
+            env.bridge.as_ref(),
+        )
+        .await
+        .expect("open clean card");
+    let clean = restarted.engine.editor.as_ref().expect("clean editor");
+    assert_eq!(clean.title, "Исходная карточка");
+    assert!(!clean.is_dirty());
+
+    restarted.shutdown().await;
+    env.maintenance.shutdown().await.expect("shutdown");
+}
+
 #[test]
 fn narrow_layout_font_scaling_focus_scroll_and_k1_virtualization() {
     let mut engine = UiEngine::new("ZeDone");

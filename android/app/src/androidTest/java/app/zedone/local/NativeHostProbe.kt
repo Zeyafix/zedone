@@ -265,8 +265,17 @@ fun verifyNativeHost(instrumentation: Instrumentation, folderProbe: String?) {
         activity = coldActivity
         snap = snapshot()
         check(snap.getBoolean("editor_open")) { "Draft was not restored after full host recreation" }
+        check(snap.getBoolean("editor_dirty")) { "Restored draft must remain dirty after full host recreation" }
         check(snap.getString("editor_title") == draftTitle) { "Restored draft title mismatch: ${snap.getString("editor_title")}" }
         check(snap.getString("editor_description") == draftBody) { "Restored draft body mismatch" }
+        val cmdAfterCold = snap.getLong("command_count")
+        SystemClock.sleep(650L)
+        snap = snapshot()
+        check(snap.getBoolean("editor_open")) { "Restored draft closed unexpectedly across autosave tick" }
+        check(snap.getBoolean("editor_dirty")) { "Restored draft was silently autosaved without user input" }
+        check(snap.getLong("command_count") == cmdAfterCold) {
+            "Restored draft issued unexpected background commands: $cmdAfterCold -> ${snap.getLong("command_count")}"
+        }
 
         stage = "back-discard-warning-and-close"
         main {

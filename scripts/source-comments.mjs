@@ -1,6 +1,6 @@
-import { readFileSync, readdirSync, statSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync, statSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { resolve, relative, extname, basename } from "node:path";
+import { resolve, relative, extname, basename, isAbsolute } from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { parse as parseJavaScript } from "@babel/parser";
@@ -8,26 +8,29 @@ import { parse as parseJavaScript } from "@babel/parser";
 export const repository = resolve(import.meta.dirname, "..");
 export const policy = JSON.parse(readFileSync(resolve(import.meta.dirname, "comment-policy.json"), "utf8"));
 
-export function watched(root = repository) {
+export function watched(root = repository, scope = null) {
   const files = new Set();
   const directories = new Set();
+  const prefix = scope ? scope.replaceAll("\\", "/").replace(/\/+$/, "") : null;
+  const inScope = name => !prefix || name === prefix || name.startsWith(prefix + "/");
   function visit(file) {
     const name = relative(root, file).replaceAll("\\", "/");
     if (policy.thirdPartyFiles.includes(name) || policy.thirdPartyDirectories.some(dir => name === dir || name.startsWith(dir + "/"))) return;
+    if (prefix && !inScope(name) && !prefix.startsWith(name + "/")) return;
     const stat = statSync(file, { throwIfNoEntry: false });
     if (!stat) return;
     if (stat.isDirectory()) {
       if (policy.ignoredDirectories.includes(basename(file))) return;
-      directories.add(name);
+      if (inScope(name)) directories.add(name);
       for (const child of readdirSync(file)) visit(resolve(file, child));
-    } else if (stat.isFile() && policy.extensions.includes(extname(file))) files.add(name);
+    } else if (stat.isFile() && policy.extensions.includes(extname(file)) && inScope(name)) files.add(name);
   }
   for (const entry of policy.paths) visit(resolve(root, entry));
   return { files: [...files].sort(), directories: [...directories].sort() };
 }
 
-export function sources(root = repository) {
-  return watched(root).files;
+export function sources(root = repository, scope = null) {
+  return watched(root, scope).files;
 }
 
 function cComments(text, rust, kotlin = false) {
@@ -249,9 +252,9 @@ export function withoutComments(text, file) {
   return text.split("\n").filter((line, index) => !original[index].trim() || line.trim()).map(line => line.replace(/[ \t]+(?=\r?$)/, "")).join("\n");
 }
 
-export function checkSources(root = repository) {
+export function checkSources(root = repository, { scope = null } = {}) {
   const errors = [];
-  const files = sources(root);
+  const files = sources(root, scope);
   const psFiles = files.filter(file => extname(file) === ".ps1");
   let psResults = {};
   if (psFiles.length) {
@@ -281,12 +284,22 @@ export function checkSources(root = repository) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     if (process.argv.length > 3 || process.argv[2] && process.argv[2] !== "--cargo") throw new Error("Usage: bun scripts/source-comments.mjs [--cargo]");
-    const files = checkSources();
     if (process.argv[2] === "--cargo") {
       const manifest = process.env.CARGO_MANIFEST_DIR;
       if (!manifest) throw new Error("--cargo requires CARGO_MANIFEST_DIR");
-      const { directories } = watched();
-      for (const path of [...directories, ...files, "scripts/comment-policy.json"]) console.log(`cargo:rerun-if-changed=${relative(manifest, resolve(repository, path))}`);
-    } else console.log(`Comment policy passed (${files.length} source files).`);
+      const canonical = realpathSync.native || realpathSync;
+      const realRepo = canonical(repository);
+      const realManifest = canonical(manifest);
+      const manifestRel = relative(realRepo, realManifest).replaceAll("\\", "/");
+      if (manifestRel.startsWith("..") || isAbsolute(manifestRel)) throw new Error(`CARGO_MANIFEST_DIR outside repository: ${manifest}`);
+      const scope = manifestRel && manifestRel !== "." ? manifestRel : null;
+      const files = checkSources(realRepo, { scope });
+      if (!files.length) throw new Error(`No policy sources found for Cargo scope: ${scope || "."}`);
+      const { directories } = watched(realRepo, scope);
+      for (const path of [...directories, ...files, "scripts/comment-policy.json"]) console.log(`cargo:rerun-if-changed=${relative(realManifest, resolve(realRepo, path)) || "."}`);
+    } else {
+      const files = checkSources();
+      console.log(`Comment policy passed (${files.length} source files).`);
+    }
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

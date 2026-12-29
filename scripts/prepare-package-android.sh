@@ -18,7 +18,7 @@ test "$("$tools/bin/android" --no-metrics --version)" = "$cli"
 printf 'y\n%.0s' {1..200} > "$RUNNER_TEMP/package-license-answers"
 while IFS= read -r package; do
     "$tools/bin/android" --no-metrics "--sdk=$sdk" sdk install "$package" < "$RUNNER_TEMP/package-license-answers"
-done < <(jq -er '.android.packages[] | select(startswith("platforms/") or startswith("build-tools/") or startswith("ndk/"))' "$versions")
+done < <(jq -er '.android.build_packages[] | select(startswith("platform-tools@") | not)' "$versions")
 curl --fail --location --retry 3 "https://dl.google.com/android/repository/$(jq -er .android.linux_platform_tools_archive "$versions")" -o "$RUNNER_TEMP/package-platform-tools.zip"
 echo "$(jq -er .android.linux_platform_tools_sha256 "$versions")  $RUNNER_TEMP/package-platform-tools.zip" | sha256sum --check
 unzip -q "$RUNNER_TEMP/package-platform-tools.zip" -d "$sdk"

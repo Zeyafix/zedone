@@ -11,9 +11,12 @@ export async function checkCiToolCaches() {
 const host = Bun.YAML.parse(await Bun.file(resolve(root, ".github/actions/prepare-host-check/action.yml")).text()).runs.steps;
 const android = Bun.YAML.parse(await Bun.file(resolve(root, ".github/workflows/android-environment.yml")).text()).jobs["android-checks"];
 const sdkRestore = android.steps.find(s => s.id === "sdk-cache");
-const sdkInstall = android.steps.find(s => s.name === "Install pinned Android tools in an isolated SDK");
+const sdkInstall = android.steps.find(s => s.name === "Install pinned Android build SDK");
+const emulatorRestore = android.steps.find(s => s.id === "emulator-cache");
+const emulatorInstall = android.steps.find(s => s.name === "Install pinned Android emulator layer");
 const sdkVerify = android.steps.find(s => s.name === "Verify SDK identity and install pinned Rust targets");
-const sdkSave = android.steps.find(s => s.name === "Save verified Android SDK");
+const sdkSave = android.steps.find(s => s.name === "Save verified Android build SDK");
+const emulatorSave = android.steps.find(s => s.name === "Save verified Android emulator layer");
 const rustCache = android.steps.find(s => s.name === "Restore Rust dependencies and Android build cache");
 assert.equal(rustCache.uses, "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0");
 assert.equal(rustCache.env.RUSTUP_TOOLCHAIN, "${{ steps.versions.outputs.rust }}");
@@ -41,27 +44,50 @@ for (const ref of ["refs/heads/main", "refs/heads/nightly", "refs/heads/feature"
     assert.equal(count, integration ? 1 : 0, `Namespace ${ns} must have a single writer on integration branches`);
   }
 }
-assert.equal(sdkRestore.with.path, "${{ runner.temp }}/zedone-android-sdk");
+const splitPaths = raw => String(raw || "").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+const buildSdkPaths = splitPaths(sdkRestore.with.path);
+const emulatorSdkPaths = splitPaths(emulatorRestore.with.path);
+assert.ok(buildSdkPaths.length >= 5, "Build SDK cache must list build subdirectories explicitly");
+assert.ok(emulatorSdkPaths.length >= 3, "Emulator SDK cache must list emulator subdirectories explicitly");
+assert.deepEqual(buildSdkPaths.filter(path => emulatorSdkPaths.includes(path)), [], "Build SDK and emulator cache layers must be disjoint");
 assert.equal(sdkSave.with.path, sdkRestore.with.path);
 assert.equal(sdkSave.with.key, "${{ steps.sdk-cache.outputs.cache-primary-key }}");
 assert.equal(sdkRestore.with["restore-keys"], undefined);
-for (const pin of [".android.linux_sha256", ".android.linux_cli_sha256", ".android.linux_platform_tools_archive", ".android.linux_platform_tools_sha256", ".android.linux_emulator_sha256", ".android.packages[]"]) assert.ok(sdkInstall.run.includes(pin));
+assert.equal(emulatorSave.with.path, emulatorRestore.with.path);
+assert.equal(emulatorSave.with.key, "${{ steps.emulator-cache.outputs.cache-primary-key }}");
+assert.equal(emulatorRestore.with["restore-keys"], undefined);
+for (const pin of [".android.linux_sha256", ".android.linux_cli_sha256", ".android.linux_platform_tools_archive", ".android.linux_platform_tools_sha256", ".android.build_packages[]"]) assert.ok(sdkInstall.run.includes(pin));
 assert.ok(sdkInstall.run.includes("if [[ $package == platform-tools@* ]]; then continue; fi"));
-for (const part of ["runner.os", "runner.arch", "scripts/environment-versions.json", ".github/workflows/android-environment.yml", "scripts/check-android-sdk.sh"]) assert.ok(sdkRestore.with.key.includes(part));
+for (const pin of [".android.linux_emulator_archive", ".android.linux_emulator_sha256", ".android.emulator_packages[]"]) assert.ok(emulatorInstall.run.includes(pin));
+for (const part of ["runner.os", "runner.arch", "scripts/environment-versions.json", ".github/workflows/android-environment.yml", "scripts/check-android-sdk.sh"]) {
+  assert.ok(sdkRestore.with.key.includes(part));
+  assert.ok(emulatorRestore.with.key.includes(part));
+}
 assert.equal(sdkVerify.if, undefined, "SDK validation and Rust installation run on both cold and hit paths");
-assert.ok(android.steps.indexOf(sdkVerify) > android.steps.indexOf(sdkInstall));
+assert.ok(android.steps.indexOf(sdkVerify) > android.steps.indexOf(emulatorInstall));
 assert.ok(android.steps.indexOf(sdkSave) > android.steps.findIndex(s => s.name === "Check rejection and cleanup on compiler failure"));
+assert.ok(android.steps.indexOf(emulatorSave) > android.steps.findIndex(s => s.name === "Check rejection and cleanup on compiler failure"));
 assert.equal(host.find(s => s.id === "browser-cache"), undefined, "Playwright browser cache must be retired");
 assert.equal(host.find(s => s.uses?.startsWith("actions/setup-node@")), undefined, "Node setup must be retired");
 
+const versionsConfig = await Bun.file(resolve(root, "scripts/environment-versions.json")).json();
+assert.ok(!versionsConfig.android.build_packages.some(pkg => pkg.includes("android-36") || pkg.includes("36.0.0")), "Unused API 36 build packages must stay removed");
+assert.ok(!versionsConfig.android.emulator_packages.some(pkg => pkg.includes("android-36") || pkg.includes("36.0.0")), "Unused API 36 packages must stay removed");
+
 const condition = (source, context) => runInNewContext(source
-  .replaceAll("steps.sdk-cache.outputs.cache-hit", "hit")
-  .replaceAll("steps.sdk-cache.outputs.cache-primary-key", "key"), context);
-for (const hit of ["", "false", "true"]) for (const key of ["", "exact-key"]) for (const passed of [false, true]) {
+  .replaceAll("steps.sdk-cache.outputs.cache-hit", "sdkHit")
+  .replaceAll("steps.sdk-cache.outputs.cache-primary-key", "sdkKey")
+  .replaceAll("steps.emulator-cache.outputs.cache-hit", "emuHit")
+  .replaceAll("steps.emulator-cache.outputs.cache-primary-key", "emuKey"), context);
+for (const sdkHit of ["", "false", "true"]) for (const emuHit of ["", "false", "true"]) for (const key of ["", "exact-key"]) for (const passed of [false, true]) {
   for (const suite of android.strategy.matrix.suite) {
-    const context = { hit, key, matrix: { suite }, success: () => passed };
-    assert.equal(condition(sdkInstall.if, context), hit !== "true");
-    assert.equal(condition(sdkSave.if, context), passed && suite === "product-native" && hit !== "true" && key !== "");
+    const needsEmulator = ["product-native", "native-android"].includes(suite);
+    const context = { sdkHit, emuHit, sdkKey: key, emuKey: key, matrix: { suite }, success: () => passed };
+    assert.equal(condition(sdkInstall.if, context), sdkHit !== "true");
+    assert.equal(condition(emulatorRestore.if, context), needsEmulator);
+    assert.equal(condition(emulatorInstall.if, context), needsEmulator && emuHit !== "true");
+    assert.equal(condition(sdkSave.if, context), passed && suite === "product-native" && sdkHit !== "true" && key !== "");
+    assert.equal(condition(emulatorSave.if, context), passed && suite === "product-native" && emuHit !== "true" && key !== "");
   }
 }
 const fetch = host.find(s => s.name === "Fetch locked Rust dependencies");
@@ -69,6 +95,7 @@ assert.ok(fetch.run.includes('rustc "+$env:RUST_VERSION" -vV'));
 assert.ok(fetch.run.includes("fetch --locked --target $hostTarget --manifest-path $manifest"));
 const bash = process.platform === "win32" ? resolve(process.env.ProgramFiles || "C:/Program Files", "Git/bin/bash.exe") : "bash";
 const posix = value => value.replaceAll("\\", "/").replace(/^([A-Za-z]):/, (_, drive) => `/${drive.toLowerCase()}`);
+const jqScript = 'const q=Bun.argv.at(-2);const data=await Bun.file(Bun.argv.at(-1)).json();if(q===".android.build_packages[]")for(const p of data.android.build_packages)console.log(p);else if(q===".android.build_packages[], .android.emulator_packages[]")for(const p of [...data.android.build_packages,...data.android.emulator_packages])console.log(p);else console.log(q.slice(1).split(".").reduce((v,k)=>v[k],data));\n';
 const temporary = await mkdtemp(resolve(tmpdir(), "zedone-ci-tool-cache-"));
 try {
   const archiveStart = sdkInstall.run.indexOf("platform_tools_archive=");
@@ -85,8 +112,8 @@ try {
     assert.equal(zip.exitCode, 0, zip.stderr.toString());
     const bytes = await readFile(archive);
     const versions = resolve(directory, "versions.json");
-    await writeFile(versions, JSON.stringify({ android: { linux_platform_tools_archive: "pinned-platform-tools.zip", linux_platform_tools_sha256: mode === "corrupt-archive" ? "0".repeat(64) : createHash("sha256").update(bytes).digest("hex"), packages: ["platform-tools@37.0.1"] } }));
-    await writeFile(resolve(directory, "jq.mjs"), 'const q=Bun.argv.at(-2);const data=await Bun.file(Bun.argv.at(-1)).json();if(q===".android.packages[]")for(const p of data.android.packages)console.log(p);else console.log(q.slice(1).split(".").reduce((v,k)=>v[k],data));\n');
+    await writeFile(versions, JSON.stringify({ android: { linux_platform_tools_archive: "pinned-platform-tools.zip", linux_platform_tools_sha256: mode === "corrupt-archive" ? "0".repeat(64) : createHash("sha256").update(bytes).digest("hex"), build_packages: ["platform-tools@37.0.1"], emulator_packages: [] } }));
+    await writeFile(resolve(directory, "jq.mjs"), jqScript);
     await writeFile(resolve(bin, "jq"), '#!/usr/bin/env bash\nexec "$TEST_BUN" "$FAKE_JQ" "$@"\n'); await chmod(resolve(bin, "jq"), 0o755);
     await writeFile(resolve(bin, "curl"), '#!/usr/bin/env bash\nset -euo pipefail\n[[ $# == 7 && $1 == --fail && $2 == --location && $3 == --retry && $4 == 3 && $5 == https://dl.google.com/android/repository/pinned-platform-tools.zip && $6 == -o ]]\nif [[ $DOWNLOAD_STATUS != 0 ]]; then exit "$DOWNLOAD_STATUS"; fi\ncp "$FIXTURE_ARCHIVE" "$7"\n'); await chmod(resolve(bin, "curl"), 0o755);
     if (process.platform === "win32") {
@@ -109,16 +136,19 @@ try {
   }
   const sdkSource = await Bun.file(resolve(root, "scripts/check-android-sdk.sh")).text();
   for (const [mode, suite, expectedTargets] of [
-    ["valid", "product-native", ["aarch64-linux-android", "armv7-linux-androideabi", "i686-linux-android", "x86_64-linux-android"]],
-    ["valid", "product-arm64", ["aarch64-linux-android", "x86_64-linux-android"]],
+    ["valid", "product-native", ["aarch64-linux-android", "x86_64-linux-android"]],
+    ["valid", "product-arm64", ["aarch64-linux-android"]],
     ["valid", "native-arm64", ["aarch64-linux-android"]],
     ["valid", "native-android", ["x86_64-linux-android"]],
-    ["needs-initialization", "product-native", ["aarch64-linux-android", "armv7-linux-androideabi", "i686-linux-android", "x86_64-linux-android"]],
+    ["build-only-without-emulator", "product-arm64", ["aarch64-linux-android"]],
+    ["build-only-without-emulator", "native-arm64", ["aarch64-linux-android"]],
+    ["needs-initialization", "product-native", ["aarch64-linux-android", "x86_64-linux-android"]],
     ["corrupt-cli", "product-native", []],
     ["wrong-cli-version", "product-native", []],
     ["missing-package", "product-native", []],
+    ["missing-build-package", "product-arm64", []],
     ["wrong-package-version", "product-native", []],
-    ["rustup-failure", "product-native", ["aarch64-linux-android", "armv7-linux-androideabi", "i686-linux-android", "x86_64-linux-android"]],
+    ["rustup-failure", "product-native", ["aarch64-linux-android", "x86_64-linux-android"]],
   ]) {
     const directory = resolve(temporary, `${mode}-${suite}`), bin = resolve(directory, "bin");
     const sdk = resolve(directory, "runner/zedone-android-sdk");
@@ -128,15 +158,20 @@ try {
       + "echo " + (mode === "wrong-cli-version" ? "0.0.0" : "1.2.3") + "\n";
     const cliPath = resolve(sdk, "cmdline-tools/23.0/bin/android");
     await writeFile(cliPath, cli + (mode === "corrupt-cli" ? "\n" : "")); await chmod(cliPath, 0o755);
-    const packages = ["platform-tools@37.0.1", "emulator@37.2.12", "ndk/30.0.0@30.0.0"];
-    for (const entry of packages) {
-      const [name, revision] = entry.split("@"); await mkdir(resolve(sdk, name), { recursive: true });
-      if (mode !== "missing-package" || name !== "emulator") await writeFile(resolve(sdk, name, "source.properties"), `Pkg.Revision = ${mode === "wrong-package-version" && name === "emulator" ? "0.0.0" : revision}\n`);
+    const buildPackages = ["platform-tools@37.0.1", "ndk/30.0.0@30.0.0"];
+    const emulatorPackages = ["emulator@37.2.12"];
+    for (const entry of [...buildPackages, ...emulatorPackages]) {
+      const [name, revision] = entry.split("@");
+      if (mode === "build-only-without-emulator" && name === "emulator") continue;
+      if (mode === "missing-package" && name === "emulator") continue;
+      if (mode === "missing-build-package" && name === "ndk/30.0.0") continue;
+      await mkdir(resolve(sdk, name), { recursive: true });
+      await writeFile(resolve(sdk, name, "source.properties"), `Pkg.Revision = ${mode === "wrong-package-version" && name === "emulator" ? "0.0.0" : revision}\n`);
     }
-    await writeFile(resolve(directory, "scripts/environment-versions.json"), JSON.stringify({ rust: "1.101.0", android: { command_line_tools: "23.0", cli: "1.2.3", ndk: "30.0.0", packages, linux_cli_sha256: createHash("sha256").update(cli).digest("hex") } }));
+    await writeFile(resolve(directory, "scripts/environment-versions.json"), JSON.stringify({ rust: "1.101.0", android: { command_line_tools: "23.0", cli: "1.2.3", ndk: "30.0.0", build_packages: buildPackages, emulator_packages: emulatorPackages, linux_cli_sha256: createHash("sha256").update(cli).digest("hex") } }));
     await writeFile(resolve(directory, "scripts/check-android-sdk.sh"), sdkSource);
     await writeFile(resolve(directory, "verify.sh"), sdkVerify.run);
-    await writeFile(resolve(directory, "jq.mjs"), 'const q=Bun.argv.at(-2);const data=await Bun.file(Bun.argv.at(-1)).json();if(q===".android.packages[]")for(const p of data.android.packages)console.log(p);else console.log(q.slice(1).split(".").reduce((v,k)=>v[k],data));\n');
+    await writeFile(resolve(directory, "jq.mjs"), jqScript);
     await writeFile(resolve(bin, "jq"), '#!/usr/bin/env bash\nexec "$TEST_BUN" "$FAKE_JQ" "$@"\n'); await chmod(resolve(bin, "jq"), 0o755);
     await writeFile(resolve(bin, "rustup"), '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$RUSTUP_RECORD"\nexit "${RUSTUP_STATUS:-0}"\n'); await chmod(resolve(bin, "rustup"), 0o755);
     await writeFile(resolve(bin, "shellcheck"), "#!/usr/bin/env bash\nexit 0\n"); await chmod(resolve(bin, "shellcheck"), 0o755);
@@ -146,8 +181,9 @@ try {
       stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 30000,
     });
     assert.ok(!result.signalCode, `${mode}/${suite}: SDK fixture interrupted`);
-    assert.equal(result.exitCode, ["valid", "needs-initialization"].includes(mode) ? 0 : mode === "rustup-failure" ? 23 : 1, `${mode}/${suite}: ${result.stderr}`);
-    if (["valid", "needs-initialization", "rustup-failure"].includes(mode)) {
+    const shouldPass = ["valid", "needs-initialization", "build-only-without-emulator"].includes(mode);
+    assert.equal(result.exitCode, shouldPass ? 0 : mode === "rustup-failure" ? 23 : 1, `${mode}/${suite}: ${result.stderr}`);
+    if (shouldPass || mode === "rustup-failure") {
       const call = await readFile(record, "utf8");
       for (const target of expectedTargets) assert.ok(call.includes(`--target ${target}`), `${suite} missing ${target}`);
       assert.equal([...call.matchAll(/--target /g)].length, expectedTargets.length, `${suite} unexpected extra targets`);
@@ -158,7 +194,7 @@ try {
   assert.equal(dirname(temporary), resolve(tmpdir())); assert.ok(basename(temporary).startsWith("zedone-ci-tool-cache-"));
   await rm(temporary, { recursive: true });
 }
-console.log("CI tool caches: pinned platform-tools archive/download/hash/revision failures, exact keys/single owners, per-suite targets, cold/hit validation, CLI hash/version, package missing/mismatch and Rust failure propagation passed.");
+console.log("CI tool caches: two-layer build/emulator SDK caches, pinned platform-tools archive/hash/revision failures, exact keys/single owners, 64-bit per-suite targets, cold/hit validation, CLI hash/version, package missing/mismatch and Rust failure propagation passed.");
 }
 
 if (import.meta.main) {

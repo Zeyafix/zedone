@@ -67,7 +67,7 @@ mkdir -p "$ANDROID_AVD_HOME"
 printf 'fn main() { println!("ZEDONE_ANDROID_TOOLCHAIN_OK"); }\n' > "$probe/main.rs"
 clang="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
 "$clang" --version
-read -ra probe_targets <<< "${ZEDONE_ANDROID_PROBE_TARGETS:-aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android}"
+read -ra probe_targets <<< "${ZEDONE_ANDROID_PROBE_TARGETS:-aarch64-linux-android x86_64-linux-android}"
 (( ${#probe_targets[@]} > 0 )) || fail 'Expected at least one Android probe target.'
 for target in "${probe_targets[@]}"; do
     clang_target=$target

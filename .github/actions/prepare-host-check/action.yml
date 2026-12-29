@@ -22,6 +22,7 @@ runs:
         "bun=$($versions.bun)" >> $env:GITHUB_OUTPUT
         $seed = switch ($env:SUITE) {
           'product-build' { 'product' }
+          'native' { 'product' }
           default { $env:SUITE }
         }
         "cache-seed=$seed" >> $env:GITHUB_OUTPUT
@@ -43,26 +44,30 @@ runs:
           $cargoGitPath = Join-Path $cargoHome 'git'
           $rootTarget = Join-Path $env:GITHUB_WORKSPACE 'target'
           # Absolute paths and their order match rust-cache's archive version.
-          @('cache-paths<<CACHE_PATHS', $registryPath, $cargoGitPath, $rootTarget, 'CACHE_PATHS') >> $env:GITHUB_OUTPUT
+          $lookupPaths = if ($env:SUITE -eq 'native') {
+            @($registryPath, $cargoGitPath, $rootTarget, $rootTarget)
+          } else {
+            @($registryPath, $cargoGitPath, $rootTarget)
+          }
+          @('lookup-paths<<LOOKUP_PATHS') + $lookupPaths + @('LOOKUP_PATHS') >> $env:GITHUB_OUTPUT
+          @('seed-paths<<SEED_PATHS', $registryPath, $cargoGitPath, $rootTarget, 'SEED_PATHS') >> $env:GITHUB_OUTPUT
         }
     - name: Look up the host suite cache
       if: (runner.os == 'Windows' || runner.os == 'Linux') && inputs.suite != 'all'
       id: suite-cache
       uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
-        path: ${{ steps.versions.outputs.cache-paths }}
+        path: ${{ steps.versions.outputs.lookup-paths }}
         key: zedone-host-lookup-${{ github.run_id }}-${{ inputs.suite }}
         restore-keys: zedone-rust-v2-host-${{ inputs.suite }}-${{ steps.versions.outputs.cache-platform }}-x64-
         lookup-only: true
     - name: Seed a host suite from its sibling or previous cache
-      if: (runner.os == 'Windows' || runner.os == 'Linux') && inputs.suite != 'all' && steps.suite-cache.outputs.cache-matched-key == ''
+      if: (runner.os == 'Windows' || runner.os == 'Linux') && inputs.suite != 'all' && inputs.suite != 'product' && steps.suite-cache.outputs.cache-matched-key == ''
       uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
-        path: ${{ steps.versions.outputs.cache-paths }}
+        path: ${{ steps.versions.outputs.seed-paths }}
         key: zedone-host-seed-${{ github.run_id }}-${{ inputs.suite }}
-        restore-keys: |
-          zedone-rust-v2-host-${{ steps.versions.outputs.cache-seed }}-${{ steps.versions.outputs.cache-platform }}-x64-
-          zedone-rust-v2-host-product-${{ steps.versions.outputs.cache-platform }}-x64-
+        restore-keys: zedone-rust-v2-host-${{ steps.versions.outputs.cache-seed }}-${{ steps.versions.outputs.cache-platform }}-x64-
     - name: Restore Rust dependencies and build cache
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       env:

@@ -349,18 +349,128 @@ export function runNativeScenario(scenario, { root = defaultRoot, env = process.
   return outcome;
 }
 
+export function parseCargoTestScenario(scenario) {
+  if (scenario.kind !== "cargo-test") return null;
+  const sep = scenario.args.indexOf("--");
+  const before = sep >= 0 ? scenario.args.slice(0, sep) : scenario.args;
+  const after = sep >= 0 ? scenario.args.slice(sep + 1) : [];
+  const flags = [];
+  const positionals = [];
+  for (let i = 0; i < before.length; i++) {
+    const arg = before[i];
+    if (i === 0 && arg === "test") continue;
+    if (arg === "--locked" || arg === "--offline") continue;
+    if (arg === "-p" || arg === "--manifest-path" || arg === "--test") {
+      if (i + 1 >= before.length) return null;
+      flags.push(arg, before[++i]);
+    } else if (arg === "--lib") {
+      flags.push(arg);
+    } else {
+      positionals.push(arg);
+    }
+  }
+  if (positionals.length !== 1) return null;
+  return {
+    groupKey: flags.join("\0"),
+    flags,
+    filter: positionals[0],
+    exact: after.includes("--exact"),
+  };
+}
+
+export function buildBatchedCargoCommand(entries) {
+  assert.ok(entries.length >= 2, "Batched Cargo run requires at least two scenarios");
+  const harnessArgs = [];
+  if (entries.every(item => item.scenario.suite === "windows")) harnessArgs.push("--test-threads=1");
+  if (entries.every(item => item.parsed.exact)) harnessArgs.push("--exact");
+  return [
+    "cargo",
+    `+${versions.rust}`,
+    "test",
+    ...entries[0].parsed.flags,
+    "--locked",
+    "--offline",
+    "--",
+    ...harnessArgs,
+    ...entries.map(item => item.parsed.filter),
+  ];
+}
+
+function runCargoBatch(entries, { root = defaultRoot, env = process.env, spawn = defaultSpawn } = {}) {
+  const runEnv = { ...env, CARGO_TARGET_DIR: env.CARGO_TARGET_DIR || resolve(root, "target") };
+  const command = buildBatchedCargoCommand(entries);
+  const started = performance.now();
+  const result = spawn(command, { cwd: root, env: runEnv, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const totalElapsedMs = Math.round((performance.now() - started) * 100) / 100;
+  const stdout = result.stdout?.toString() || "";
+  const stderr = result.stderr?.toString() || "";
+  const combined = `${stdout}\n${stderr}`;
+  const observed = [...stdout.matchAll(/^test\s+(\S+)\s+\.\.\.\s+(ok|FAILED|ignored)/gm)].map(match => ({
+    name: match[1],
+    status: match[2],
+  }));
+  const perScenarioMs = Math.round((totalElapsedMs / entries.length) * 100) / 100;
+  return entries.map(({ scenario, parsed }) => {
+    const matched = parsed.exact
+      ? observed.filter(item => item.name === parsed.filter)
+      : observed.filter(item => item.name.startsWith(parsed.filter) && item.status !== "ignored");
+    const passed = !result.signalCode && result.exitCode === 0 && matched.length > 0 && matched.every(item => item.status === "ok");
+    return {
+      id: scenario.id,
+      suite: scenario.suite,
+      flow: scenario.flow,
+      kind: scenario.kind,
+      passed,
+      exitCode: result.exitCode,
+      signalCode: result.signalCode || null,
+      elapsedMs: perScenarioMs,
+      diagnostic: passed ? null : formatFailureDiagnostic(scenario, { exitCode: result.exitCode, signalCode: result.signalCode, elapsedMs: totalElapsedMs, output: combined }),
+    };
+  });
+}
+
 export function runNativeSuite(scenarios, options = {}) {
-  const results = [];
-  for (const scenario of scenarios) {
-    const outcome = runNativeScenario(scenario, options);
-    results.push(outcome);
-    if (!outcome.passed && options.failFast) break;
+  if (options.failFast || options.batch === false || scenarios.length <= 1) {
+    const results = [];
+    for (const scenario of scenarios) {
+      const outcome = runNativeScenario(scenario, options);
+      results.push(outcome);
+      if (!outcome.passed && options.failFast) break;
+    }
+    return {
+      passed: results.every(item => item.passed),
+      total: results.length,
+      failed: results.filter(item => !item.passed).length,
+      results,
+    };
+  }
+  const groups = new Map();
+  const parsedList = scenarios.map((scenario, index) => {
+    const parsed = parseCargoTestScenario(scenario);
+    if (parsed) {
+      if (!groups.has(parsed.groupKey)) groups.set(parsed.groupKey, []);
+      groups.get(parsed.groupKey).push({ scenario, parsed, index });
+    }
+    return { scenario, parsed, index };
+  });
+  const ordered = new Array(scenarios.length);
+  const completedGroups = new Set();
+  for (const item of parsedList) {
+    const group = item.parsed ? groups.get(item.parsed.groupKey) : null;
+    if (group && group.length >= 2) {
+      if (completedGroups.has(item.parsed.groupKey)) continue;
+      completedGroups.add(item.parsed.groupKey);
+      const batchOutcomes = runCargoBatch(group, options);
+      for (let i = 0; i < group.length; i++) ordered[group[i].index] = batchOutcomes[i];
+    } else {
+      ordered[item.index] = runNativeScenario(item.scenario, options);
+    }
   }
   return {
-    passed: results.every(item => item.passed),
-    total: results.length,
-    failed: results.filter(item => !item.passed).length,
-    results,
+    passed: ordered.every(item => item.passed),
+    total: ordered.length,
+    failed: ordered.filter(item => !item.passed).length,
+    results: ordered,
   };
 }
 
